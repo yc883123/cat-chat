@@ -25,17 +25,30 @@ function unwrapGroups(value) {
 
 export function normalizeChoiceGroups(choices, choiceGroups = []) {
   const groups = unwrapGroups(choiceGroups);
-  const legacy = Array.isArray(choices)
-    ? choices.map((choice) => String(choice ?? "").trim()).filter(Boolean)
-    : [];
+  const legacy = Array.isArray(choices) ? choices : [];
   const raw = groups.length ? groups : (legacy.length ? [{ prompt: "", choices: legacy }] : []);
-  return raw.map((group) => ({
-    prompt: String(group?.prompt ?? "").trim(),
-    choices: Array.isArray(group?.choices)
-      ? group.choices.map((choice) => String(choice ?? "").trim()).filter(Boolean)
-      : [],
-    mode: String(group?.mode ?? "").toLowerCase() === "multi" ? "multi" : "single",
-  })).filter((group) => group.choices.length);
+  return raw.map((group) => {
+    const choices = [];
+    const choiceValues = [];
+    (Array.isArray(group?.choices) ? group.choices : []).forEach((choice) => {
+      const objectChoice = choice && typeof choice === "object" && !Array.isArray(choice);
+      const label = String(objectChoice ? (choice.label ?? choice.value ?? "") : (choice ?? "")).trim();
+      const value = String(objectChoice ? (choice.value ?? choice.label ?? "") : (choice ?? "")).trim();
+      if (!label) return;
+      choices.push(label);
+      choiceValues.push(value || label);
+    });
+    const explicitValues = Array.isArray(group?.choice_values) ? group.choice_values : null;
+    const values = explicitValues
+      ? choices.map((_, index) => String(explicitValues[index] ?? choices[index]).trim() || choices[index])
+      : choiceValues;
+    return {
+      prompt: String(group?.prompt ?? "").trim(),
+      choices,
+      ...(values.some((value, index) => value !== choices[index]) ? { choice_values: values } : {}),
+      mode: String(group?.mode ?? "").toLowerCase() === "multi" ? "multi" : "single",
+    };
+  }).filter((group) => group.choices.length);
 }
 
 /** 该代码块的 info string 是否就是显式选项块标记（允许 `naiba-choices json` 这类后缀）。 */

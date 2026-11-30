@@ -15,6 +15,7 @@ metadata 与历史读取（http）三条路径共用同一套规则，组结构�
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from typing import Any
@@ -159,7 +160,35 @@ def normalize_choice_groups(raw: Any, source: str = "") -> list[dict[str, Any]]:
             choices_raw = [choices_raw]
         if not isinstance(choices_raw, (list, tuple)):
             choices_raw = []
-        choices = [str(choice).strip() for choice in choices_raw if str(choice or "").strip()]
+        choices: list[str] = []
+        choice_values: list[str] = []
+        raw_values = item.get("choice_values")
+        if not isinstance(raw_values, (list, tuple)):
+            raw_values = []
+        for choice_index, choice in enumerate(choices_raw):
+            if choice is None:
+                continue
+            # Older runs may already have stringified a Python dict before it was saved.
+            if isinstance(choice, str) and choice.lstrip().startswith("{'label'"):
+                try:
+                    parsed_choice = ast.literal_eval(choice)
+                except (SyntaxError, ValueError):
+                    parsed_choice = None
+                if isinstance(parsed_choice, dict):
+                    choice = parsed_choice
+            if isinstance(choice, dict):
+                label = str(choice.get("label") or "").strip()
+                value = str(choice.get("value") or label).strip()
+                if not label:
+                    label = value
+                if not label:
+                    continue
+            else:
+                label = str(choice).strip()
+                value = str(raw_values[choice_index] or label).strip() if choice_index < len(raw_values) else label
+            if label:
+                choices.append(label)
+                choice_values.append(value or label)
         if not choices:
             continue
         mode = str(item.get("mode") or "").strip().lower()
@@ -168,14 +197,15 @@ def normalize_choice_groups(raw: Any, source: str = "") -> list[dict[str, Any]]:
         item_source = str(item.get("source") or "").strip().lower()
         if item_source not in CHOICE_SOURCES:
             item_source = default_source
-        groups.append(
-            {
-                "prompt": str(item.get("prompt") or "").strip(),
-                "choices": choices,
-                "mode": mode,
-                "source": item_source,
-            }
-        )
+        group = {
+            "prompt": str(item.get("prompt") or "").strip(),
+            "choices": choices,
+            "mode": mode,
+            "source": item_source,
+        }
+        if choice_values != choices:
+            group["choice_values"] = choice_values
+        groups.append(group)
     return groups
 
 

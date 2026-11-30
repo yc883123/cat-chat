@@ -1486,7 +1486,16 @@ function choiceHintText(entry, index) {
 function choiceAnswerBlock(entry) {
   return entry.groups
     .map((group, index) => {
-      const text = choiceAnswerItems(entry, index).join('、');
+      const values = choicePicked(entry, index);
+      const labels = values.map((value) => {
+        const choiceIndex = (group.choice_values || group.choices).indexOf(value);
+        if (choiceIndex < 0) return value;
+        const label = group.choices[choiceIndex];
+        return value === label ? label : `${label}（值：${value}）`;
+      });
+      const custom = choiceCustom(entry, index);
+      if (custom) labels.push(custom);
+      const text = labels.join('、');
       if (!text) return '';
       if (!group.prompt) return text;
       // 题目自带冒号结尾（"请选择下一步："）时不重复追加分隔符
@@ -1521,7 +1530,6 @@ function syncChoiceSelectionUi(entry) {
   if (!host) return;
   const index = entry.index;
   const picked = choicePicked(entry, index);
-  const items = choiceAnswerItems(entry, index);
   host.querySelectorAll('.choice-btn').forEach((button) => {
     const selected = picked.includes(button.dataset.choiceValue || '');
     button.classList.toggle('is-selected', selected);
@@ -1667,13 +1675,16 @@ function renderChoicePanel() {
 
   const options = document.createElement('div');
   options.className = 'choice-options';
-  group.choices.forEach((choice) => {
-    const selected = picked.includes(choice);
+  const values = group.choice_values || group.choices;
+  options.classList.toggle('has-long-choices', group.choices.some((choice) => choice.length > 90));
+  group.choices.forEach((choice, index) => {
+    const choiceValue = values[index] ?? choice;
+    const selected = picked.includes(choiceValue);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'choice-btn';
     btn.classList.toggle('is-selected', selected);
-    btn.dataset.choiceValue = choice;
+    btn.dataset.choiceValue = choiceValue;
     btn.setAttribute('role', multi ? 'checkbox' : 'radio');
     btn.setAttribute('aria-checked', String(selected));
     btn.textContent = choice;
@@ -1684,7 +1695,7 @@ function renderChoicePanel() {
       box.setAttribute('aria-hidden', 'true');
       btn.prepend(box);
     }
-    btn.addEventListener('click', () => onChoiceOptionClick(entry, choice));
+    btn.addEventListener('click', () => onChoiceOptionClick(entry, choiceValue));
     options.appendChild(btn);
   });
   body.appendChild(options);
@@ -1812,7 +1823,7 @@ export function showChoiceButtons(choices, choiceGroups = [], context = {}) {
   if (known) {
     // 同一来源重复同步：只更新数据，不重建已选状态（撤回多选后事件重放也不会被清空）。
     known.groups = groups;
-    known.answers = groups.map((group, index) => choicePicked(known, index).filter((c) => group.choices.includes(c)));
+    known.answers = groups.map((group, index) => choicePicked(known, index).filter((value) => (group.choice_values || group.choices).includes(value)));
     // 自定义回复与展开态按题号对齐：题目数变化时不越界、不串题。
     known.customs = groups.map((_, index) => String((known.customs || [])[index] ?? ''));
     known.customOpen = groups.map((_, index) => Boolean((known.customOpen || [])[index]));

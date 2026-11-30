@@ -1,33 +1,32 @@
-# Cat Chat 4.8.5 Beta
+# Cat Chat 4.8.6 Beta
 
 <p align="center">
   <img src="docs/cat-chat-logo.png" alt="Cat Chat" width="520">
 </p>
 
-Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。4.8.5 Beta 为 ComfyUI ImageContainer 工作流增加自动识别的多图上传与选择，支持单次和批量生成。
+Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。4.8.6 Beta 修复结构化选项显示与提交，并改善长选项的阅读布局。
 
 > Cat Chat 原名 Naiba Chat。显示名自 2.7.6 Beta 起为 Cat Chat；GitHub 仓库自 2.8.0 Beta 起更名为 `cat-chat`（旧地址自动跳转）。更新资产仍使用 `naiba-chat.exe` 与原有清单协议，既有数据位置不变，无需重新配置或搬迁数据。
 
 > 历史版本说明见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 4.8.5 Beta 主要能力
+## 4.8.6 Beta 主要能力
 
-- 导入含 `ImageContainer` 的工作流后，`selected_json` 自动显示图片媒体格，不需要再手动启用参数。
-- 支持逐张添加、替换、调整顺序、清除单张或清空全部，最多 6 张；空选择写为 `[]`，按节点的未选输出设置处理。
-- 单次生成、批量固定参数和批量逐条复用现有受管上传流程；任务运行时将图片上传到 ComfyUI，保留图片顺序并使用服务端返回的实际文件名。
-- 提交前核验上传图片；图片失效时提示替换或清除。工作流原件不被改写，活动及可重试任务引用的图片受到保护。
-- 验证：全量单测 5473 项通过（2 项按环境跳过）；桌面与 375px 手机下单次及批量三种入口验收通过，使用本地 ComfyUI 替身，未运行真实生成。
+- 选项同时支持字符串和 `{label, value}`：按钮显示易读说明，提交时保留 value 和说明；旧记录中已字符串化的 label/value 选项也可恢复。
+- 多个长选项按单列卡片显示，完整保留选项文字；短选项原有排布不变。
+- `naiba-choices` 提示明确要求完整合法 JSON；错误格式不自动猜修，仍保留为代码块。
+- 验证：全量单测 5480 项通过（2 项按环境跳过）；选项与发布守门 116 项通过；静态检查通过。
 
 ## 开始使用
 
 ### 使用 Windows 版本
 
-1. 下载 `cat-chat-4.8.5-beta-windows-x64.zip`。
+1. 下载 `cat-chat-4.8.6-beta-windows-x64.zip`。
 2. 解压到一个可写目录。
 3. 运行 `cat-chat.exe`。
 4. 在设置中添加在线 API 或本地模型服务。
 
-> 归档里也提供旧名 `naiba-chat-4.8.5-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
+> 归档里也提供旧名 `naiba-chat-4.8.6-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
 
 首次运行会创建本地数据目录。升级时请直接替换程序文件，不要删除原有 `data` 目录和配置文件。
 
@@ -133,14 +132,14 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 - `naiba-chat.exe` —— **自动更新链路唯一使用的资产，永久保留此文件名**
 - `naiba-chat-update.json` —— 更新清单，其中 `repository` 字段永久写 `yc883123/naiba-chat`
 - `cat-chat.exe` —— 与 `naiba-chat.exe` 是同一文件，SHA-256 完全相同
-- `cat-chat-4.8.5-beta-windows-x64.zip`
-- `naiba-chat-4.8.5-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
+- `cat-chat-4.8.6-beta-windows-x64.zip`
+- `naiba-chat-4.8.6-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
 
 更新器会验证清单中的仓库、提交、文件名和 SHA-256。下载文件还必须是有效的 Windows 可执行文件；任何一项不一致都会终止安装。**自动更新始终读取 `naiba-chat.exe` 与清单里的旧仓库名**（GitHub 对旧仓库地址做长期重定向），这是已发布客户端逐字校验的协议，仓库改名后也不改值。
 
 ## Beta 说明
 
-这是 4.8.5 Beta，适合实际使用和反馈，但仍有以下边界：
+这是 4.8.6 Beta，适合实际使用和反馈，但仍有以下边界：
 
 - 不内置 ComfyUI、模型权重或第三方生成服务，需用户自行安装和配置。
 - 不同模型的工具调用质量差异较大，小型模型可能无法稳定完成长链任务。
@@ -154,7 +153,7 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 ```powershell
 Get-ChildItem public\js\*.js | ForEach-Object { node --check $_.FullName }
 python -m unittest discover -s tests -q
-$env:NAIBA_BUILD_VERSION = "4.8.5-beta"
+$env:NAIBA_BUILD_VERSION = "4.8.6-beta"
 python -m PyInstaller --noconfirm --clean naiba-chat.spec
 ```
 

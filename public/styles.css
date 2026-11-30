@@ -3327,6 +3327,8 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 .choice-custom-clear { margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
 .choice-custom-clear:hover:not(:disabled) { color: var(--accent); }
 .choice-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice-options.has-long-choices { display: grid; grid-template-columns: minmax(0, 1fr); }
+.choice-options.has-long-choices .choice-btn { width: 100%; border-radius: var(--radius); text-align: left; }
 .choice-btn { max-width: 100%; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; cursor: pointer; transition: all .15s; }
 .choice-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .choice-btn:active { transform: scale(.97); }
@@ -3362,8 +3364,8 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 .choice-preview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .choice-preview-index { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 18px; text-align: center; }
 .choice-preview-prompt { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
-.choice-preview-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.choice-preview-options li { padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12.5px; overflow-wrap: anywhere; }
+.choice-preview-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.choice-preview-options li { padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); font-size: 12.5px; overflow-wrap: anywhere; }
 
 @media (max-width: 1100px) and (min-width: 761px) {
   .topbar { gap: 8px; padding: 0 12px; }

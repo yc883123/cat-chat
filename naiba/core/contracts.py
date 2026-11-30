@@ -722,10 +722,11 @@ def validate_run_context(ctx: Any) -> list[str]:
 
 
 # ---- 交互选项组契约（写入方 run/chat，重放方 core/choices + http，消费方前端选择面板）----
-# 组结构：{"prompt": 题目标题, "choices": [选项原文...], "mode": "single"|"multi",
-#         "source": "explicit"|"natural"}；options 原文不截断（长题目/长选项原样保留）。
+# 组结构：{"prompt": 题目标题, "choices": [显示文字...], "choice_values": [提交值...],
+#         "mode": "single"|"multi", "source": "explicit"|"natural"}；choice_values 可选，按索引对应。
+# 选项也可写成 {"label": 显示文字, "value": 提交值}；旧字符串保持显示/提交相同，原文不截断。
 # 兼容历史：message.metadata.choices（纯字符串数组，无题目）由规范化升级为单组。
-CHOICE_GROUP_KEYS: tuple[str, ...] = ("prompt", "choices", "mode", "source")
+CHOICE_GROUP_KEYS: tuple[str, ...] = ("prompt", "choices", "choice_values", "mode", "source")
 CHOICE_MODES: tuple[str, ...] = ("single", "multi")
 SOURCE_EXPLICIT = "explicit"   # 来自回复里的 ```naiba-choices 结构化代码块（有效块优先）
 SOURCE_NATURAL = "natural"     # 来自自然语言识别的"请选择…" + 编号/字母列表

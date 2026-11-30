@@ -252,6 +252,11 @@ class ExplicitChoiceBlockTests(unittest.TestCase):
         self.assertEqual(explicit_choice_groups(body), [])
         self.assertEqual(detect_choice_groups(body), [])
 
+    def test_invalid_json_explicit_block_is_not_guessed_or_repaired(self):
+        text = _explicit_block('{"choice_groups":[{"prompt":"选择","choices":["A","B"]},]}')
+        self.assertEqual(explicit_choice_groups(text), [])
+        self.assertEqual(detect_choice_groups(text), [])
+
     def test_non_block_fence_ignored(self):
         text = '```json\n{"choice_groups":[{"prompt":"视觉","choices":["A","B"]}]}\n```'
         self.assertEqual(explicit_choice_groups(text), [])
@@ -267,6 +272,37 @@ class NormalizeChoiceGroupsTests(unittest.TestCase):
         self.assertEqual(groups[0]["prompt"], "")
         self.assertEqual(groups[0]["mode"], "single")
         self.assertEqual(groups[0]["source"], "natural")
+
+    def test_label_value_options_keep_display_and_submission_values(self):
+        groups = normalize_choice_groups([{
+            "prompt": "请选择",
+            "choices": [
+                {"label": "详细说明 A", "value": "alpha"},
+                {"label": "详细说明 B", "value": "beta"},
+                "普通选项",
+            ],
+        }])
+        self.assertEqual(groups[0]["choices"], ["详细说明 A", "详细说明 B", "普通选项"])
+        self.assertEqual(groups[0]["choice_values"], ["alpha", "beta", "普通选项"])
+
+    def test_stringified_label_value_metadata_is_recovered(self):
+        groups = normalize_choice_groups([{
+            "prompt": "请选择",
+            "choices": ["{'label': '详细说明', 'value': 'short'}"],
+        }])
+        self.assertEqual(groups[0]["choices"], ["详细说明"])
+        self.assertEqual(groups[0]["choice_values"], ["short"])
+
+    def test_invalid_stringified_object_is_kept_as_plain_text(self):
+        malformed = "{'label': broken}"
+        groups = normalize_choice_groups([{"choices": [malformed]}])
+        self.assertEqual(groups[0]["choices"], [malformed])
+
+    def test_choice_values_survive_normalization_round_trip(self):
+        group = {"prompt": "P", "choices": ["A label"], "choice_values": ["a"]}
+        normalized = normalize_choice_groups([group])
+        self.assertEqual(normalized[0]["choices"], ["A label"])
+        self.assertEqual(normalized[0]["choice_values"], ["a"])
 
     def test_wrapper_dict_accepted(self):
         groups = normalize_choice_groups({"choice_groups": [{"prompt": "P", "choices": ["A"]}]})

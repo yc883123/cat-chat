@@ -92,6 +92,12 @@ class CustomReplyWiringTests(unittest.TestCase):
     这里只守源码接口，防止后续重构把并存口径改回互斥。
     """
 
+    def test_label_value_choice_wiring_preserves_value_and_label(self):
+        self.assertIn("choice_values", CHAT_JS)
+        self.assertIn("（值：${value}）", CHAT_JS)
+        self.assertIn("has-long-choices", CHAT_JS)
+        self.assertIn(".choice-options.has-long-choices", CSS)
+
     def test_custom_state_and_helpers_present(self):
         for fragment in (
             "entry.customs",

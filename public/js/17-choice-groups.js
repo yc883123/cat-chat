@@ -7,8 +7,7 @@
 //    规则与后端一致：旧版纯字符串数组 = 一个无题目的组；mode 只认 single|multi，缺省 single；
 //    题目与选项**一律不截断**（长度上限只作用于后端的自然语言识别准入）。
 // ② 显式 ```naiba-choices 块：解析 + 渲染成「可读题目与选项」的静态预览（有效块不显示原始
-//    JSON）；无效块返回空，调用方原样保留为普通代码块（不隐藏、不生成控件）。
-//    真正的交互控件在输入框上方的选择面板里（12-chat-input.js）。
+//    JSON）；无效块由调用方显示格式提示、重列入口及可展开原文。真正的交互控件在输入框上方。
 
 import { escapeHtml } from "./01-core.js";
 
@@ -26,26 +25,30 @@ function unwrapGroups(value) {
 export function normalizeChoiceGroups(choices, choiceGroups = []) {
   const groups = unwrapGroups(choiceGroups);
   const legacy = Array.isArray(choices) ? choices : [];
-  const raw = groups.length ? groups : (legacy.length ? [{ prompt: "", choices: legacy }] : []);
+  const raw = groups.length
+    ? (groups.every((group) => typeof group === "string") ? [{ prompt: "", choices: groups }] : groups)
+    : (legacy.length ? [{ prompt: "", choices: legacy }] : []);
   return raw.map((group) => {
-    const choices = [];
+    if (typeof group === "string") group = { prompt: "", choices: [group] };
+    const normalizedChoices = [];
     const choiceValues = [];
-    (Array.isArray(group?.choices) ? group.choices : []).forEach((choice) => {
+    const explicitValues = Array.isArray(group?.choice_values) ? group.choice_values : [];
+    (Array.isArray(group?.choices) ? group.choices : typeof group?.choices === "string" ? [group.choices] : []).forEach((choice, rawIndex) => {
       const objectChoice = choice && typeof choice === "object" && !Array.isArray(choice);
-      const label = String(objectChoice ? (choice.label ?? choice.value ?? "") : (choice ?? "")).trim();
-      const value = String(objectChoice ? (choice.value ?? choice.label ?? "") : (choice ?? "")).trim();
+      const rawLabel = objectChoice ? String(choice.label ?? "").trim() : String(choice ?? "").trim();
+      const rawValue = objectChoice ? String(choice.value ?? "").trim() : "";
+      const label = rawLabel || rawValue;
       if (!label) return;
-      choices.push(label);
-      choiceValues.push(value || label);
+      const value = objectChoice
+        ? (rawValue || label)
+        : (String(explicitValues[rawIndex] ?? label).trim() || label);
+      normalizedChoices.push(label);
+      choiceValues.push(value);
     });
-    const explicitValues = Array.isArray(group?.choice_values) ? group.choice_values : null;
-    const values = explicitValues
-      ? choices.map((_, index) => String(explicitValues[index] ?? choices[index]).trim() || choices[index])
-      : choiceValues;
     return {
       prompt: String(group?.prompt ?? "").trim(),
-      choices,
-      ...(values.some((value, index) => value !== choices[index]) ? { choice_values: values } : {}),
+      choices: normalizedChoices,
+      ...(choiceValues.some((value, index) => value !== normalizedChoices[index]) ? { choice_values: choiceValues } : {}),
       mode: String(group?.mode ?? "").toLowerCase() === "multi" ? "multi" : "single",
     };
   }).filter((group) => group.choices.length);
@@ -67,6 +70,14 @@ export function explicitChoiceGroups(rawCode) {
     return [];
   }
   return normalizeChoiceGroups(null, payload);
+}
+
+export function choiceFormatErrorMarkup(rawCode) {
+  const text = String(rawCode ?? "");
+  if (explicitChoiceGroups(text).length) return "";
+  return `<div class="choice-format-error"><p>选项格式有误，暂时无法显示交互选项。点击下方按钮会把重列请求填入输入框，不会自动发送，现有草稿会保留。</p>`
+    + `<button type="button" data-choice-relist>写入重列请求</button>`
+    + `<details><summary>查看原始内容</summary><pre><code>${escapeHtml(text)}</code></pre></details></div>`;
 }
 
 /**

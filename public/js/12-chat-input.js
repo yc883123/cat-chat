@@ -1465,7 +1465,9 @@ function choiceResolved(entry, index) {
 
 /** 该题的有效答案项 = 预设选项 + 自定义回复（自定义永远作为额外一项，单选也并存）。 */
 function choiceAnswerItems(entry, index) {
-  const items = [...choicePicked(entry, index)];
+  const group = entry.groups[index];
+  const values = group.choice_values || group.choices;
+  const items = choicePicked(entry, index).map((choiceIndex) => values[choiceIndex]).filter((value) => value != null);
   const custom = choiceCustom(entry, index);
   if (custom) items.push(custom);
   return items;
@@ -1487,10 +1489,9 @@ function choiceAnswerBlock(entry) {
   return entry.groups
     .map((group, index) => {
       const values = choicePicked(entry, index);
-      const labels = values.map((value) => {
-        const choiceIndex = (group.choice_values || group.choices).indexOf(value);
-        if (choiceIndex < 0) return value;
+      const labels = values.map((choiceIndex) => {
         const label = group.choices[choiceIndex];
+        const value = (group.choice_values || group.choices)[choiceIndex];
         return value === label ? label : `${label}（值：${value}）`;
       });
       const custom = choiceCustom(entry, index);
@@ -1531,7 +1532,7 @@ function syncChoiceSelectionUi(entry) {
   const index = entry.index;
   const picked = choicePicked(entry, index);
   host.querySelectorAll('.choice-btn').forEach((button) => {
-    const selected = picked.includes(button.dataset.choiceValue || '');
+    const selected = picked.includes(Number(button.dataset.choiceIndex));
     button.classList.toggle('is-selected', selected);
     button.setAttribute('aria-checked', String(selected));
   });
@@ -1559,20 +1560,23 @@ function onChoiceOptionClick(entry, choice) {
   if (state.abortController) return;           // 运行中不接受答题
   const group = entry.groups[entry.index];
   const picked = choicePicked(entry, entry.index);
+  const choiceIndex = Number(choice);
+  const selected = Number.isInteger(choiceIndex) && choiceIndex >= 0 && choiceIndex < group.choices.length;
   if (group.mode === 'multi') {
-    entry.answers[entry.index] = picked.includes(choice)
-      ? picked.filter((item) => item !== choice)
-      : [...picked, choice];
+    entry.answers[entry.index] = picked.includes(choiceIndex)
+      ? picked.filter((item) => item !== choiceIndex)
+      : [...picked, choiceIndex];
     syncChoiceSelectionUi(entry);
     return;
   }
-  // 再点一次已选中的选项 = 取消该题选择（停在原题，不进入下一题；此前是"选中了取消不掉"）
-  if (picked.length === 1 && picked[0] === choice) {
+  // 再点一次已选中的单选选项 = 取消该题选择（停在原题，不进入下一题；此前是"选中了取消不掉"）
+  if (picked.length === 1 && picked[0] === choiceIndex) {
     entry.answers[entry.index] = [];
     syncChoiceSelectionUi(entry);
     return;
   }
-  entry.answers[entry.index] = [choice];
+  entry.answers[entry.index] = selected ? [choiceIndex] : [];
+
   // 单选点击即进入下一题；最后一题停在原地，等用户统一点「完成」。
   if (entry.index < entry.groups.length - 1) {
     entry.index += 1;
@@ -1675,16 +1679,14 @@ function renderChoicePanel() {
 
   const options = document.createElement('div');
   options.className = 'choice-options';
-  const values = group.choice_values || group.choices;
   options.classList.toggle('has-long-choices', group.choices.some((choice) => choice.length > 90));
   group.choices.forEach((choice, index) => {
-    const choiceValue = values[index] ?? choice;
-    const selected = picked.includes(choiceValue);
+    const selected = picked.includes(index);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'choice-btn';
     btn.classList.toggle('is-selected', selected);
-    btn.dataset.choiceValue = choiceValue;
+    btn.dataset.choiceIndex = String(index);
     btn.setAttribute('role', multi ? 'checkbox' : 'radio');
     btn.setAttribute('aria-checked', String(selected));
     btn.textContent = choice;
@@ -1695,7 +1697,7 @@ function renderChoicePanel() {
       box.setAttribute('aria-hidden', 'true');
       btn.prepend(box);
     }
-    btn.addEventListener('click', () => onChoiceOptionClick(entry, choiceValue));
+    btn.addEventListener('click', () => onChoiceOptionClick(entry, index));
     options.appendChild(btn);
   });
   body.appendChild(options);
@@ -1823,7 +1825,7 @@ export function showChoiceButtons(choices, choiceGroups = [], context = {}) {
   if (known) {
     // 同一来源重复同步：只更新数据，不重建已选状态（撤回多选后事件重放也不会被清空）。
     known.groups = groups;
-    known.answers = groups.map((group, index) => choicePicked(known, index).filter((value) => (group.choice_values || group.choices).includes(value)));
+    known.answers = groups.map((group, index) => choicePicked(known, index).filter((choiceIndex) => Number.isInteger(choiceIndex) && choiceIndex >= 0 && choiceIndex < group.choices.length));
     // 自定义回复与展开态按题号对齐：题目数变化时不越界、不串题。
     known.customs = groups.map((_, index) => String((known.customs || [])[index] ?? ''));
     known.customOpen = groups.map((_, index) => Boolean((known.customOpen || [])[index]));

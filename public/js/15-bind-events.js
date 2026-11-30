@@ -1964,6 +1964,28 @@ export function bindEvents() {
       await jobWaitAction(waitContinueButton.dataset.jobWaitContinue, 'continue');
       return;
     }
+    const choiceRelistButton = event.target.closest('[data-choice-relist]');
+    if (choiceRelistButton) {
+      const row = choiceRelistButton.closest('.message-row');
+      const conversationId = String(row?.dataset.conversationId || '');
+      if (!row || !$('#messages').contains(row)
+          || !conversationId || conversationId !== String(state.conversationId || '')
+          || conversationId !== String(state.messagesConversationId || '')) {
+        toast('这条回复不属于当前会话，无法写入重列请求');
+        return;
+      }
+      if (state.chatRunId || state.abortController || state.editingMessageId) {
+        toast('请先结束当前回复或退出编辑，再写入重列请求');
+        return;
+      }
+      const input = $('#messageInput');
+      if (!input) return;
+      const request = '上一条回复中的交互选项格式有误，请根据原问题重新列出选项，使用有效的 naiba-choices JSON 格式。';
+      input.value = [input.value.trimEnd(), request].filter(Boolean).join('\n\n');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      return;
+    }
     const choicePreviewToggle = event.target.closest('[data-choice-preview-toggle]');
     if (choicePreviewToggle) {
       // 正文里的「选择题」静态块默认折叠成一行，点开才展开选项（真正的答题入口是面板）

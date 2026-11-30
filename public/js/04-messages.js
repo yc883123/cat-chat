@@ -233,6 +233,7 @@ export function messageElement(message, temporary = false, {
   const row = document.createElement('article');
   row.className = `message-row ${message.role}`;
   row.dataset.messageId = message.id || '';
+  row.dataset.conversationId = String(auxConversationId || state.conversationId || '');
   const metadata = message.metadata || {};
   row.__messageMetadata = metadata;
   if (Array.isArray(metadata.attachments)) {

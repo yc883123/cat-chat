@@ -9,6 +9,9 @@
   结构化块优先、无效块回退、以及历史读取不得用空解析结果覆盖有效 metadata。
 """
 
+import base64
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -286,12 +289,14 @@ class NormalizeChoiceGroupsTests(unittest.TestCase):
         self.assertEqual(groups[0]["choice_values"], ["alpha", "beta", "普通选项"])
 
     def test_stringified_label_value_metadata_is_recovered(self):
-        groups = normalize_choice_groups([{
-            "prompt": "请选择",
-            "choices": ["{'label': '详细说明', 'value': 'short'}"],
-        }])
-        self.assertEqual(groups[0]["choices"], ["详细说明"])
-        self.assertEqual(groups[0]["choice_values"], ["short"])
+        for serialized in (
+            "{'label': '详细说明', 'value': 'short'}",
+            "{'value': 'short', 'label': '详细说明'}",
+            '{"value":"short","label":"详细说明"}',
+        ):
+            groups = normalize_choice_groups([{"prompt": "请选择", "choices": [serialized]}])
+            self.assertEqual(groups[0]["choices"], ["详细说明"])
+            self.assertEqual(groups[0]["choice_values"], ["short"])
 
     def test_invalid_stringified_object_is_kept_as_plain_text(self):
         malformed = "{'label': broken}"
@@ -336,6 +341,32 @@ class NormalizeChoiceGroupsTests(unittest.TestCase):
     def test_invalid_inputs_return_empty(self):
         for value in (None, "", "x", 3, [], {}, {"choice_groups": "x"}):
             self.assertEqual(normalize_choice_groups(value), [], repr(value))
+
+
+class FrontendChoiceNormalizationTests(unittest.TestCase):
+    """Run the real frontend normalizer in Node to guard Python/JS parity."""
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_javascript_normalization_and_invalid_json_recovery(self):
+        module_path = Path(__file__).resolve().parents[1] / "public/js/17-choice-groups.js"
+        source = module_path.read_text(encoding="utf-8")
+        source = source.replace(
+            'import { escapeHtml } from "./01-core.js";\n',
+            'const escapeHtml = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");\n',
+            1,
+        )
+        encoded_source = base64.b64encode(source.encode("utf-8")).decode("ascii")
+        script = f'''import assert from "node:assert/strict";
+const mod = await import("data:text/javascript;base64,{encoded_source}");
+assert.deepEqual(mod.normalizeChoiceGroups(null, [{{ choices: ["", "B"], choice_values: ["x", "y"] }}]), [{{ prompt: "", choices: ["B"], choice_values: ["y"], mode: "single" }}]);
+assert.deepEqual(mod.normalizeChoiceGroups(null, [{{ choices: [{{ label: "", value: "v" }}] }}])[0].choices, ["v"]);
+assert.deepEqual(mod.normalizeChoiceGroups(null, {{ choice_groups: ["A", "B"] }})[0].choices, ["A", "B"]);
+assert.deepEqual(mod.normalizeChoiceGroups(null, [{{ choices: "A" }}])[0].choices, ["A"]);
+assert.match(mod.choiceFormatErrorMarkup('{{"choice_groups":[{{"choices":["A","B"]}}]}}]'), /data-choice-relist/);
+assert.match(mod.choiceFormatErrorMarkup('{{"choice_groups":[]}}'), /查看原始内容/);
+assert.equal(mod.choiceFormatErrorMarkup('{{"choice_groups":[{{"choices":["A","B"]}}]}}'), "");
+'''
+        subprocess.run([shutil.which("node"), "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
 
 
 class HistoryChoiceGroupsTests(unittest.TestCase):

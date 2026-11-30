@@ -3350,6 +3350,10 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 
 /* 显式 ```naiba-choices 块在回复正文里的可读展示：折叠成一行，点开看选项（见 public/js/17-choice-groups.js） */
 .choice-preview { margin: 10px 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.choice-format-error { margin: 10px 0; padding: 10px; border: 1px solid var(--warning, var(--line-strong)); border-radius: var(--radius); background: var(--surface-2); }
+.choice-format-error p { margin: 0 0 8px; color: var(--text); }
+.choice-format-error button { margin: 0 0 8px; }
+.choice-format-error pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .choice-preview-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 2px; border: 0; background: transparent; color: var(--muted); font-size: 11.5px; letter-spacing: .04em; text-align: left; cursor: pointer; }
 .choice-preview-toggle:hover { color: var(--accent); }
 .choice-preview-caret { flex: none; width: 12px; font-size: 10px; }

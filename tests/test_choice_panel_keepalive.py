@@ -15,6 +15,8 @@
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -98,6 +100,47 @@ class CustomReplyWiringTests(unittest.TestCase):
         self.assertIn("has-long-choices", CHAT_JS)
         self.assertIn(".choice-options.has-long-choices", CSS)
 
+    def test_choice_selection_identity_is_index_not_value(self):
+        self.assertIn("btn.dataset.choiceIndex = String(index);", CHAT_JS)
+        self.assertIn("picked.includes(Number(button.dataset.choiceIndex))", CHAT_JS)
+        self.assertIn("choicePicked(entry, index);", CHAT_JS)
+        self.assertIn("group.choices[choiceIndex]", CHAT_JS)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_duplicate_values_keep_distinct_selection_and_answer_labels(self):
+        def extract(start_marker, end_marker):
+            start = CHAT_JS.index(start_marker)
+            end = CHAT_JS.index(end_marker, start)
+            return CHAT_JS[start:end]
+
+        click_handler = extract("function onChoiceOptionClick(entry, choice) {", "\n/** 收尾：")
+        answer_builder = extract("function choiceAnswerBlock(entry) {", "\nfunction syncChoicePanelLock(")
+        harness = (
+            "const vm = require('node:vm'); const assert = require('node:assert/strict');\n"
+            "const choicePicked = (entry, index) => entry.answers[index] || [];\n"
+            "const choiceCustom = () => ''; const syncChoiceSelectionUi = () => {};\n"
+            "const renderChoicePanel = () => {}; const scrollToBottom = () => {};\n"
+            "const state = { abortController: null };\n"
+            + click_handler + "\n" + answer_builder
+            + "\nconst entry = { index: 0, groups: [{ prompt: 'P', mode: 'multi', choices: ['Alpha', 'Beta'], choice_values: ['same', 'same'] }], answers: [] };\n"
+            + "onChoiceOptionClick(entry, 0); onChoiceOptionClick(entry, 1);\n"
+            + "assert.deepEqual(Array.from(entry.answers[0]), [0, 1]);\n"
+            + "assert.equal(choiceAnswerBlock(entry), 'P：Alpha（值：same）、Beta（值：same）');\n"
+        )
+        result = subprocess.run([shutil.which("node"), "-e", harness], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_malformed_choice_recovery_is_scoped_and_keeps_draft(self):
+        events = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
+        messages = (ROOT / "public/js/04-messages.js").read_text(encoding="utf-8")
+        self.assertIn("row.dataset.conversationId = String(auxConversationId || state.conversationId || '')", messages)
+        self.assertIn("conversationId !== String(state.conversationId || '')", events)
+        self.assertIn("conversationId !== String(state.messagesConversationId || '')", events)
+        self.assertIn("state.abortController || state.editingMessageId", events)
+        self.assertIn("input.value.trimEnd(), request", events)
+        self.assertIn("input.dispatchEvent(new Event('input', { bubbles: true }))", events)
+        self.assertIn("查看原始内容", (ROOT / "public/js/17-choice-groups.js").read_text(encoding="utf-8"))
+
     def test_custom_state_and_helpers_present(self):
         for fragment in (
             "entry.customs",
@@ -129,7 +172,7 @@ class CustomReplyWiringTests(unittest.TestCase):
 
     def test_single_choice_can_be_unpicked(self):
         # 再点一次已选中的单选选项 = 取消（修复"选中了，再选一次不能取消"）
-        self.assertIn("if (picked.length === 1 && picked[0] === choice) {", CHAT_JS)
+        self.assertIn("if (picked.length === 1 && picked[0] === choiceIndex) {", CHAT_JS)
         self.assertIn("entry.answers[entry.index] = [];", CHAT_JS)
 
     def test_complete_sends_directly_without_composer(self):

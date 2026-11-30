@@ -169,12 +169,16 @@ def normalize_choice_groups(raw: Any, source: str = "") -> list[dict[str, Any]]:
             if choice is None:
                 continue
             # Older runs may already have stringified a Python dict before it was saved.
-            if isinstance(choice, str) and choice.lstrip().startswith("{'label'"):
+            if isinstance(choice, str) and choice.lstrip().startswith("{"):
+                parsed_choice = None
                 try:
-                    parsed_choice = ast.literal_eval(choice)
-                except (SyntaxError, ValueError):
-                    parsed_choice = None
-                if isinstance(parsed_choice, dict):
+                    parsed_choice = json.loads(choice)
+                except (TypeError, ValueError):
+                    try:
+                        parsed_choice = ast.literal_eval(choice)
+                    except (SyntaxError, ValueError):
+                        pass
+                if isinstance(parsed_choice, dict) and any(key in parsed_choice for key in ("label", "value")):
                     choice = parsed_choice
             if isinstance(choice, dict):
                 label = str(choice.get("label") or "").strip()
@@ -186,6 +190,8 @@ def normalize_choice_groups(raw: Any, source: str = "") -> list[dict[str, Any]]:
             else:
                 label = str(choice).strip()
                 value = str(raw_values[choice_index] or label).strip() if choice_index < len(raw_values) else label
+                if not label:
+                    continue
             if label:
                 choices.append(label)
                 choice_values.append(value or label)

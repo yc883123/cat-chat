@@ -441,10 +441,41 @@ class ProtocolMixins:
     # off 本来就不发思考、auto 未发任何强度参数，二者都「无档可降」。
 
     @staticmethod
-    def _lower_reasoning_effort(effort: str, profile: dict[str, Any] | None = None) -> str:
-        """返回下一档思考强度；不可降（off/low/auto/未知/该档未声明）时返回空串。"""
-        preset = thinking_module.resolve_thinking(profile or {})
-        return thinking_module.lower_effort(preset, effort)
+    def _lower_reasoning_effort(
+        effort: str,
+        profile: dict[str, Any] | None = None,
+        *,
+        max_tokens: int | None = None,
+        tool_continuation: bool = False,
+    ) -> str:
+        """返回下一档思考强度；不可降（off/low/auto/未知/该档未声明）时返回空串。
+
+        Gemini / Claude 的原生能力表同样要跳过「线上值实际相同」的相邻档位。
+        """
+        return thinking_module.lower_effort_for_profile(
+            profile or {},
+            effort,
+            max_tokens=max_tokens,
+            tool_continuation=tool_continuation,
+        )
+
+    @staticmethod
+    def _apply_thinking(
+        payload: dict[str, Any],
+        profile: dict[str, Any],
+        effort: str,
+        *,
+        max_tokens: int | None = None,
+        tool_continuation: bool = False,
+    ) -> dict[str, Any]:
+        """把当前档位的思考配置合并进请求体（含 Gemini/Claude 原生嵌套字段）。"""
+        return thinking_module.apply_thinking(
+            payload,
+            profile,
+            effort,
+            max_tokens=max_tokens,
+            tool_continuation=tool_continuation,
+        )
 
     @staticmethod
     def _thinking_preset(profile: dict[str, Any]) -> dict[str, Any]:
@@ -466,7 +497,8 @@ class ProtocolMixins:
 
         数据驱动：映射表在 ``naiba.llm.thinking.THINKING_PRESETS``，本函数只做转发。
         保留旧签名（``deepseek`` / ``kimi_k3``）以便旧调用点与既有守门用例继续可用；
-        新代码请用 ``_thinking_patch(profile, effort)``（带卡片覆盖与发前校验）。
+        新代码请用 ``_apply_thinking(payload, profile, effort)``（带卡片覆盖、原生嵌套
+        合并与发前校验）。
         未声明的档位在此入口**容错为空**（``strict=False``），保持既有语义。
         """
         preset = thinking_module.find_preset(

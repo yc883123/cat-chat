@@ -1345,6 +1345,16 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         headers = {"Content-Type": "application/json", "User-Agent": API_USER_AGENT}
         native_tools = ModelRuntime._tool_schemas(options.get("tools"), request_format)
         response_format = request_format
+        # 原生思考（Claude 手动预算）要的回填参数：请求里续接的是带 tool_calls 的
+        # assistant 轮时无法回传 thinking signature，降档重建时保持同一判定。
+        thinking_max_tokens: int | None = None
+        thinking_tool_continuation = False
+        last_assistant = next(
+            (item for item in reversed(messages) if str(item.get("role") or "") == "assistant"),
+            None,
+        )
+        if isinstance(last_assistant, dict):
+            thinking_tool_continuation = isinstance(last_assistant.get("tool_calls"), list)
 
         if request_format == "openai_chat":
             endpoint = ModelRuntime._with_endpoint(base_url, "/v1/chat/completions")
@@ -1370,15 +1380,9 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 payload["tool_choice"] = "auto"
                 payload["parallel_tool_calls"] = True
             # 思考强度按 provider 画像的预设解析（卡片 thinking > 模型名 > request_format
-            # 默认）。Kimi K2.x 落到「不发字段」的预设，不再「首请求必然先 400 一次」。
-            reasoning_params = ModelRuntime._thinking_patch(profile, reasoning_effort)
-            # DeepSeek selects thinking behavior from the model itself; its
-            # OpenAI-compatible endpoint does not accept OpenAI's
-            # `reasoning_effort` request field.（预设已声明全 null，这条显式抑制是兜底。）
-            if ModelRuntime._is_deepseek_profile(profile):
-                reasoning_params = {}
-            if reasoning_params:
-                payload.update(reasoning_params)
+            # 默认）。DeepSeek Chat 已核实的模型族由预设声明 thinking.type 与
+            # reasoning_effort；历史模型落到全 null 的 legacy 预设，仍不发任何字段。
+            payload = ModelRuntime._apply_thinking(payload, profile, reasoning_effort)
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
         elif request_format == "codex_responses":
@@ -1404,9 +1408,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 payload["tools"] = native_tools
                 payload["tool_choice"] = "auto"
                 payload["parallel_tool_calls"] = True
-            reasoning_params = ModelRuntime._thinking_patch(profile, reasoning_effort)
-            if reasoning_params:
-                payload.update(reasoning_params)
+            payload = ModelRuntime._apply_thinking(payload, profile, reasoning_effort)
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
         elif request_format == "gemini":
@@ -1433,6 +1435,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
             if native_tools:
                 payload["tools"] = [{"functionDeclarations": native_tools}]
                 payload["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
+            payload = ModelRuntime._apply_thinking(
+                payload, profile, reasoning_effort, max_tokens=max_tokens
+            )
+            thinking_max_tokens = max_tokens
             if api_key:
                 headers["x-goog-api-key"] = api_key
         elif request_format == "claude":
@@ -1477,6 +1483,14 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
             # 在最后一条非 tool_result 的 user 消息末尾追加缓存断点，
             # 让编辑重开时编辑点之前的前缀命中 Anthropic prompt cache。
             ModelRuntime._claude_apply_cache_control(payload["messages"])
+            thinking_max_tokens = claude_max_tokens
+            payload = ModelRuntime._apply_thinking(
+                payload,
+                profile,
+                reasoning_effort,
+                max_tokens=claude_max_tokens,
+                tool_continuation=thinking_tool_continuation,
+            )
             if api_key:
                 headers["x-api-key"] = api_key
             headers["anthropic-version"] = "2023-06-01"
@@ -1501,9 +1515,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 payload["options"] = ollama_options
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
-            reasoning_params = ModelRuntime._thinking_patch(profile, reasoning_effort)
-            if reasoning_params:
-                payload.update(reasoning_params)
+            payload = ModelRuntime._apply_thinking(payload, profile, reasoning_effort)
         elif request_format == "lm_studio":
             if native_tools:
                 # LM Studio exposes an OpenAI-compatible endpoint for native
@@ -1541,9 +1553,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 context_window = profile.get("context_window") or profile.get("context_size")
                 if context_window:
                     payload["context_length"] = int(context_window)
-                reasoning_params = ModelRuntime._thinking_patch(profile, reasoning_effort)
-                if reasoning_params:
-                    payload.update(reasoning_params)
+                payload = ModelRuntime._apply_thinking(payload, profile, reasoning_effort)
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
         else:
@@ -2058,8 +2068,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     # OpenAI-compatible gateways disagree on whether they
                     # accept optional thinking fields. Retry once with those
                     # fields removed; never duplicate a tool submission beyond
-                    # this protocol-only retry.
-                    fallback_payload = dict(payload)
+                    # this protocol-only retry. strip 只清思考相关键（含本轮新增的
+                    # DeepSeek thinking / Gemini thinkingConfig / Claude output_config.effort），
+                    # 同级温度、输出上限和其他配置保留。
+                    fallback_payload = thinking_module.strip_thinking_fields(dict(payload))
                     fallback_messages = []
                     for message in fallback_payload.get("messages", []):
                         if isinstance(message, dict):
@@ -2067,7 +2079,6 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                             message.pop("reasoning_content", None)
                         fallback_messages.append(message)
                     fallback_payload["messages"] = fallback_messages
-                    fallback_payload.pop("reasoning_effort", None)
                     # 同上：回写 payload，让后续兜底分支在「已剥掉思考字段」的基底上继续。
                     payload = fallback_payload
                     request = urllib.request.Request(
@@ -2213,12 +2224,23 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 )
                 lowered_note = ""
                 if reasoning_only:
-                    lowered = ModelRuntime._lower_reasoning_effort(current_effort, profile)
+                    lowered = ModelRuntime._lower_reasoning_effort(
+                        current_effort,
+                        profile,
+                        max_tokens=thinking_max_tokens,
+                        tool_continuation=thinking_tool_continuation,
+                    )
                     if lowered:
                         current_effort = lowered
                         effort_lowered_on_retry = True
                         payload = thinking_module.strip_thinking_fields(payload)
-                        payload.update(ModelRuntime._thinking_patch(profile, current_effort))
+                        payload = ModelRuntime._apply_thinking(
+                            payload,
+                            profile,
+                            current_effort,
+                            max_tokens=thinking_max_tokens,
+                            tool_continuation=thinking_tool_continuation,
+                        )
                         request = urllib.request.Request(
                             endpoint,
                             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -2256,15 +2278,26 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     # 按该 provider 预设的词表顺序下探一档（见 thinking.lower_effort）：
                     # K3 的 low/high/max 退到「声明顺序里的上一档」，而不是「应用四档减一」
                     # 退到不存在的中档；不再按协议族写白名单（LM Studio 等本地方言同样可降）。
-                    # openai_chat + DeepSeek 预设不发任何思考字段，降档无从谈起。
-                    lowered = ModelRuntime._lower_reasoning_effort(current_effort, profile)
+                    # DeepSeek 4.x 的 medium/high 线上值相同，会跳过等价值继续下探。
+                    lowered = ModelRuntime._lower_reasoning_effort(
+                        current_effort,
+                        profile,
+                        max_tokens=thinking_max_tokens,
+                        tool_continuation=thinking_tool_continuation,
+                    )
                     if lowered:
                         current_effort = lowered
                         effort_lowered_on_retry = True
                         # 先剥掉旧方言字段再补新档，避免 reasoning / reasoning_effort 两种
                         # 落点同时残留在请求体里（strip 返回副本，不动上面那份 payload）。
                         payload = thinking_module.strip_thinking_fields(payload)
-                        payload.update(ModelRuntime._thinking_patch(profile, current_effort))
+                        payload = ModelRuntime._apply_thinking(
+                            payload,
+                            profile,
+                            current_effort,
+                            max_tokens=thinking_max_tokens,
+                            tool_continuation=thinking_tool_continuation,
+                        )
                         request = urllib.request.Request(
                             endpoint,
                             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),

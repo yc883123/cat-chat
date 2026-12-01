@@ -526,15 +526,22 @@ class OnlineRetryTests(unittest.TestCase):
         for call in calls:
             self.assertNotIn("reasoning", json.loads(call.data.decode("utf-8")))
 
-    def test_reasoning_only_openai_deepseek_does_not_lower(self) -> None:
-        """openai_chat + DeepSeek 画像不发思考字段（端点拒收）：降档无从谈起。"""
+    def test_reasoning_only_openai_deepseek_lowers_skipping_equal_wire(self) -> None:
+        """DeepSeek 4.x Chat：high 与 medium 线上值相同，降档必须直接退到 low。"""
         calls, _content, error = self._run(
             [REASONING_ONLY_OPENAI_STREAM], options={"stream": True},
             profile={**PROFILE_OPENAI, "reasoning_effort": "high"})
         self.assertEqual(len(calls), 4)
-        self.assertIsInstance(error, EmptyModelStreamError)
-        for call in calls:
-            self.assertNotIn("reasoning_effort", json.loads(call.data.decode("utf-8")))
+        # 发生过真实降档时，最终错误是带诊断的 RuntimeError（既有语义）。
+        self.assertIn("降低思考强度", str(error))
+        payloads = [json.loads(call.data.decode("utf-8")) for call in calls]
+        self.assertEqual(
+            payloads[0].get("thinking"), {"type": "enabled"},
+            "DeepSeek 4.x 的 high 必须带思考开关",
+        )
+        self.assertEqual(payloads[0].get("reasoning_effort"), "high")
+        self.assertEqual(payloads[1].get("reasoning_effort"), "low",
+                         "medium 与 high 等值：重试必须跳过 medium 直接降 low")
 
     def test_reasoning_only_openai_gpt_lowers_effort(self) -> None:
         """openai_chat + GPT：reasoning_effort 在线可控，重试降档 high→medium。"""
@@ -857,6 +864,263 @@ class ThinkingDialectWireTests(unittest.TestCase):
     def test_deepseek_codex_mapping_unchanged(self) -> None:
         self.assertEqual(self._payload_for(PROFILE, "off").get("reasoning"), {"effort": "none"})
         self.assertEqual(self._payload_for(PROFILE, "high").get("reasoning"), {"effort": "max"})
+
+
+class NativeThinkingWireTests(unittest.TestCase):
+    """DeepSeek Chat / Gemini / Claude 原生思考字段的**实际请求体**证据。
+
+    只测 thinking_payload 的返回值不够：参数生成后仍可能在分支里被清空、
+    或拼错嵌套位置（Gemini 的落点是 generationConfig.thinkingConfig）。
+    """
+
+    DEEPSEEK_V4 = {
+        "kind": "online", "name": "ds", "base_url": "https://api.deepseek.com",
+        "model": "deepseek-v4.1-flash", "request_format": "openai_chat", "api_key": "sk-test",
+    }
+    GEMINI_25_FLASH = {
+        "kind": "online", "name": "g", "base_url": "https://generativelanguage.googleapis.com",
+        "model": "gemini-2.5-flash", "request_format": "gemini", "api_key": "test",
+        "temperature": 0.4,
+    }
+    GEMINI_38_FLASH = {**GEMINI_25_FLASH, "model": "gemini-3.8-flash"}
+    GEMINI_3_PRO_PREVIEW = {**GEMINI_25_FLASH, "model": "gemini-3-pro-preview"}
+    CLAUDE_45 = {
+        "kind": "online", "name": "c", "base_url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4-5", "request_format": "claude", "api_key": "sk-ant-test",
+        "temperature": 0.3,
+    }
+    GEMINI_DONE = {
+        "candidates": [{"content": {"parts": [{"text": "pong"}]}}],
+        "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2},
+    }
+    CLAUDE_DONE = {"content": [{"type": "text", "text": "pong"}]}
+
+    def _calls(
+        self,
+        profile: dict,
+        effort: str,
+        *,
+        body: dict,
+        messages: list | None = None,
+        options: dict | None = None,
+        outcomes: list | None = None,
+    ) -> tuple[list, str, BaseException | None]:
+        calls: list = []
+        sequence = outcomes or [body]
+        dump_dir = tempfile.mkdtemp(prefix="naiba-native-thinking-")
+        self.addCleanup(shutil.rmtree, dump_dir, ignore_errors=True)
+
+        def fake_open(request, timeout, cancel_event=None, opener=None):
+            calls.append(request)
+            outcome = sequence[min(len(calls) - 1, len(sequence) - 1)]
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return FakeStreamResponse(outcome) if isinstance(outcome, list) else FakeResponse(outcome)
+
+        with mock.patch.object(ModelRuntime, "_urlopen_cancelable", fake_open), \
+                mock.patch("naiba.llm.runtime.time.sleep"), \
+                mock.patch.dict(os.environ, {"NAIBA_ERROR_DUMP_DIR": dump_dir}, clear=False):
+            try:
+                content = ModelRuntime().complete(
+                    {**profile, "reasoning_effort": effort},
+                    messages or MESSAGES,
+                    options if options is not None else {"stream": False},
+                    None,
+                )
+                error = None
+            except RuntimeError as exc:
+                content, error = "", exc
+        return calls, content, error
+
+    @staticmethod
+    def _payload(call) -> dict:
+        return json.loads(call.data.decode("utf-8"))
+
+    def test_deepseek_chat_five_efforts_on_wire(self) -> None:
+        expectations = {
+            "auto": (None, None),
+            "off": ({"type": "disabled"}, None),
+            "low": ({"type": "enabled"}, "low"),
+            "medium": ({"type": "enabled"}, "high"),
+            "high": ({"type": "enabled"}, "high"),
+        }
+        for effort, (thinking, reasoning_effort) in expectations.items():
+            with self.subTest(effort=effort):
+                calls, _content, error = self._calls(
+                    self.DEEPSEEK_V4, effort, body=PLAIN_OPENAI_DONE)
+                self.assertIsNone(error)
+                payload = self._payload(calls[0])
+                self.assertEqual(payload.get("thinking"), thinking)
+                self.assertEqual(payload.get("reasoning_effort"), reasoning_effort)
+
+    def test_legacy_deepseek_chat_still_sends_nothing(self) -> None:
+        calls, _content, _error = self._calls(
+            {**self.DEEPSEEK_V4, "model": "deepseek-chat"}, "high", body=PLAIN_OPENAI_DONE)
+        payload = self._payload(calls[0])
+        self.assertNotIn("thinking", payload)
+        self.assertNotIn("reasoning_effort", payload)
+
+    def test_gemini_25_budget_lands_under_generation_config(self) -> None:
+        calls, _content, _error = self._calls(
+            self.GEMINI_25_FLASH, "high", body=self.GEMINI_DONE)
+        generation = self._payload(calls[0])["generationConfig"]
+        self.assertEqual(generation["thinkingConfig"], {"thinkingBudget": 6144})
+        self.assertEqual(generation["temperature"], 0.4, "既有温度必须保留")
+        self.assertEqual(generation["maxOutputTokens"], 8192, "既有输出上限必须保留")
+
+        calls, _content, _error = self._calls(
+            self.GEMINI_25_FLASH, "off", body=self.GEMINI_DONE)
+        self.assertEqual(
+            self._payload(calls[0])["generationConfig"]["thinkingConfig"],
+            {"thinkingBudget": 0},
+            "Flash 的 off 必须是真正的关闭参数",
+        )
+
+    def test_gemini_tools_survive_thinking_merge(self) -> None:
+        tools = [{"name": "read_file", "description": "read",
+                  "parameters": {"type": "object", "properties": {}}}]
+        calls, _content, _error = self._calls(
+            self.GEMINI_25_FLASH, "medium", body=self.GEMINI_DONE,
+            options={"stream": False, "tools": tools})
+        payload = self._payload(calls[0])
+        self.assertEqual(payload["tools"][0]["functionDeclarations"][0]["name"], "read_file")
+        self.assertEqual(
+            payload["generationConfig"]["thinkingConfig"], {"thinkingBudget": 4096})
+
+    def test_gemini_3_levels_and_capability_merge(self) -> None:
+        calls, _content, _error = self._calls(
+            self.GEMINI_3_PRO_PREVIEW, "medium", body=self.GEMINI_DONE)
+        self.assertEqual(
+            self._payload(calls[0])["generationConfig"]["thinkingConfig"],
+            {"thinkingLevel": "high"},
+            "只支持 low/high 的模型：medium 合并到 high",
+        )
+        calls, _content, _error = self._calls(
+            self.GEMINI_38_FLASH, "off", body=self.GEMINI_DONE)
+        self.assertEqual(
+            self._payload(calls[0])["generationConfig"]["thinkingConfig"],
+            {"thinkingLevel": "low"},
+        )
+
+    def test_unverified_gemini_model_gets_no_native_fields(self) -> None:
+        calls, _content, _error = self._calls(
+            {**self.GEMINI_25_FLASH, "model": "gemini-1.5-pro"}, "high",
+            body=self.GEMINI_DONE)
+        payload = self._payload(calls[0])
+        self.assertNotIn("thinkingConfig", payload.get("generationConfig") or {})
+
+    def test_claude_extended_thinking_budget_and_temperature(self) -> None:
+        calls, _content, _error = self._calls(
+            self.CLAUDE_45, "high", body=self.CLAUDE_DONE)
+        payload = self._payload(calls[0])
+        self.assertEqual(payload["thinking"], {"type": "enabled", "budget_tokens": 6144})
+        self.assertLess(payload["thinking"]["budget_tokens"], payload["max_tokens"])
+        self.assertNotIn("temperature", payload, "开启思考时旧模型拒绝 temperature")
+        self.assertEqual(payload["max_tokens"], 8192, "输出上限策略不变")
+
+    def test_claude_extended_off_and_tool_continuation_keep_temperature(self) -> None:
+        calls, _content, _error = self._calls(self.CLAUDE_45, "off", body=self.CLAUDE_DONE)
+        payload = self._payload(calls[0])
+        self.assertNotIn("thinking", payload, "旧模型 off = 不传字段（默认不思考）")
+        self.assertEqual(payload["temperature"], 0.3)
+
+        tool_messages = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "t1", "name": "read_file", "arguments": {}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "ok"},
+        ]
+        calls, _content, _error = self._calls(
+            self.CLAUDE_45, "high", body=self.CLAUDE_DONE, messages=tool_messages)
+        payload = self._payload(calls[0])
+        self.assertNotIn("thinking", payload, "工具续轮无法回传 signature：保持关闭")
+        self.assertEqual(payload["temperature"], 0.3)
+
+    def test_claude_adaptive_models(self) -> None:
+        opus5 = {**self.CLAUDE_45, "model": "claude-opus-5"}
+        calls, _content, _error = self._calls(opus5, "high", body=self.CLAUDE_DONE)
+        payload = self._payload(calls[0])
+        self.assertEqual(payload["output_config"], {"effort": "high"})
+        self.assertNotIn("temperature", payload)
+
+        calls, _content, _error = self._calls(opus5, "off", body=self.CLAUDE_DONE)
+        self.assertEqual(self._payload(calls[0])["thinking"], {"type": "disabled"})
+
+        opus46 = {**self.CLAUDE_45, "model": "claude-opus-4-6"}
+        calls, _content, _error = self._calls(opus46, "high", body=self.CLAUDE_DONE)
+        payload = self._payload(calls[0])
+        self.assertEqual(payload["thinking"], {"type": "adaptive"})
+        self.assertEqual(payload["output_config"], {"effort": "high"})
+
+        sonnet55 = {**self.CLAUDE_45, "model": "claude-sonnet-5-5"}
+        calls, _content, _error = self._calls(sonnet55, "off", body=self.CLAUDE_DONE)
+        self.assertEqual(self._payload(calls[0])["thinking"], {"type": "between_tools"})
+
+    def test_claude_unknown_model_untouched(self) -> None:
+        calls, _content, _error = self._calls(
+            {**self.CLAUDE_45, "model": "claude-3-5-sonnet"}, "high", body=self.CLAUDE_DONE)
+        payload = self._payload(calls[0])
+        self.assertNotIn("thinking", payload)
+        self.assertNotIn("output_config", payload)
+        self.assertEqual(payload["temperature"], 0.3)
+
+    def test_rejected_thinking_field_retry_strips_only_thinking(self) -> None:
+        """网关拒绝 thinking 字段时，兼容重试只剥思考键，保留同级其他配置。"""
+        rejection = http_error(
+            400,
+            json.dumps({"error": {"message": "thinking is an unknown field"}}),
+            "Bad Request",
+        )
+        calls, content, error = self._calls(
+            {**self.DEEPSEEK_V4, "temperature": 0.5},
+            "high",
+            body=PLAIN_OPENAI_DONE,
+            outcomes=[rejection, PLAIN_OPENAI_DONE],
+        )
+        self.assertIsNone(error)
+        self.assertEqual(content, "pong")
+        self.assertEqual(len(calls), 2, "只做一次协议兼容重试")
+        first = self._payload(calls[0])
+        second = self._payload(calls[1])
+        self.assertEqual(first.get("thinking"), {"type": "enabled"})
+        self.assertNotIn("thinking", second)
+        self.assertNotIn("reasoning_effort", second)
+        self.assertEqual(second.get("temperature"), 0.5, "同级配置必须保留")
+
+    def test_claude_retry_lowers_budget_and_keeps_other_fields(self) -> None:
+        thinking_only = [
+            b'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"long"}}\n',
+            b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}\n',
+        ]
+        done = [
+            b'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"\xe7\xad\x94\xe5\xa4\x8d"}}\n',
+            b'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}\n',
+            b'data: {"type":"message_stop"}\n',
+        ]
+        calls, content, error = self._calls(
+            self.CLAUDE_45, "high", body=self.CLAUDE_DONE,
+            options={"stream": True}, outcomes=[thinking_only, done])
+        self.assertIsNone(error)
+        self.assertEqual(content, "答复")
+        payloads = [self._payload(call) for call in calls]
+        self.assertEqual(payloads[0]["thinking"]["budget_tokens"], 6144)
+        self.assertEqual(payloads[1]["thinking"]["budget_tokens"], 4096,
+                         "空流重试必须真实降低预算")
+        self.assertNotIn("temperature", payloads[1], "重建不得把冲突参数带回来")
+        self.assertEqual(payloads[1]["max_tokens"], 8192)
+
+    def test_gemini_lowering_skips_equal_wire_values(self) -> None:
+        """能力表里线上值相同的相邻档位不报「已降低」。"""
+        self.assertEqual(
+            ModelRuntime._lower_reasoning_effort("medium", self.GEMINI_3_PRO_PREVIEW), "low"
+        )
+        self.assertEqual(
+            ModelRuntime._lower_reasoning_effort("high", self.GEMINI_3_PRO_PREVIEW), "low",
+            "pro-preview 的 high 与 medium 都是 high：跳过等价值直接降 low",
+        )
+        self.assertEqual(
+            ModelRuntime._lower_reasoning_effort("low", self.GEMINI_3_PRO_PREVIEW), ""
+        )
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@
 """
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 # 思考字段的 wire 方言（决定怎么拼，不决定值）。
@@ -47,12 +48,14 @@ THINKING_FORMAT_OPENAI = "openai"            # {"reasoning_effort": <值>}
 THINKING_FORMAT_RESPONSES = "responses"      # {"reasoning": {"effort": <值>}}
 THINKING_FORMAT_OLLAMA = "ollama"            # {"think": <值>}
 THINKING_FORMAT_LM_STUDIO = "lm_studio"      # {"reasoning": <值>}
+THINKING_FORMAT_DEEPSEEK = "deepseek"        # {"thinking": {"type": ...}, "reasoning_effort": ...}
 THINKING_FORMAT_NONE = "none"                # 不发任何字段
 THINKING_FORMATS = frozenset({
     THINKING_FORMAT_OPENAI,
     THINKING_FORMAT_RESPONSES,
     THINKING_FORMAT_OLLAMA,
     THINKING_FORMAT_LM_STUDIO,
+    THINKING_FORMAT_DEEPSEEK,
     THINKING_FORMAT_NONE,
 })
 
@@ -85,8 +88,10 @@ def normalize_effort(value: Any) -> str:
 def is_deepseek_profile(profile: dict[str, Any]) -> bool:
     """是否 DeepSeek 方言画像（模型名或官方域名）。
 
-    DeepSeek 的 OpenAI 兼容端点**不收** ``reasoning_effort``（它从模型本身选择是否思考），
-    且要求每一条重放的 assistant 消息带 ``reasoning_content``。
+    DeepSeek 的思考模式要求每一条重放的 assistant 消息带 ``reasoning_content``。
+    思考开关/强度参数是否发送由预设行决定：``deepseek`` 行只覆盖已核实的
+    ``deepseek-v4`` / ``deepseek-flash`` 模型族，历史模型落到 ``deepseek_legacy``
+    全 null 行（仍不发任何字段）。
     """
     base_url = str(profile.get("base_url") or "").lower()
     model = str(profile.get("model") or "").lower()
@@ -114,10 +119,30 @@ THINKING_PRESETS: tuple[dict[str, Any], ...] = (
         "match": {"request_format": "codex_responses", "deepseek": True},
     },
     {
-        # DeepSeek 从模型本身决定思考；OpenAI 兼容端点拒收 reasoning_effort。
-        # 全 null = 「无字段可发」的声明；调用点仍保留一条显式抑制兜底（照 A0 方案）。
-        # ceiling 沿用既有 clamp（>393216 会被 DeepSeek 拒）。
+        # DeepSeek 思考模式（官方 Chat Completions 契约，2026-12 核对）：
+        # thinking.type = enabled / disabled，reasoning_effort = low / high / max（默认 high）。
+        # 只对已核实支持的模型族启用：4.x 与官方示例 deepseek-flash；历史模型/未经核实
+        # 的名字继续落到下面全 null 的 legacy 行，避免「名字带 DeepSeek 就统一套参数」。
+        # 界面 medium 与 high 同发 high 是本轮明确接受的合并；不把 high 升级为 max。
         "id": "deepseek",
+        "format": THINKING_FORMAT_DEEPSEEK,
+        "efforts": {
+            "off": {"thinking": {"type": "disabled"}},
+            "low": {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
+            "medium": {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
+            "high": {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
+        },
+        # ceiling 沿用既有 clamp（>393216 会被 DeepSeek 拒）。
+        "max_output_ceiling": 393216,
+        "match": {
+            "request_format": "openai_chat",
+            "deepseek": True,
+            "model_contains": ("deepseek-v4", "deepseek-flash"),
+        },
+    },
+    {
+        # 未核实能力的历史 DeepSeek 模型/端点：不发任何思考字段（原有行为）。
+        "id": "deepseek_legacy",
         "format": THINKING_FORMAT_NONE,
         "efforts": dict(_ALL_NULL_EFFORTS),
         "max_output_ceiling": 393216,
@@ -277,9 +302,9 @@ def _validate_efforts(raw: Any) -> dict[str, Any]:
         )
     efforts: dict[str, Any] = {}
     for key, value in raw.items():
-        if value is not None and not isinstance(value, (str, bool, int)):
-            raise ThinkingConfigError(f"thinking.efforts.{key} 必须是字符串或 null")
-        efforts[key] = value
+        if value is not None and not isinstance(value, (str, bool, int, dict)):
+            raise ThinkingConfigError(f"thinking.efforts.{key} 必须是字符串、整数、对象或 null")
+        efforts[key] = copy.deepcopy(value) if isinstance(value, dict) else value
     return efforts
 
 
@@ -356,6 +381,11 @@ def thinking_payload(preset: dict[str, Any], effort: Any, *, strict: bool = True
     if value is None:
         return {}
     fmt = str(preset.get("format") or THINKING_FORMAT_NONE)
+    if fmt == THINKING_FORMAT_DEEPSEEK:
+        # DeepSeek 的开关与强度是同一份补丁（dict 值），不能拆成两处拼。
+        return copy.deepcopy(value) if isinstance(value, dict) else {}
+    if not isinstance(value, (str, bool, int)):
+        return {}
     if fmt == THINKING_FORMAT_OPENAI:
         return {"reasoning_effort": value}
     if fmt == THINKING_FORMAT_RESPONSES:
@@ -369,10 +399,30 @@ def thinking_payload(preset: dict[str, Any], effort: Any, *, strict: bool = True
 
 
 def strip_thinking_fields(payload: dict[str, Any]) -> dict[str, Any]:
-    """剥掉请求体里已有的思考字段（降档重建负载时先剥再补，避免两种方言残留）。"""
+    """剥掉请求体里已有的思考字段（降档重建负载时先剥再补，避免两种方言残留）。
+
+    只清思考相关键：``generationConfig`` 的温度/输出上限、``output_config`` 的
+    其他配置等同级字段原样保留。
+    """
     cleaned = dict(payload)
     for key in THINKING_WIRE_KEYS:
         cleaned.pop(key, None)
+    generation = cleaned.get("generationConfig")
+    if isinstance(generation, dict):
+        generation = dict(generation)
+        generation.pop("thinkingConfig", None)
+        if generation:
+            cleaned["generationConfig"] = generation
+        else:
+            cleaned.pop("generationConfig", None)
+    output_config = cleaned.get("output_config")
+    if isinstance(output_config, dict):
+        output_config = dict(output_config)
+        output_config.pop("effort", None)
+        if output_config:
+            cleaned["output_config"] = output_config
+        else:
+            cleaned.pop("output_config", None)
     return cleaned
 
 
@@ -382,6 +432,9 @@ def lower_effort(preset: dict[str, Any], effort: Any) -> str:
     「应用四档减一」的写死映射对只声明 low/high/max 的词表会降到不存在的档
     （例如 K3 的线上档位里没有 medium）。按 ``efforts`` 的**声明顺序**退就没有这个问题，
     同时保住既有语义：退到 ``off``（= 不发字段）不算「降档」，返回空串。
+
+    线上值**实际相同**的相邻档位要跳过：DeepSeek Chat 的 medium 与 high 都发
+    ``reasoning_effort=high``，把 high → medium 报成「已降低思考强度」是假的。
     """
     key = normalize_effort(effort)
     efforts = preset.get("efforts") or {}
@@ -391,10 +444,19 @@ def lower_effort(preset: dict[str, Any], effort: Any) -> str:
     index = declared.index(key)
     if index == 0:
         return ""
-    previous = declared[index - 1]
-    if previous == "off" or efforts.get(previous) is None:
-        return ""
-    return previous
+    current_wire = thinking_payload(preset, key, strict=False)
+    while index > 0:
+        previous = declared[index - 1]
+        if previous == "off":
+            return ""
+        previous_wire = thinking_payload(preset, previous, strict=False)
+        if not previous_wire:
+            # 该档不发任何字段（等同关闭思考/未声明）：按原语义到此为止。
+            return ""
+        if previous_wire != current_wire:
+            return previous
+        index -= 1
+    return ""
 
 
 def max_output_ceiling(preset: dict[str, Any]) -> int:
@@ -402,6 +464,328 @@ def max_output_ceiling(preset: dict[str, Any]) -> int:
         return max(0, int(preset.get("max_output_ceiling") or 0))
     except (TypeError, ValueError):
         return 0
+
+
+# ---------------------------------------------------------------------------
+# 原生协议（Gemini / Claude）的思考参数
+# ---------------------------------------------------------------------------
+# 这两家的思考字段是**嵌套且有模型能力分支**的，不能像 OpenAI 方言那样只给一个
+# 顶层键值。能力表按「官方文档 + 模型名族」声明；未核实的模型一律不发送任何
+# 原生字段（保持修复前的行为），发前也不报错——旧会话的显式档位在支持的模型上
+# 生效，在不支持的模型上维持原样。
+
+# Gemini 经典 generateContent 的 generationConfig.thinkingConfig：
+# 2.5 用 thinkingBudget（Flash/Lite 可 0 关闭，Pro 不能关闭），3 代起用 thinkingLevel。
+_GEMINI_LEVEL_PREFERENCE: dict[str, tuple[str, ...]] = {
+    "off": ("minimal", "low", "medium", "high"),
+    "low": ("low", "minimal", "medium", "high"),
+    "medium": ("medium", "high", "low", "minimal"),
+    "high": ("high", "medium", "low", "minimal"),
+}
+
+# thinkingBudget 与 maxOutputTokens 共用同一份输出额度（官方：max_output_tokens
+# 含思考 token，命中即 incomplete/截断）。显式档位请求若带输出上限，预算最多占
+# 25%/50%/75%，给正文留余额；未带上限时按能力表原值发送。
+_GEMINI_BUDGET_RATIOS = {"low": 0.25, "medium": 0.5, "high": 0.75}
+
+_GEMINI_THINKING_RULES: tuple[dict[str, Any], ...] = (
+    # Nano Banana Pro 固定高思考、不能调低，也不接受 thinkingConfig。
+    {"patterns": ("gemini-3-pro-image", "nano-banana-pro"), "mode": "fixed"},
+    # 2.5 Pro：128..32768，不能关闭；预算值取官方区间与默认动态上限（8192）。
+    {
+        "patterns": ("gemini-2.5-pro",),
+        "mode": "budget",
+        "budgets": {"off": 128, "low": 1024, "medium": 8192, "high": 32768},
+    },
+    # 2.5 Flash-Lite：0 可关闭，512..24576。
+    {
+        "patterns": ("gemini-2.5-flash-lite",),
+        "mode": "budget",
+        "budgets": {"off": 0, "low": 1024, "medium": 8192, "high": 24576},
+    },
+    # 2.5 Flash：0 可关闭，1..24576。
+    {
+        "patterns": ("gemini-2.5-flash",),
+        "mode": "budget",
+        "budgets": {"off": 0, "low": 1024, "medium": 8192, "high": 24576},
+    },
+    # 3 代只认 low/high 的版本（官方档位表）。
+    {"patterns": ("gemini-3-pro-preview",), "mode": "levels", "levels": ("low", "high")},
+    # 只认 minimal/high 的图像版。
+    {
+        "patterns": ("gemini-3.1-flash-lite-image",),
+        "mode": "levels",
+        "levels": ("minimal", "high"),
+    },
+    # 官方档位表里明确支持 minimal 的 3.x 系列（3.8-flash 只支持 low/medium/high，
+    # 不能放进这一行，否则 off 会发出非法的 minimal）。
+    {
+        "patterns": (
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3-flash-preview",
+        ),
+        "mode": "levels",
+        "levels": ("minimal", "low", "medium", "high"),
+    },
+    # 其余 Gemini 3 / 4：low/medium/high（4 系另支持 xhigh，本轮界面没有该档）。
+    {"patterns": ("gemini-3", "gemini-4"), "mode": "levels", "levels": ("low", "medium", "high")},
+)
+
+# Claude Messages API：
+# - 5.x / Fable / Mythos：默认自适应思考，output_config.effort 是主控制；
+# - 4.6~4.8：默认关闭，显式 thinking.type=adaptive 才开启，再配 effort；
+# - 旧模型：只支持 thinking.type=enabled + budget_tokens（预算必须小于 max_tokens）。
+# off 的处理按模型能力区分：能关的发 disabled/between_tools；不能关的退到最低 effort，
+# 不发送非法值、也不声称已关闭。
+_CLAUDE_MIN_THINKING_BUDGET = 1024
+
+_CLAUDE_THINKING_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "patterns": ("opus-5-5",),
+        "mode": "effort",
+        "off": {"output_config": {"effort": "low"}},
+    },
+    {
+        "patterns": ("sonnet-5-5",),
+        "mode": "effort",
+        "off": {"thinking": {"type": "between_tools"}},
+    },
+    {
+        "patterns": ("haiku-5-5",),
+        "mode": "effort",
+        "off": {"thinking": {"type": "disabled"}},
+    },
+    {
+        "patterns": ("opus-5", "sonnet-5"),
+        "mode": "effort",
+        "off": {"thinking": {"type": "disabled"}},
+    },
+    {
+        "patterns": ("fable", "mythos"),
+        "mode": "effort",
+        "off": {"output_config": {"effort": "low"}},
+    },
+    {
+        "patterns": ("opus-4-8", "opus-4-7", "opus-4-6", "sonnet-4-6"),
+        "mode": "adaptive_effort",
+        "off": None,
+    },
+    {
+        "patterns": (
+            "opus-4-5",
+            "sonnet-4-5",
+            "haiku-4-5",
+            "opus-4-1",
+            "opus-4",
+            "sonnet-4",
+            "3-7-sonnet",
+        ),
+        "mode": "budget",
+        "off": None,
+    },
+)
+
+
+def _gemini_rule(model: Any) -> dict[str, Any] | None:
+    for rule in _GEMINI_THINKING_RULES:
+        if model_matches(rule.get("patterns"), model):
+            return rule
+    return None
+
+
+def _claude_rule(model: Any) -> dict[str, Any] | None:
+    for rule in _CLAUDE_THINKING_RULES:
+        if model_matches(rule.get("patterns"), model):
+            return rule
+    return None
+
+
+def _card_declares_dialect(profile: dict[str, Any]) -> bool:
+    """卡片是否显式声明了思考方言/词表（只改上限不算）。"""
+    card = profile.get("thinking")
+    if not isinstance(card, dict):
+        return False
+    return card.get("format") not in (None, "") or card.get("efforts") not in (None, "")
+
+
+def gemini_thinking_config(
+    model: Any, effort: Any, *, max_tokens: int | None = None
+) -> dict[str, Any]:
+    """Gemini ``thinkingConfig``；不支持/auto/未核实模型返回空对象。"""
+    key = normalize_effort(effort)
+    if key not in THINKING_EFFORT_KEYS:
+        return {}
+    rule = _gemini_rule(model)
+    if not rule:
+        return {}
+    mode = str(rule.get("mode") or "")
+    if mode == "fixed":
+        return {}
+    if mode == "budget":
+        value = (rule.get("budgets") or {}).get(key)
+        if value is None:
+            return {}
+        budget = int(value)
+        limit = int(max_tokens or 0)
+        if limit > 0 and budget > 0:
+            ratio = _GEMINI_BUDGET_RATIOS.get(key, 0.75)
+            budget = min(budget, max(1, int(limit * ratio)))
+        return {"thinkingBudget": budget}
+    if mode == "levels":
+        levels = tuple(rule.get("levels") or ())
+        for candidate in _GEMINI_LEVEL_PREFERENCE[key]:
+            if candidate in levels:
+                return {"thinkingLevel": candidate}
+    return {}
+
+
+def claude_thinking_fields(
+    model: Any,
+    effort: Any,
+    *,
+    max_tokens: int | None = None,
+    tool_continuation: bool = False,
+) -> dict[str, Any]:
+    """Claude 顶层思考字段（``thinking`` / ``output_config``）。
+
+    ``tool_continuation``：当前请求正在续接一个带 tool_calls 的 assistant 轮。
+    手动预算思考要求把带 signature 的 thinking 块原样回传，而本项目只保存正文；
+    这类请求保持关闭，避免服务端拒绝或静默降级。自适应思考没有该限制。
+    """
+    key = normalize_effort(effort)
+    if key not in THINKING_EFFORT_KEYS:
+        return {}
+    rule = _claude_rule(model)
+    if not rule:
+        return {}
+    mode = str(rule.get("mode") or "")
+    if mode in {"effort", "adaptive_effort"}:
+        if key == "off":
+            off = rule.get("off")
+            return copy.deepcopy(off) if isinstance(off, dict) else {}
+        patch: dict[str, Any] = {"output_config": {"effort": key}}
+        if mode == "adaptive_effort":
+            # 4.6~4.8 默认不思考：不显式 adaptive 就只是「不发强度」，档位不会生效。
+            patch["thinking"] = {"type": "adaptive"}
+        return patch
+    if mode == "budget":
+        if key == "off" or tool_continuation:
+            return {}
+        limit = int(max_tokens or 0)
+        if limit <= _CLAUDE_MIN_THINKING_BUDGET:
+            return {}
+        ratios = {"low": 0.25, "medium": 0.5, "high": 0.75}
+        budget = int(limit * ratios[key])
+        budget = min(max(_CLAUDE_MIN_THINKING_BUDGET, budget), limit - 1)
+        return {"thinking": {"type": "enabled", "budget_tokens": budget}}
+    return {}
+
+
+def native_thinking_patch(
+    profile: dict[str, Any] | None,
+    effort: Any,
+    *,
+    max_tokens: int | None = None,
+    tool_continuation: bool = False,
+) -> dict[str, Any]:
+    """Gemini / Claude 原生思考补丁（未支持/auto/卡片显式方言时为空对象）。"""
+    data = profile if isinstance(profile, dict) else {}
+    fmt = normalize_request_format(data.get("request_format"))
+    if fmt not in {"gemini", "claude"}:
+        return {}
+    if _card_declares_dialect(data):
+        return {}
+    if fmt == "gemini":
+        config = gemini_thinking_config(data.get("model"), effort, max_tokens=max_tokens)
+        return {"thinkingConfig": config} if config else {}
+    return claude_thinking_fields(
+        data.get("model"), effort, max_tokens=max_tokens, tool_continuation=tool_continuation
+    )
+
+
+def apply_thinking(
+    payload: dict[str, Any],
+    profile: dict[str, Any] | None,
+    effort: Any,
+    *,
+    max_tokens: int | None = None,
+    tool_continuation: bool = False,
+) -> dict[str, Any]:
+    """把当前档位的思考配置合并进已构造的请求体（返回新 dict）。
+
+    - OpenAI 方言 / DeepSeek：顶层字段补丁；
+    - Gemini：只增/换 ``generationConfig.thinkingConfig``，温度、输出上限、工具保留；
+    - Claude：增 ``thinking`` / ``output_config``；新思考配置与采样冲突时只移除
+      ``temperature``（旧模型开启思考时 temperature 必须为 1，新模型拒绝非默认采样）。
+    """
+    data = profile if isinstance(profile, dict) else {}
+    fmt = normalize_request_format(data.get("request_format"))
+    merged = dict(payload)
+    if fmt in {"gemini", "claude"}:
+        native = native_thinking_patch(
+            data, effort, max_tokens=max_tokens, tool_continuation=tool_continuation
+        )
+        if not native:
+            return merged
+        if fmt == "gemini":
+            config = native.get("thinkingConfig")
+            if not config:
+                return merged
+            generation = dict(merged.get("generationConfig") or {})
+            generation["thinkingConfig"] = dict(config)
+            merged["generationConfig"] = generation
+            return merged
+        merged.update(native)
+        merged.pop("temperature", None)
+        return merged
+    merged.update(thinking_payload(resolve_thinking(data), effort, strict=True))
+    return merged
+
+
+def lower_effort_for_profile(
+    profile: dict[str, Any] | None,
+    effort: Any,
+    *,
+    max_tokens: int | None = None,
+    tool_continuation: bool = False,
+) -> str:
+    """按画像下探一档（Gemini/Claude 原生走能力表，其余走预设词表）。"""
+    data = profile if isinstance(profile, dict) else {}
+    fmt = normalize_request_format(data.get("request_format"))
+    key = normalize_effort(effort)
+    if fmt not in {"gemini", "claude"}:
+        return lower_effort(resolve_thinking(data), key)
+    if key not in THINKING_EFFORT_KEYS:
+        return ""
+    if _card_declares_dialect(data):
+        # 卡片显式方言不走原生能力表：没有可与之比较的原生线上值。
+        return ""
+
+    def wire(candidate: str) -> dict[str, Any]:
+        if fmt == "gemini":
+            return gemini_thinking_config(data.get("model"), candidate, max_tokens=max_tokens)
+        return claude_thinking_fields(
+            data.get("model"), candidate,
+            max_tokens=max_tokens, tool_continuation=tool_continuation,
+        )
+
+    current = wire(key)
+    if not current:
+        return ""
+    index = THINKING_EFFORT_KEYS.index(key)
+    while index > 0:
+        previous = THINKING_EFFORT_KEYS[index - 1]
+        if previous == "off":
+            return ""
+        previous_wire = wire(previous)
+        if not previous_wire:
+            return ""
+        if previous_wire != current:
+            return previous
+        index -= 1
+    return ""
 
 
 def thinking_active(

@@ -161,10 +161,34 @@ class EffortMappingTests(unittest.TestCase):
         for effort in T.THINKING_EFFORT_KEYS:
             self.assertEqual(T.thinking_payload(preset, effort), {})
 
-    def test_deepseek_chat_sends_nothing(self) -> None:
+    def test_deepseek_chat_mapping(self) -> None:
+        """DeepSeek 4.x Chat：thinking.type 与 reasoning_effort 同时生效。
+
+        官方契约（2026-12 核对）：thinking.type = enabled/disabled，
+        reasoning_effort = low/high/max；medium 与 high 都落 high，不升 max。
+        """
         preset = T.resolve_thinking(DEEPSEEK_CHAT)
+        self.assertEqual(preset["id"], "deepseek")
+        self.assertEqual(T.thinking_payload(preset, "auto"), {})
+        self.assertEqual(T.thinking_payload(preset, "off"), {"thinking": {"type": "disabled"}})
+        self.assertEqual(
+            T.thinking_payload(preset, "low"),
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "low"},
+        )
+        for effort in ("medium", "high"):
+            self.assertEqual(
+                T.thinking_payload(preset, effort),
+                {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
+            )
+
+    def test_legacy_deepseek_chat_still_sends_nothing(self) -> None:
+        """未核实能力的历史 DeepSeek 模型名：保持修复前行为（不发任何字段）。"""
+        legacy = {**DEEPSEEK_CHAT, "model": "deepseek-chat"}
+        preset = T.resolve_thinking(legacy)
+        self.assertEqual(preset["id"], "deepseek_legacy")
         for effort in T.THINKING_EFFORT_KEYS:
             self.assertEqual(T.thinking_payload(preset, effort), {})
+        self.assertEqual(T.thinking_payload(preset, "auto"), {})
 
     def test_ollama_off_is_false_not_absent(self) -> None:
         """ollama 的 off 是布尔 False（有意义的值），不能按「假值即不发」处理。"""
@@ -230,7 +254,21 @@ class LowerEffortChainTests(unittest.TestCase):
         self.assertEqual(P._lower_reasoning_effort("high", KIMI_K3), "medium")
         self.assertEqual(P._lower_reasoning_effort("medium", KIMI_K3), "low")
         self.assertEqual(P._lower_reasoning_effort("low", KIMI_K3), "")
-        self.assertEqual(P._lower_reasoning_effort("high", DEEPSEEK_CHAT), "")
+        # DeepSeek 4.x 的 medium/high 线上值相同：high 必须直接退到 low。
+        self.assertEqual(P._lower_reasoning_effort("high", DEEPSEEK_CHAT), "low")
+        self.assertEqual(P._lower_reasoning_effort("medium", DEEPSEEK_CHAT), "low")
+        self.assertEqual(P._lower_reasoning_effort("low", DEEPSEEK_CHAT), "")
+
+    def test_lowering_skips_equivalent_wire_values(self) -> None:
+        """自动降档以**实际发送值**判断：等价值不算已降低。"""
+        preset = T.resolve_thinking(DEEPSEEK_CHAT)
+        self.assertEqual(T.lower_effort(preset, "high"), "low")
+        self.assertEqual(T.lower_effort(preset, "medium"), "low")
+
+    def test_lowering_still_stops_at_off(self) -> None:
+        """跳过等价值不能把降档扩成「关闭思考」。"""
+        preset = T.resolve_thinking(DEEPSEEK_CHAT)
+        self.assertEqual(T.lower_effort(preset, "low"), "")
 
 
 class ThinkingActiveTests(unittest.TestCase):
@@ -262,6 +300,219 @@ class ThinkingActiveTests(unittest.TestCase):
         stripped = T.strip_thinking_fields(payload)
         self.assertEqual(stripped, {"model": "m", "max_tokens": 5})
         self.assertIn("reasoning_effort", payload, "strip 必须返回副本，不改原负载")
+
+    def test_strip_keeps_sibling_config(self) -> None:
+        """原生嵌套只清思考部分：温度、输出上限、output_config 其他键保留。"""
+        payload = {
+            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 8192,
+                                 "thinkingConfig": {"thinkingBudget": 4096}},
+            "output_config": {"effort": "high", "other": True},
+            "thinking": {"type": "adaptive"},
+        }
+        stripped = T.strip_thinking_fields(payload)
+        self.assertEqual(stripped["generationConfig"],
+                         {"temperature": 0.4, "maxOutputTokens": 8192})
+        self.assertEqual(stripped["output_config"], {"other": True})
+        self.assertNotIn("thinking", stripped)
+
+
+GEMINI_25_FLASH = {"model": "gemini-2.5-flash", "request_format": "gemini"}
+GEMINI_25_PRO = {"model": "gemini-2.5-pro", "request_format": "gemini"}
+GEMINI_3_PRO_PREVIEW = {"model": "gemini-3-pro-preview", "request_format": "gemini"}
+GEMINI_38_FLASH = {"model": "gemini-3.8-flash", "request_format": "gemini"}
+CLAUDE_45 = {"model": "claude-sonnet-4-5", "request_format": "claude"}
+CLAUDE_46 = {"model": "claude-opus-4-6", "request_format": "claude"}
+CLAUDE_5 = {"model": "claude-opus-5", "request_format": "claude"}
+CLAUDE_55 = {"model": "claude-sonnet-5-5", "request_format": "claude"}
+
+
+class NativeGeminiTests(unittest.TestCase):
+    """Gemini 原生 thinkingConfig：2.5 用 thinkingBudget，3 代起用 thinkingLevel。"""
+
+    def test_auto_sends_nothing(self) -> None:
+        self.assertEqual(T.gemini_thinking_config(GEMINI_25_FLASH["model"], "auto"), {})
+        self.assertEqual(T.gemini_thinking_config(GEMINI_38_FLASH["model"], "auto"), {})
+
+    def test_25_flash_off_disables_with_zero(self) -> None:
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_FLASH["model"], "off"), {"thinkingBudget": 0}
+        )
+
+    def test_25_pro_cannot_disable_uses_minimum(self) -> None:
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_PRO["model"], "off"), {"thinkingBudget": 128}
+        )
+
+    def test_budget_is_clamped_inside_output_limit(self) -> None:
+        """思考预算与 maxOutputTokens 共用额度：显式档位最多占 25/50/75%。"""
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_FLASH["model"], "low", max_tokens=8192),
+            {"thinkingBudget": 1024},
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_FLASH["model"], "medium", max_tokens=8192),
+            {"thinkingBudget": 4096},
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_FLASH["model"], "high", max_tokens=8192),
+            {"thinkingBudget": 6144},
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_25_FLASH["model"], "high", max_tokens=65536),
+            {"thinkingBudget": 24576},
+        )
+
+    def test_levels_per_model_family(self) -> None:
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_3_PRO_PREVIEW["model"], "medium"),
+            {"thinkingLevel": "high"},
+            "只支持 low/high 的模型：medium 按能力合并到 high",
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_3_PRO_PREVIEW["model"], "off"),
+            {"thinkingLevel": "low"},
+            "Gemini 3 不能关闭：off 退到最低合法档，不发非法值",
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_38_FLASH["model"], "off"),
+            {"thinkingLevel": "low"},
+        )
+        self.assertEqual(
+            T.gemini_thinking_config(GEMINI_38_FLASH["model"], "medium"),
+            {"thinkingLevel": "medium"},
+        )
+
+    def test_unverified_models_send_nothing(self) -> None:
+        for model in ("gemini-1.5-pro", "gemini-2.0-flash", "some-gemini-relay"):
+            self.assertEqual(T.gemini_thinking_config(model, "high"), {}, model)
+
+    def test_apply_keeps_generation_config_siblings(self) -> None:
+        payload = {"generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192}}
+        merged = T.apply_thinking(payload, {**GEMINI_25_FLASH}, "high", max_tokens=8192)
+        self.assertEqual(
+            merged["generationConfig"],
+            {
+                "temperature": 0.2,
+                "maxOutputTokens": 8192,
+                "thinkingConfig": {"thinkingBudget": 6144},
+            },
+        )
+        self.assertEqual(payload["generationConfig"], {"temperature": 0.2, "maxOutputTokens": 8192},
+                         "apply 必须返回副本，不改原请求体")
+
+
+class NativeClaudeTests(unittest.TestCase):
+    """Claude 原生思考：effort 系模型发 output_config，旧模型发 budget_tokens。"""
+
+    def test_auto_sends_nothing(self) -> None:
+        for profile in (CLAUDE_45, CLAUDE_46, CLAUDE_5):
+            self.assertEqual(T.native_thinking_patch(profile, "auto"), {}, profile["model"])
+
+    def test_extended_only_model_uses_budget_below_max_tokens(self) -> None:
+        high = T.claude_thinking_fields(CLAUDE_45["model"], "high", max_tokens=8192)
+        self.assertEqual(high, {"thinking": {"type": "enabled", "budget_tokens": 6144}})
+        self.assertLess(high["thinking"]["budget_tokens"], 8192, "预算必须小于 max_tokens")
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_45["model"], "low", max_tokens=4096),
+            {"thinking": {"type": "enabled", "budget_tokens": 1024}},
+        )
+
+    def test_extended_only_off_sends_nothing(self) -> None:
+        """旧模型默认不思考：不传 thinking 就是真正关闭。"""
+        self.assertEqual(T.claude_thinking_fields(CLAUDE_45["model"], "off", max_tokens=8192), {})
+
+    def test_extended_only_skips_tool_continuation(self) -> None:
+        """手动预算思考要求回传带 signature 的 thinking 块；续轮保持关闭。"""
+        self.assertEqual(
+            T.claude_thinking_fields(
+                CLAUDE_45["model"], "high", max_tokens=8192, tool_continuation=True
+            ),
+            {},
+        )
+
+    def test_adaptive_opt_in_model_sends_adaptive_and_effort(self) -> None:
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_46["model"], "high", max_tokens=8192),
+            {"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}},
+        )
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_46["model"], "off", max_tokens=8192),
+            {},
+            "4.6~4.8 默认不思考，off 不发送字段即为关闭",
+        )
+
+    def test_always_on_models_use_effort_and_real_disable_where_supported(self) -> None:
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_5["model"], "high"),
+            {"output_config": {"effort": "high"}},
+        )
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_5["model"], "off"),
+            {"thinking": {"type": "disabled"}},
+        )
+        self.assertEqual(
+            T.claude_thinking_fields(CLAUDE_55["model"], "off"),
+            {"thinking": {"type": "between_tools"}},
+            "Sonnet 5.5 拒绝 disabled，最低设置是 between_tools",
+        )
+
+    def test_models_that_cannot_disable_do_not_claim_off(self) -> None:
+        fields = T.claude_thinking_fields("claude-opus-5-5", "off")
+        self.assertEqual(fields, {"output_config": {"effort": "low"}},
+                         "不能关闭的模型退到最低 effort，不发 disabled")
+
+    def test_unverified_models_send_nothing(self) -> None:
+        for model in ("claude-3-5-sonnet", "claude-3-opus", "claude-2.1"):
+            self.assertEqual(T.claude_thinking_fields(model, "high", max_tokens=8192), {}, model)
+
+    def test_temperature_dropped_only_when_thinking_applied(self) -> None:
+        payload = {"temperature": 0.3, "max_tokens": 8192}
+        merged = T.apply_thinking(payload, CLAUDE_45, "high", max_tokens=8192)
+        self.assertNotIn("temperature", merged, "开启思考时旧模型拒绝 temperature")
+        auto = T.apply_thinking(payload, CLAUDE_45, "auto", max_tokens=8192)
+        self.assertEqual(auto["temperature"], 0.3, "auto 不改采样参数")
+        unknown = T.apply_thinking(payload, {"model": "claude-3-5-sonnet",
+                                            "request_format": "claude"}, "high", max_tokens=8192)
+        self.assertEqual(unknown["temperature"], 0.3, "未核实模型不得新增冲突处理")
+
+    def test_card_dialect_opts_out_of_native_defaults(self) -> None:
+        profile = {**CLAUDE_45, "thinking": {"format": "none",
+                                             "efforts": {key: None for key in T.THINKING_EFFORT_KEYS}}}
+        self.assertEqual(T.native_thinking_patch(profile, "high"), {})
+
+
+class NativeLoweringTests(unittest.TestCase):
+    """原生降档同样按实际发送值比较，并停在各模型的最低合法档。"""
+
+    def test_gemini_level_lowers_one_step(self) -> None:
+        self.assertEqual(
+            T.lower_effort_for_profile(GEMINI_38_FLASH, "high"), "medium"
+        )
+        self.assertEqual(
+            T.lower_effort_for_profile(GEMINI_38_FLASH, "medium"), "low"
+        )
+        self.assertEqual(
+            T.lower_effort_for_profile(GEMINI_38_FLASH, "low"), ""
+        )
+
+    def test_claude_budget_lowers_one_step(self) -> None:
+        self.assertEqual(
+            T.lower_effort_for_profile(CLAUDE_45, "high", max_tokens=8192), "medium"
+        )
+        self.assertEqual(
+            T.lower_effort_for_profile(CLAUDE_45, "medium", max_tokens=8192), "low"
+        )
+        self.assertEqual(
+            T.lower_effort_for_profile(CLAUDE_45, "low", max_tokens=8192), ""
+        )
+
+    def test_tool_continuation_never_lowers(self) -> None:
+        self.assertEqual(
+            T.lower_effort_for_profile(
+                CLAUDE_45, "high", max_tokens=8192, tool_continuation=True
+            ),
+            "",
+        )
 
 
 if __name__ == "__main__":

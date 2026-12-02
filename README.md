@@ -1,34 +1,36 @@
-# Cat Chat 4.8.7 Beta
+# Cat Chat 4.8.8 Beta
 
 <p align="center">
   <img src="docs/cat-chat-logo.png" alt="Cat Chat" width="520">
 </p>
 
-Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。4.8.7 Beta 修复思考强度在 DeepSeek、Gemini、Claude 接口上未真正下发的问题。
+Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。4.8.8 Beta 修复 GOAL 目标运行中无法插话、选项被锁死的问题。
 
 > Cat Chat 原名 Naiba Chat。显示名自 2.7.6 Beta 起为 Cat Chat；GitHub 仓库自 2.8.0 Beta 起更名为 `cat-chat`（旧地址自动跳转）。更新资产仍使用 `naiba-chat.exe` 与原有清单协议，既有数据位置不变，无需重新配置或搬迁数据。
 
 > 历史版本说明见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 4.8.7 Beta 主要能力
+## 4.8.8 Beta 主要能力
 
-- DeepSeek Chat（已核实的 4.x / flash 模型）按所选档位发送思考开关与强度：关闭发送 `disabled`，低发送 `low`，中/高发送 `high`；未核实的历史模型保持原有行为。
-- Gemini 原生接口按模型能力补上思考配置：2.5 系列使用 `thinkingBudget`（Flash/Lite 可关闭，Pro 不能关闭时不冒充已关闭），3 代起使用 `thinkingLevel`；原有温度、输出上限和工具配置不变。
-- Claude 原生接口按模型补上思考配置：新模型使用 `output_config.effort`，旧模型使用 `thinking` + `budget_tokens`；支持关闭的模型发送真实关闭参数，不能关闭的模型退到最低档而不是声称已关闭；手动预算思考的工具续轮保持关闭。
-- 自动降档按实际发送值判断，线上值相同的档位会被跳过（例如 DeepSeek 中/高相同时直接降一档）；旧会话保存的档位、自动继承和后台续跑无需重新选择即可生效。
-- 前端档位、文案、供应商默认值和会话存储均未改动；没有数据库迁移。
-- 验证：全量单测 5521 项通过（2 项按环境跳过）；本地假接口捕获实际请求体验证，未消耗真实供应商额度。
+- GOAL 运行中可以直接在输入框补充纠偏，内容进入目标收件箱，模型在下一步读取；不再需要先取消目标。等待回答时，选项、跳过、自定义回复和直接输入都可以提交给同一个目标。
+- 模型主动停下来提问的等待，可以直接用一句话或选项答复继续执行；配置变化、写入结果未知、后台任务丢失等需要人工处理的等待仍保留为待处理，不会被一句话越过。
+- 暂停 / 继续 / 取消固定在 GOAL 状态浮层的标题行，正文再长也不会滚出视口；输入框旁不再显示点不动的红色停止键，取消仍保留二次确认。
+- 选项面板统一按当前会话、当前问题和提交状态判定可用性；切换或新建会话后不会再把上一条会话的问题重绘到当前会话，发送被拒或网络失败时答案只还给原会话。禁用状态也不再显示「等待加载」光标。
+- 目标输入与检查点在同一事务里记录消费状态，跨轮、暂停、重启后不会重复追加，也不会因为轮次交接丢失。
+- GOAL 提示词改为优先自主查证，只有缺少必要信息或必须由用户在互斥方案间选择时才提问，不再要求绝不追问。
+- 会话列表「⋯」菜单新增「复制会话 ID」：复制的是点开的那一条会话的编号，不会切换当前会话。
+- 验证：全量单测 5532 项通过（2 项按环境跳过）；桌面 1280 宽与手机 375 宽浏览器冒烟通过。
 
 ## 开始使用
 
 ### 使用 Windows 版本
 
-1. 下载 `cat-chat-4.8.7-beta-windows-x64.zip`。
+1. 下载 `cat-chat-4.8.8-beta-windows-x64.zip`。
 2. 解压到一个可写目录。
 3. 运行 `cat-chat.exe`。
 4. 在设置中添加在线 API 或本地模型服务。
 
-> 归档里也提供旧名 `naiba-chat-4.8.7-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
+> 归档里也提供旧名 `naiba-chat-4.8.8-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
 
 首次运行会创建本地数据目录。升级时请直接替换程序文件，不要删除原有 `data` 目录和配置文件。
 
@@ -134,14 +136,14 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 - `naiba-chat.exe` —— **自动更新链路唯一使用的资产，永久保留此文件名**
 - `naiba-chat-update.json` —— 更新清单，其中 `repository` 字段永久写 `yc883123/naiba-chat`
 - `cat-chat.exe` —— 与 `naiba-chat.exe` 是同一文件，SHA-256 完全相同
-- `cat-chat-4.8.7-beta-windows-x64.zip`
-- `naiba-chat-4.8.7-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
+- `cat-chat-4.8.8-beta-windows-x64.zip`
+- `naiba-chat-4.8.8-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
 
 更新器会验证清单中的仓库、提交、文件名和 SHA-256。下载文件还必须是有效的 Windows 可执行文件；任何一项不一致都会终止安装。**自动更新始终读取 `naiba-chat.exe` 与清单里的旧仓库名**（GitHub 对旧仓库地址做长期重定向），这是已发布客户端逐字校验的协议，仓库改名后也不改值。
 
 ## Beta 说明
 
-这是 4.8.7 Beta，适合实际使用和反馈，但仍有以下边界：
+这是 4.8.8 Beta，适合实际使用和反馈，但仍有以下边界：
 
 - 不内置 ComfyUI、模型权重或第三方生成服务，需用户自行安装和配置。
 - 不同模型的工具调用质量差异较大，小型模型可能无法稳定完成长链任务。
@@ -155,7 +157,7 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 ```powershell
 Get-ChildItem public\js\*.js | ForEach-Object { node --check $_.FullName }
 python -m unittest discover -s tests -q
-$env:NAIBA_BUILD_VERSION = "4.8.7-beta"
+$env:NAIBA_BUILD_VERSION = "4.8.8-beta"
 python -m PyInstaller --noconfirm --clean naiba-chat.spec
 ```
 

@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 4.8.8-beta
-  RELEASE_TAG: v4.8.8-beta
+  RELEASE_VERSION: 4.8.9-beta
+  RELEASE_TAG: v4.8.9-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-4.8.8-beta-windows-x64
+  PACKAGE_NAME: cat-chat-4.8.9-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-4.8.8-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-4.8.9-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -215,11 +215,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 4.8.8 Beta release
+      - name: Publish 4.8.9 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 4.8.8 Beta
+          name: Cat Chat 4.8.9 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -229,16 +229,16 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 4.8.8 Beta：GOAL 插话与选项修复
+            Cat Chat 4.8.9 Beta：拆书匠结构化输出与空结果自动重试
 
-            - GOAL 运行中可以直接在输入框补充纠偏，内容进入目标收件箱，模型在下一步读取；不再需要先取消目标。等待回答时，选项、跳过、自定义回复和直接输入都可以提交给同一个目标。
-            - 模型主动停下来提问的等待，可以直接用一句话或选项答复继续执行；配置变化、写入结果未知、后台任务丢失等需要人工处理的等待仍保留为待处理，不会被一句话越过。
-            - 暂停 / 继续 / 取消固定在 GOAL 状态浮层的标题行，正文再长也不会滚出视口；输入框旁不再显示点不动的红色停止键，取消仍保留二次确认。
-            - 选项面板统一按当前会话、当前问题和提交状态判定可用性；切换或新建会话后不会再把上一条会话的问题重绘到当前会话，发送被拒或网络失败时答案只还给原会话。禁用状态也不再显示「等待加载」光标。
-            - 目标输入与检查点在同一事务里记录消费状态，跨轮、暂停、重启后不会重复追加，也不会因为轮次交接丢失。
-            - GOAL 提示词改为优先自主查证，只有缺少必要信息或必须由用户在互斥方案间选择时才提问，不再要求绝不追问。
-            - 会话列表「⋯」菜单新增「复制会话 ID」：复制的是点开的那一条会话的编号，不会切换当前会话。
+            - 拆书匠生成设置新增「结构化字段输出（JSON）」开关：要素、大纲、剧本可以要求模型严格按字段输出；单章改编与分镜生图保持文本。开关只影响之后的新任务，任务开始时冻结模式，历史任务继续按原格式使用。
+            - JSON 结果先校验再写版本：重复键、坏 JSON、字段缺失或类型错误、来源章节越界都会按字段列出来；不合格的结果不会再被悄悄保存成新版本，原始 TXT 与已确认片段保留。
+            - TXT 写完了但结构不合格时，可以直接在结果里修正 JSON 再「校验并保存」，也可以重新生成；修正稿仍要服务端按同一 schema 校验通过才写作品，保存失败保留编辑内容。
+            - 模型只思考、不写正文时会自动重试当前阶段，最多 2 次；已用次数随任务记录，服务重启不会清零。出现已确认片段时不自动重跑，继续走「继续未完成内容」。
+            - 失败卡按原因区分：模型没返回正文、TXT 写入协议未完成（显示已确认字符数）、结果写盘失败、网络错误；不再用一句含糊错误盖住真实原因。
+            - 修正「· 人物：沈砚」这类列表项被误认成分类标题、导致要素里人物分类丢失的问题；自由文本模式的既有保存、场次解析和导出行为不变。
+            - 版本列表记录生成模式（text / json）与 schema 版本，回看版本时能知道它是哪种输出模式生成的。
 
-            验证：全量单测 5532 项通过（2 项按环境跳过）；桌面 1280 宽与手机 375 宽浏览器冒烟通过。
+            验证：全量单测 5563 项通过（2 项按环境跳过）；桌面 1280 宽、手机 375 宽与 320–412 宽浏览器冒烟通过。
 
-            Cat Chat 4.8.8 Beta Windows build。保留原有更新协议和双名称发布文件。
+            Cat Chat 4.8.9 Beta Windows build。保留原有更新协议和双名称发布文件。

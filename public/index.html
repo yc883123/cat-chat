@@ -1362,6 +1362,15 @@
                       <div id="novelStoryboardSkillPanel" hidden><div id="novelStoryboardSkillPicker"></div></div>
                       <div class="novel-editor-actions"><button class="control-button tiny" id="novelStoryboardConfigSave" type="button">保存分镜设置</button><small id="novelStoryboardConfigStatus" role="status"></small></div>
                     </div>
+                    <!-- 结构化字段输出：只作用于要素/大纲/剧本；任务开始时冻结，不影响旧任务。 -->
+                    <div class="novel-output-mode" data-novel-control="novelOutputModeRow" hidden>
+                      <button type="button" class="novel-output-mode-switch" data-novel-control="novelJsonOutput"
+                              role="checkbox" aria-checked="false">
+                        <span class="novel-output-mode-box" aria-hidden="true"></span>
+                        <span>结构化字段输出（JSON）</span>
+                      </button>
+                      <small>只影响下一次新生成；要素、大纲、剧本支持，单章改编与分镜保持文本。</small>
+                    </div>
                     <label class="novel-field">补充要求（可选）
                       <textarea id="novelStageNote" rows="2" maxlength="800"
                                 placeholder="例如：人物只保留有名有姓的；场景按出现顺序排。"></textarea>
@@ -1409,6 +1418,21 @@
                     <p class="novel-note" id="novelStageTaskNote"></p>
                     <p class="novel-note" id="novelStageTaskSources" role="status" hidden></p>
                     <pre class="novel-stage-result" id="novelStageResult" aria-live="polite"></pre>
+                    <!-- 结构化校验：TXT 完整但业务字段不合格时给出逐字段问题与修正入口。 -->
+                    <div class="novel-stage-review" id="novelStageReview" hidden>
+                      <div class="novel-stage-head">
+                        <strong id="novelStageReviewHead">结构化校验</strong>
+                        <small id="novelStageReviewNote"></small>
+                      </div>
+                      <ul class="novel-review-issues" id="novelStageReviewIssues" hidden></ul>
+                      <textarea id="novelStageReviewText" spellcheck="false" rows="10" hidden></textarea>
+                      <div class="novel-editor-actions novel-action-bar">
+                        <button class="control-button tiny" id="novelStageReviewEdit" type="button" hidden>修正后采用</button>
+                        <button class="control-button" id="novelStageReviewSave" type="button" hidden>校验并保存</button>
+                        <button class="control-button tiny" id="novelStageReviewCancel" type="button" hidden>取消修正</button>
+                        <button class="control-button tiny" id="novelStageReviewRegenerate" type="button" hidden>重新生成</button>
+                      </div>
+                    </div>
                   </div>
                   <div class="novel-task-history" id="novelTaskHistory" aria-label="本阶段生成任务"></div>
                   <div class="novel-stage-saved" id="novelStageSaved" hidden>

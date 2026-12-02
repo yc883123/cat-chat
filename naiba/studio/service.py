@@ -18,6 +18,7 @@ from naiba.core.contracts import (
     STUDIO_HISTORY_MESSAGES_KEY, STUDIO_TRACE_MESSAGES_KEY,
     STUDIO_RESULT_ARTIFACT_KEY, STUDIO_OUTPUT_CONTRACT_VERSION_KEY,
     STUDIO_LOGICAL_GENERATION_ID_KEY, STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY,
+    NOVEL_OUTPUT_MODE_KEY, NOVEL_SCHEMA_VERSION_KEY,
 )
 from naiba.studio.content import ContentSnapshots, normalize_prompt_source
 from naiba.studio.conversation import public_task
@@ -437,6 +438,11 @@ class StudioService:
                         STUDIO_LOGICAL_GENERATION_ID_KEY, STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY):
                 if key in row:
                     item[key] = row[key]
+            # 失败分类与空结果自动重试用量随列表下发：结果卡不依赖详情页也能说明原因。
+            if row.get("result_failure"):
+                item["result_failure"] = row["result_failure"]
+            if row.get("auto_retries_used"):
+                item["auto_retries_used"] = int(row["auto_retries_used"])
             # 顶层有值就用顶层（将来真落库时不用再改这里），否则从 input 取。
             item["module"] = row.get("module") or input_data.get("module") or ""
             item["origin_label"] = row.get("origin_label") or input_data.get("origin_label") or ""
@@ -445,10 +451,17 @@ class StudioService:
             item["title"] = row.get("title") or input_data.get("title") or ""
             novel = input_data.get("novel") if isinstance(input_data.get("novel"), dict) else None
             if novel:
+                try:
+                    novel_schema_version = int(novel.get(NOVEL_SCHEMA_VERSION_KEY) or 0)
+                except (TypeError, ValueError):
+                    novel_schema_version = 0
                 item["novel"] = {
                     "book_id": str(novel.get("book_id") or ""),
                     "stage": str(novel.get("stage") or ""),
                     "chapter_ids": list(novel.get("chapter_ids") or []),
+                    # 输出模式随任务冻结；老任务没有该字段按自由文本展示。
+                    NOVEL_OUTPUT_MODE_KEY: str(novel.get(NOVEL_OUTPUT_MODE_KEY) or "text"),
+                    NOVEL_SCHEMA_VERSION_KEY: novel_schema_version,
                 }
             writer = input_data.get("writer") if isinstance(input_data.get("writer"), dict) else None
             if writer:

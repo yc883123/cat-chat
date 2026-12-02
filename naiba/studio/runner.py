@@ -20,9 +20,11 @@ from typing import Any
 from naiba.core.contracts import (STUDIO_PROMPT_SOURCE_KEY, STUDIO_TRACE_MESSAGES_KEY,
                                   STUDIO_HISTORY_MESSAGES_KEY, STUDIO_SYSTEM_PROMPT_KEY,
                                   STUDIO_OUTPUT_CONTRACT_VERSION_KEY, STUDIO_RESULT_ARTIFACT_KEY,
-                                  STUDIO_RESULT_ISSUE_KEY)
+                                  STUDIO_RESULT_ISSUE_KEY, STUDIO_AUTO_RETRY_KEY,
+                                  STUDIO_RESULT_FAILURE_KEY)
 from naiba.core.exceptions import TaskCancelled
-from naiba.studio.artifacts import ResultContentIncomplete
+from naiba.studio.artifacts import (ResultContentIncomplete, ResultStorageError,
+                                    has_result_contract)
 from naiba.studio.conversation import model_history
 from naiba.studio.skill_adapter import ContentSkillAdapter, check_context
 from naiba.llm.profiles import resolve_profile_with_override
@@ -32,6 +34,9 @@ from naiba.studio.model_identity import configured_identity
 FLUSH_CHARS = 4096
 FLUSH_SECONDS = 0.1
 HEARTBEAT_SECONDS = 15.0
+# Novel 阶段级空结果自动重试：只处理「TXT 协议未完成且零确认正文」，
+# 每次重试只重跑当前阶段（任务本身就是单阶段），最多两次；已用次数落任务记录。
+NOVEL_EMPTY_AUTO_RETRIES = 2
 
 
 class _DeltaBuffer:
@@ -261,6 +266,7 @@ class StudioRunner:
         # 分块任务的用量跨轮累加；单轮任务与旧行为一致（用 last_usage）。
         usage_sink: dict[str, Any] = {}
         trace_sink: list[dict[str, Any]] = []
+        result_failure: dict[str, Any] = {}
         try:
             if cancel_event.is_set():
                 raise TaskCancelled("任务已取消")
@@ -270,8 +276,37 @@ class StudioRunner:
             identity = (task.get("submission_policy") or {}).get("model_identity")
             if isinstance(identity, dict):
                 input_data["model_snapshot"] = identity
-            with _TaskProgress(buffer, cancel_event) as progress:
-                content = self._complete(input_data, progress.forward, cancel_event, usage_sink, trace_sink)
+            budget = self._empty_retry_budget(task)
+            used = min(budget, max(0, int(task.get(STUDIO_AUTO_RETRY_KEY) or 0)))
+            while True:
+                attempt_usage: dict[str, Any] = {}
+                try:
+                    with _TaskProgress(buffer, cancel_event) as progress:
+                        content = self._complete(input_data, progress.forward, cancel_event,
+                                                 attempt_usage, trace_sink)
+                except ResultContentIncomplete as exc:
+                    _merge_usage(usage_sink, attempt_usage)
+                    failure = self._failure_payload(exc, task_id, usage_sink)
+                    if (cancel_event.is_set() or not budget or used >= budget
+                            or int(failure.get("confirmed_chars") or 0) > 0):
+                        raise
+                    # 零确认正文才算「这一趟什么都没落盘」：追加一次同阶段请求，
+                    # 已确认片段的恢复继续走 resume-result，不在这里清空或重跑。
+                    used += 1
+                    self.store.update_task(task_id, **{STUDIO_AUTO_RETRY_KEY: used})
+                    buffer.flush()
+                    self.store.append_event(task_id, {
+                        "type": "status",
+                        "message": f"模型没有写入可用正文，自动重试（{used}/{budget}）",
+                    })
+                    continue
+                except Exception:
+                    _merge_usage(usage_sink, attempt_usage)
+                    raise
+                else:
+                    _merge_usage(usage_sink, attempt_usage)
+                    result_failure = {}
+                    break
             if cancel_event.is_set():
                 raise TaskCancelled("任务已取消")
             buffer.flush()
@@ -283,7 +318,7 @@ class StudioRunner:
                     raise TaskCancelled("任务已取消")
                 self._finish_terminal(task_id, "done", {"type": "done"}, result=content,
                                       usage_override=dict(usage_sink) if usage_sink or input_data.get(STUDIO_OUTPUT_CONTRACT_VERSION_KEY) else None,
-                                      trace_messages=trace_sink)
+                                      trace_messages=trace_sink, result_failure={})
         except Exception as exc:
             buffer.flush()
             traceback.print_exc()
@@ -294,15 +329,17 @@ class StudioRunner:
                     task_id, "cancelled", {"type": "cancelled"},
                     result_partial=self.store.partial_from_events(task_id),
                     detail="任务已取消", trace_messages=trace_sink,
-                    usage_override=dict(usage_sink),
+                    usage_override=dict(usage_sink), result_failure={},
                 )
             else:
+                failure = result_failure or self._failure_payload(exc, task_id, usage_sink)
                 self._finish_terminal(
                     task_id, "failed", {"type": "error", "message": str(exc)},
                     result_partial=self.store.partial_from_events(task_id),
                     error=str(exc), trace_messages=trace_sink,
                     usage_override=dict(usage_sink),
                     result_issue="incomplete" if isinstance(exc, ResultContentIncomplete) else "",
+                    result_failure=failure,
                 )
         finally:
             # 让本任务还在途的回调（status_provider / 迭代器）立即抛 TaskCancelled，
@@ -310,6 +347,63 @@ class StudioRunner:
             cancel_event.set()
             with self._registry_lock:
                 self._cancel_events.pop(task_id, None)
+
+    def _empty_retry_budget(self, task: dict[str, Any]) -> int:
+        """空结果自动重试预算：只给拆书匠的单阶段任务（不重跑前置成功阶段）。
+
+        `input.novel` 是拆书匠任务的身份；没有它的普通工作台任务保持原行为，
+        避免把通用 Studio 任务的重试次数翻倍。
+        """
+        input_data = task.get("input") if isinstance(task.get("input"), dict) else {}
+        novel = input_data.get("novel") if isinstance(input_data.get("novel"), dict) else {}
+        if (input_data.get("module") != "novel" or not novel.get("book_id")
+                or not novel.get("stage") or not has_result_contract(task)):
+            return 0
+        return NOVEL_EMPTY_AUTO_RETRIES
+
+    def _confirmed_chars(self, task_id: str) -> int:
+        task = self.store.get_task(task_id)
+        if task is None or not has_result_contract(task):
+            return 0
+        try:
+            return int(self.store.artifacts.read(task, require_final=False)[1].get("chars") or 0)
+        except (ValueError, OSError):
+            return 0
+
+    def _failure_payload(self, exc: Exception, task_id: str,
+                         usage_sink: dict[str, Any]) -> dict[str, Any]:
+        """结构化失败原因：按异常类型与已确认字符数分类，不按错误文案匹配。"""
+        confirmed = self._confirmed_chars(task_id)
+        if isinstance(exc, ResultStorageError):
+            category = "storage"
+        elif isinstance(exc, ResultContentIncomplete):
+            category = "empty" if confirmed == 0 else "incomplete"
+        else:
+            category = "network"
+        task = self.store.get_task(task_id)
+        task = task or {}
+        finish_reason = ""
+        model_requests = 0
+        if has_result_contract(task):
+            try:
+                manifest = self.store.artifacts.manifest(task)
+                attempts = manifest.get("attempts") or []
+                model_requests = len(attempts)
+                finish_reason = str((attempts[-1] or {}).get("finish_reason") or "") if attempts else ""
+            except (ValueError, OSError):
+                finish_reason = ""
+        if not finish_reason:
+            finish_reason = str(getattr(self.app.models, "last_finish_reason", "") or "")
+        return {
+            "category": category,
+            "detail": str(exc)[:400],
+            "confirmed_chars": confirmed,
+            "auto_retries_used": int(task.get(STUDIO_AUTO_RETRY_KEY) or 0),
+            "auto_retries_budget": self._empty_retry_budget(task),
+            "finish_reason": finish_reason,
+            "requests": int(usage_sink.get("requests") or 0),
+            "model_requests": model_requests,
+        }
 
     def _make_emitter(self, task_id: str) -> Any:
         store = self.store
@@ -497,6 +591,7 @@ class StudioRunner:
         result: str = "", result_partial: str = "", detail: str = "", error: str = "",
         usage_override: dict[str, Any] | None = None,
         trace_messages: list[dict[str, Any]] | None = None, result_issue: str = "",
+        result_failure: dict[str, Any] | None = None,
     ) -> None:
         current_task = self.store.get_task(task_id)
         if current_task and current_task.get(STUDIO_OUTPUT_CONTRACT_VERSION_KEY):
@@ -550,5 +645,6 @@ class StudioRunner:
             finish_reason=finish_reason,
             finished_at=now_ms(),
             **{STUDIO_TRACE_MESSAGES_KEY: trace_messages or [],
-               STUDIO_RESULT_ISSUE_KEY: result_issue},
+               STUDIO_RESULT_ISSUE_KEY: result_issue,
+               STUDIO_RESULT_FAILURE_KEY: result_failure or {}},
         )

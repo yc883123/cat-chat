@@ -263,6 +263,9 @@ verify/claude-cache-diagnostic/*
 # 创作场（小说改编阶段一，2026-10-25 入库）：导入 → 拆章 → 勾选 → 保存 → 单章编辑 → 导出
 # 的前端冒烟。只连 127.0.0.1 隔离实例，/api/novel/* 全部路由注入，不碰真实书与模型。
 !verify/novel_ui_smoke.cjs
+# 拆书匠结构化输出（2026-12-02 入库）：JSON 开关、任务模式冻结、业务校验与修正后采用。
+# 只连 127.0.0.1 隔离实例，/api/novel/* 与 /api/studio/* 路由注入，不调真实模型。
+!verify/novel_structured_output_smoke.cjs
 # 织书台（原创写作，2026-10-30 入库）：第五页接入冒烟。只连 127.0.0.1 隔离实例，
 # /api/writer/* 全部路由注入；断言三阶段/模板/导入导出/手机三档与命名守门。
 !verify/writer_ui_smoke.cjs

@@ -27,6 +27,7 @@ from naiba.core.contracts import (
     STUDIO_OUTPUT_CONTRACT_VERSION_KEY, STUDIO_OUTPUT_CONTRACT_VERSION,
     STUDIO_RESULT_ARTIFACT_KEY, STUDIO_LOGICAL_GENERATION_ID_KEY, STUDIO_RESULT_ISSUE_KEY,
     STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY,
+    STUDIO_AUTO_RETRY_KEY, STUDIO_RESULT_FAILURE_KEY,
 )
 from naiba.core.fsutil import atomic_write_json
 
@@ -225,7 +226,8 @@ class StudioStore:
                 return None
             for key in ("status", "detail", "result", "result_partial", "reasoning", "error",
                         "usage", "performance", "finish_reason", "handoff", "started_at", "finished_at",
-                        STUDIO_TRACE_MESSAGES_KEY, STUDIO_RESULT_ISSUE_KEY):
+                        STUDIO_TRACE_MESSAGES_KEY, STUDIO_RESULT_ISSUE_KEY,
+                        STUDIO_AUTO_RETRY_KEY, STUDIO_RESULT_FAILURE_KEY):
                 if key in fields:
                     current[key] = fields[key]
             for key in (STUDIO_RESULT_ARTIFACT_KEY, STUDIO_LOGICAL_GENERATION_ID_KEY,

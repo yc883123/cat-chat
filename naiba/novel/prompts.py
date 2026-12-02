@@ -352,6 +352,7 @@ def build_stage_content(
     max_chapters: int = MAX_CHAPTERS_PER_CALL,
     manuscript_ids: dict[int, str] | None = None,
     continue_outline: str = "",
+    output_mode: str = "text",
 ) -> dict[str, Any]:
     """组装一次阶段生成的 content。
 
@@ -372,6 +373,11 @@ def build_stage_content(
     chain = build_summary_chain(summaries or {}, chapter_ids, manuscript_ids)
 
     parts: list[str] = [f"作品：《{book_title}》", _INSTRUCTIONS[stage]]
+    if output_mode == "json":
+        # 业务 JSON 与 TXT 写入协议分开：这里只规定正文格式，落盘仍走宿主 TXT 工具。
+        from naiba.novel import schema
+        parts.append(schema.json_schema_instruction(
+            stage, continue_outline=bool(str(continue_outline or "").strip())))
     if stage == "script":
         outline_slot, outline_dropped = _clip(str(outline or "").strip(), OUTLINE_SLOT_CHARS)
         if outline_slot:

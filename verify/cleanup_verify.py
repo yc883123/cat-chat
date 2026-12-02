@@ -201,6 +201,9 @@ KEEP = {
     # 创作场（小说改编阶段一、二，2026-10-25/26 入库；.gitignore 对应位置有说明）：
     # 导入 → 拆章 → 勾选 → 保存 → 单章编辑 → 导出 + 要素/大纲生成与写回的前端冒烟。
     "novel_ui_smoke.cjs",
+    # 拆书匠结构化输出（2026-12-02 入库）：JSON 开关、任务冻结、业务校验与修正面板；
+    # 只连隔离实例，novel/studio 接口全部路由注入。
+    "novel_structured_output_smoke.cjs",
     # 创作场整改（2026-10-26 入库）：6 视口 × 浅深色截图 + 阶段面板截图 + 冻结版资源自检。
     # 前者只报告横向溢出，排版靠人看；冻结自检用 `exe --run-skill-script <本文件>` 跑。
     "novel_visual_check.cjs", "novel_stage_shots.cjs", "frozen_novel_rework_check.py",

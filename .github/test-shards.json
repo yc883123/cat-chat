@@ -49,6 +49,7 @@
   "test_novel_atomic_writes",
   "test_novel_phase4",
   "test_novel_script_stage",
+  "test_novel_structured_output",
   "test_onebot_protocol",
   "test_plan_step_history",
   "test_provider_copy",

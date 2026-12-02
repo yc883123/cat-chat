@@ -6733,6 +6733,44 @@ details.comfyui-saveas-group > summary { font-size: 11.5px; color: var(--muted);
 /* 与其它字段同一口径：标签在上、控件在下，两张下拉各占一列。 */
 .novel-stage-context label { display: grid; gap: 4px; flex: 1 1 150px; min-width: 0; color: var(--muted); font-size: 11px; }
 .novel-stage-context select { width: 100%; }
+/* 结构化输出开关：用 button + role=checkbox，避免全局 `label input` 的 40px 造型。 */
+.novel-output-mode { display: grid; gap: 4px; }
+.novel-output-mode[hidden] { display: none; }
+.novel-output-mode-switch {
+  display: inline-flex; align-items: center; gap: 7px; width: fit-content;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface-2); color: var(--text); font-size: 11.5px; cursor: pointer;
+}
+.novel-output-mode-switch:hover { border-color: var(--violet-line); }
+.novel-output-mode-switch:focus-visible { outline: 2px solid var(--violet-line); outline-offset: 2px; }
+.novel-output-mode-box {
+  width: 14px; height: 14px; flex: none; border: 1px solid var(--line); border-radius: 3px;
+  background: var(--surface); position: relative;
+}
+.novel-output-mode-switch[aria-checked="true"] .novel-output-mode-box {
+  border-color: var(--accent-solid); background: var(--accent-solid);
+}
+.novel-output-mode-switch[aria-checked="true"] .novel-output-mode-box::after {
+  content: ""; position: absolute; left: 3px; top: 0px; width: 5px; height: 9px;
+  border: solid var(--sidebar); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.novel-output-mode small { font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+.novel-stage-review { display: grid; gap: 7px; margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.novel-stage-review[hidden] { display: none; }
+.novel-review-issues {
+  display: grid; gap: 2px; max-height: 150px; overflow: auto; margin: 0; padding-left: 18px;
+  font-size: 10.5px; line-height: 1.55; color: var(--muted);
+}
+.novel-review-issues[hidden] { display: none; }
+.novel-review-issues b { color: var(--text); font-weight: 600; }
+.novel-stage-review textarea {
+  width: 100%; min-height: 120px; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface-2); color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px; line-height: 1.55;
+}
+.novel-stage-review textarea[hidden] { display: none; }
 .novel-version-tools select { width: auto; padding: 4px 7px; font-size: 11px; }
 .novel-version-tools { display: flex; align-items: center; gap: 7px; }
 /* 版本下拉已显示完整标签时右侧小字会隐藏，显式关掉以免被上面的 flex/display 规则盖过。 */

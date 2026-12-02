@@ -134,9 +134,9 @@ const novel = {
   // viewTaskId：结果盒当前「展示」谁。查看历史任务只改它，不动 activeTaskId——
   // 否则查看动作会把运行中任务的进度盒顶掉（2026-11-04 用户反馈③）。
   stageStates: {
-    elements: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [] },
-    outline: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [] },
-    script: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [] },
+    elements: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [], validation: null, validationLoading: false, review: null },
+    outline: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [], validation: null, validationLoading: false, review: null },
+    script: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [], validation: null, validationLoading: false, review: null },
     // 分镜生图（阶段四）：多存逐场解析结果与勾选集（解析一次，轮询不重算）。
     storyboard: { activeTaskId: "", viewTaskId: "", taskCursor: 0, streamText: "", warnings: [], busy: false, submittedAt: 0, firstDeltaAt: 0, recentDeltas: [], progressNote: "", rows: [], parsed: false, checked: new Set() },
   },
@@ -150,6 +150,9 @@ const novel = {
   // 生成参数（用户可调，按用户保存）。
   bodyChars: 3000,
   maxChapters: 6,
+  // 结构化字段输出：只作用于要素/大纲/剧本，只影响之后的**新**生成；
+  // 任务里已冻结的模式不会因为这里切换而改变。
+  outputMode: "text",
   limits: { min: 3000, max: 15000, step: 500, chaptersMin: 1, chaptersMax: 20, chaptersDefault: 6 },
   // 模板和 Skill 选择按作品隔离；未启用一侧的草稿也保留。
   storyboardSystem: "",
@@ -197,6 +200,9 @@ const novel = {
 const STAGE_TASKS_URL = "/api/studio/tasks?module=novel";
 const LAST_BOOK_KEY = "naibaNovelLastBookId";
 const LIMITS_KEY = "naibaNovelLimits";
+const OUTPUT_MODE_KEY = "naibaNovelOutputMode";
+// 只有这三个阶段有结构化 schema；单章改编与分镜生图保持自由文本。
+const JSON_OUTPUT_STAGES = new Set(["elements", "outline", "script"]);
 // 分镜生图的自定义写法（系统提示词）：大多数情况用户会挂提词库模板，跨会话保留。
 const STORYBOARD_SYSTEM_KEY = "naibaNovelStoryboardSystem";
 const TASK_STATUS_LABELS = {
@@ -299,6 +305,12 @@ function stageState(stage = novel.stage) {
   return novel.stageStates[stage] || novel.stageStates.elements;
 }
 
+function currentStageTask(stage, data = stageState(stage)) {
+  if (!data) return null;
+  return novel.tasks.find((row) => row.id === data.viewTaskId)
+    || novel.tasks.find((row) => row.id === data.activeTaskId) || null;
+}
+
 /** 阶段中文名（拆章与单章改编不在 STAGE_COPY 里，取值必须兜底）。 */
 function stageLabel(stage = novel.stage) {
   if (stage === "split") return "拆章";
@@ -309,11 +321,39 @@ function activeTaskSlot() {
   return novel.stage === "split" ? novel.adaptTask : stageState();
 }
 
+function outputModeForStage(stage = novel.stage) {
+  return JSON_OUTPUT_STAGES.has(stage) && novel.outputMode === "json" ? "json" : "text";
+}
+
+/** 任务模式来自冻结快照；老任务没有该字段按自由文本展示。 */
+function taskOutputMode(task) {
+  const mode = String(task?.input?.novel?.output_mode || task?.novel?.output_mode || "");
+  return mode === "json" ? "json" : "text";
+}
+
+function restoreOutputMode() {
+  try {
+    novel.outputMode = localStorage.getItem(OUTPUT_MODE_KEY) === "json" ? "json" : "text";
+  } catch (_error) { /* storage may be unavailable */ }
+}
+
+function setOutputMode(mode) {
+  novel.outputMode = mode === "json" ? "json" : "text";
+  try { localStorage.setItem(OUTPUT_MODE_KEY, novel.outputMode); } catch (_error) { /* optional */ }
+  renderStagePanel();
+  // JSON 提示词更长：模式切换后重新预检，界面上的 token 估算不能停在旧口径。
+  void refreshPreviewBudget();
+}
+
 const STAGE_PANEL_CONTROL_IDS = [
   "novelStageMeta", "novelStageNote", "novelStageProvider", "novelStageModel",
   "novelStageGenerate", "novelStageWarning", "novelStageTask", "novelStageTaskState",
   "novelStageBackToActive", "novelStageCancel", "novelStageRetry", "novelStageApply", "novelStageTaskNote", "novelStageTaskSources",
   "novelStageResult", "novelStageSaved", "novelStageSavedAt", "novelStageSavedBody", "novelStageVersion",
+  "novelOutputModeRow", "novelJsonOutput",
+  "novelStageReview", "novelStageReviewHead", "novelStageReviewNote",
+  "novelStageReviewIssues", "novelStageReviewText", "novelStageReviewEdit",
+  "novelStageReviewSave", "novelStageReviewCancel", "novelStageReviewRegenerate",
   "novelTaskHistory", "novelPickManuscripts", "novelBodyChars", "novelBodyCharsValue",
   "novelMaxChapters", "novelMaxChaptersValue",
   "novelSceneBlock", "novelSceneCount", "novelSceneNote", "novelSceneList", "novelSceneEdit",
@@ -993,6 +1033,9 @@ function renderNovelResultArtifact(anchor, task, stage) {
       slot.streamText = "";
       slot.taskCursor = 0;
       slot.rowsForTaskId = "";
+      slot.validation = null;
+      slot.review = null;
+      slot.validationSeq = (slot.validationSeq || 0) + 1;
       novel.tasks = [resumed, ...novel.tasks.filter(row => row.id !== resumed.id)];
       if (stage === "adapt") renderAiEditor();
       else renderStagePanel();
@@ -1192,6 +1235,13 @@ function renderStagePanel() {
   renderPickManuscripts();
   // 分镜生图不吃章节素材：正文上限滑条对它没有意义，整块让位。
   document.querySelector("#novelStagePanel .novel-limits")?.toggleAttribute("hidden", isStoryboard);
+  // 结构化字段输出：只在有 schema 的阶段出现；开关只影响之后的新任务。
+  const modeRow = $("#novelOutputModeRow");
+  if (modeRow) modeRow.hidden = !JSON_OUTPUT_STAGES.has(stage) || !novel.bookId;
+  const modeButton = $("#novelJsonOutput");
+  if (modeButton) {
+    modeButton.setAttribute("aria-checked", String(outputModeForStage(stage) === "json"));
+  }
 
   // 素材勾选状态：用左栏已勾的章节；导入暂存态不允许生成。
   // 分镜生图看的是剧本场次数，不是勾选章节。
@@ -1303,6 +1353,16 @@ function renderStagePanel() {
   const viewingHistory = Boolean(viewTask && activeTask && viewTask.id !== activeTask.id);
   const task = viewTask || activeTask;
   const viewingOtherTask = Boolean(task && task.id !== activeTask?.id);
+  const jsonTask = Boolean(task && JSON_OUTPUT_STAGES.has(stage) && taskOutputMode(task) === "json");
+  const taskStatus = String(task?.status || "");
+  if (stageData.validation && stageData.validation.taskId !== task?.id) {
+    stageData.validation = null;
+    stageData.review = null;
+  }
+  if (jsonTask && taskStatus === "done"
+      && stageData.validation?.taskId !== task.id && !stageData.validationLoading) {
+    void loadStageValidation(stageData, task);
+  }
   if (taskBox) taskBox.hidden = !task;
   const sourceNote = $("#novelStageTaskSources");
   if (sourceNote) {
@@ -1350,6 +1410,20 @@ function renderStagePanel() {
         }
       }
       if (status === "failed" && task.error) bits.push(String(task.error));
+      if (status === "failed") {
+        const failure = task.result_failure && typeof task.result_failure === "object" ? task.result_failure : {};
+        const retried = Number(failure.auto_retries_used) || 0;
+        const budget = Number(failure.auto_retries_budget) || 0;
+        const confirmed = Number(failure.confirmed_chars) || 0;
+        if (failure.category === "empty") {
+          bits.push(`模型没有返回可用正文${retried ? `（已自动重试 ${retried}/${budget || retried} 次）` : ""}。`);
+        } else if (failure.category === "incomplete") {
+          bits.push(`TXT 写入协议未完成，已保留 ${confirmed} 字确认片段；可点下方「继续未完成内容」，不会清空已确认内容。`);
+        } else if (failure.category === "storage") {
+          bits.push("结果写入本机失败；已确认片段仍保留，请检查磁盘后重试。");
+        }
+      }
+      if (jsonTask) bits.push("本任务按开始时的结构化输出（JSON）模式执行。");
       if (status === "cancelled") bits.push("任务已取消。");
       if (status === "interrupted") bits.push("服务重启让任务中断了，可以重试。");
       note.textContent = bits.join(" ");
@@ -1371,15 +1445,23 @@ function renderStagePanel() {
     // 分镜提示词不写回作品（结果直接发给造梦机），所以这一阶段不出现写回按钮。
     if (apply) {
       const saved = stageTaskSaved(stage, task.id);
-      apply.hidden = isStoryboard || !(status === "done" && resultArtifactReady(task) && body.trim());
+      const invalidJson = jsonTask && stageData.validation?.taskId === task.id
+        && stageData.validation.valid === false;
+      apply.hidden = isStoryboard || invalidJson
+        || !(status === "done" && resultArtifactReady(task) && body.trim());
       apply.disabled = Boolean(stageData.applyingTaskId) || saved;
-      apply.textContent = saved ? "已保存到作品" : (stage === "script" ? "保存为新剧本版本" : `保存为新${stageLabel(stage)}版本`);
-      apply.title = "保存会新增一个版本并保留旧版；后续阶段可选择使用哪个版本。";
+      apply.textContent = saved ? "已保存到作品"
+        : (jsonTask ? "校验并保存为新版本"
+          : (stage === "script" ? "保存为新剧本版本" : `保存为新${stageLabel(stage)}版本`));
+      apply.title = jsonTask
+        ? "先按结构化 schema 校验，通过后转换为标准文本保存；不会把校验失败的 JSON 悄悄存成版本。"
+        : "保存会新增一个版本并保留旧版；后续阶段可选择使用哪个版本。";
     }
   } else {
     const back = $("#novelStageBackToActive");
     if (back) back.hidden = true;
   }
+  renderStageReview(stage, stageData, task);
   renderStageTaskHistory(stage, stageData.activeTaskId);
 
   // 「作品里已保存的结果」只给要素/大纲用；剧本阶段由场次列表承担；
@@ -1420,7 +1502,150 @@ function renderStagePanel() {
   applyStageCollapse();
 }
 
-// 结果/已保存区块的折叠态：每个阶段各自记，键 `阶段:task|saved`。
+// 结构化校验：TXT 完整只代表写入协议完成；业务 schema 是否可用由服务端判定。
+// 校验通过才允许直接保存；不通过时保留原始 TXT，给逐字段问题与修正/重新生成入口。
+function renderStageReview(stage, stageData, task) {
+  const block = $("#novelStageReview");
+  if (!block) return;
+  const head = $("#novelStageReviewHead");
+  const note = $("#novelStageReviewNote");
+  const issuesList = $("#novelStageReviewIssues");
+  const textarea = $("#novelStageReviewText");
+  const editBtn = $("#novelStageReviewEdit");
+  const saveBtn = $("#novelStageReviewSave");
+  const cancelBtn = $("#novelStageReviewCancel");
+  const regenBtn = $("#novelStageReviewRegenerate");
+  const jsonTask = Boolean(task && JSON_OUTPUT_STAGES.has(stage) && taskOutputMode(task) === "json");
+  const status = String(task?.status || "");
+  const validation = stageData.validation;
+  const ready = jsonTask && status === "done" && validation?.taskId === task?.id;
+  const editing = Boolean(stageData.review?.editing && stageData.review?.taskId === task?.id);
+  block.hidden = !ready;
+  if (!ready) {
+    if (textarea) textarea.hidden = true;
+    if (issuesList) issuesList.hidden = true;
+    return;
+  }
+  const valid = validation.valid === true;
+  const issues = Array.isArray(validation.issues) ? validation.issues : [];
+  if (head) head.textContent = validation.requestFailed ? "结构化校验暂不可用"
+    : (valid ? "结构化校验通过" : "结构化校验未通过");
+  if (note) {
+    if (validation.requestFailed) {
+      note.textContent = `读取校验结果失败：${validation.error || "网络错误"}。仍可保存，服务端会再按 schema 校验；不合格不会写版本。`;
+    } else if (valid) {
+      const counts = validation.counts && typeof validation.counts === "object" ? validation.counts : {};
+      const bits = [];
+      if (counts.lines != null) bits.push(`${counts.scenes ?? 0} 场 · ${counts.lines} 行`);
+      else if (counts.acts != null) bits.push(`三幕 · ${counts.points ?? 0} 条要点`);
+      else if (counts.characters != null) {
+        bits.push(`人物 ${counts.characters} · 场景 ${counts.scenes ?? 0} · 道具 ${counts.props ?? 0}`);
+      }
+      note.textContent = `${bits.length ? `${bits.join("；")}；` : ""}保存时转换为标准文本，原始 JSON 保留在任务记录里。`;
+    } else {
+      const auto = Number(validation.auto_retries_used) || 0;
+      note.textContent = `${issues.length} 处问题；原始 TXT 与已确认片段都保留，未写入作品版本${auto ? `（已自动重试 ${auto} 次）` : ""}。`;
+    }
+  }
+  if (issuesList) {
+    issuesList.hidden = valid || !issues.length;
+    issuesList.replaceChildren(...issues.map((issue) => {
+      const item = document.createElement("li");
+      const path = document.createElement("b");
+      path.textContent = `${issue?.path || "$"}：`;
+      item.append(path, document.createTextNode(String(issue?.message || "格式不符合 schema")));
+      return item;
+    }));
+  }
+  if (textarea) {
+    textarea.hidden = !editing;
+    if (editing) {
+      if (stageData.review?.draft == null || stageData.review?.rendered !== true) {
+        const draft = String(stageData.review?.draft ?? stageTaskText(stageData, task));
+        textarea.value = draft;
+        stageData.review.draft = draft;
+        stageData.review.rendered = true;
+      }
+      textarea.disabled = Boolean(stageData.review?.saving);
+    }
+  }
+  if (editBtn) editBtn.hidden = valid || editing;
+  if (saveBtn) {
+    saveBtn.hidden = valid || !editing;
+    saveBtn.disabled = Boolean(stageData.review?.saving || stageData.applyingTaskId);
+  }
+  if (cancelBtn) cancelBtn.hidden = valid || !editing;
+  if (regenBtn) regenBtn.hidden = valid || editing;
+}
+
+async function loadStageValidation(stageData, task) {
+  const bookId = novel.bookId;
+  const bookToken = novel.bookToken;
+  const taskId = task.id;
+  const stage = task?.input?.novel?.stage || task?.novel?.stage || novel.stage;
+  const seq = (stageData.validationSeq || 0) + 1;
+  stageData.validationSeq = seq;
+  stageData.validationLoading = true;
+  try {
+    const payload = await api(`/api/novel/books/${encodeURIComponent(bookId)}/validate-content`, {
+      method: "POST", body: { stage, task_id: taskId },
+    });
+    if (novel.bookId !== bookId || novel.bookToken !== bookToken || stageData.validationSeq !== seq) return;
+    stageData.validation = { ...payload, taskId };
+    stageData.review = null;
+  } catch (error) {
+    if (novel.bookId !== bookId || novel.bookToken !== bookToken || stageData.validationSeq !== seq) return;
+    // 读不到校验结果不冒充「结构不合格」：保存时服务端仍会再校验。
+    stageData.validation = {
+      taskId, valid: true, requestFailed: true, issues: [],
+      error: String(error?.message || error),
+    };
+  } finally {
+    if (stageData.validationSeq === seq) {
+      stageData.validationLoading = false;
+      if (novel.bookId === bookId && novel.bookToken === bookToken) renderStagePanel();
+    }
+  }
+}
+
+function startCorrection(stageData, task) {
+  stageData.review = {
+    editing: true,
+    taskId: task.id,
+    draft: stageTaskText(stageData, task),
+    rendered: false,
+  };
+  renderStagePanel();
+}
+
+function cancelCorrection(stageData) {
+  stageData.review = null;
+  renderStagePanel();
+}
+
+async function regenerateInvalidStage(stageData, task) {
+  if (!window.confirm("重新生成会新建一条任务；当前结果与原始 TXT 都会保留。继续吗？")) return;
+  stageData.review = null;
+  await generateStage();
+}
+
+async function saveCorrectedStage(stageData, task) {
+  const text = String($("#novelStageReviewText")?.value || "");
+  if (!text.trim()) {
+    toast("修正内容不能为空");
+    return;
+  }
+  stageData.review = { editing: true, taskId: task.id, draft: text, rendered: true, saving: true };
+  renderStagePanel();
+  try {
+    await applyStageResult({ text });
+  } finally {
+    if (stageData.review?.taskId === task.id) stageData.review.saving = false;
+    renderStagePanel();
+  }
+}
+
+
 // 只隐藏正文（结果 pre / 说明 / 已保存正文），标题与操作按钮始终在。
 function applyStageCollapse() {
   const kinds = { task: "#novelStageTask", saved: "#novelStageSaved" };
@@ -2180,6 +2405,8 @@ async function loadStageTaskDetail(taskId) {
       if (hasResultArtifact(task) && Number(task.updated_at || 0) < Number(current.updated_at || 0)) return;
       novel.tasks[index] = { ...current, ...(task.input ? { input: task.input } : {}),
         novel: { ...current.novel, ...task.novel, ...detailSource },
+        ...(task.result_failure !== undefined ? { result_failure: task.result_failure } : {}),
+        ...(task.auto_retries_used !== undefined ? { auto_retries_used: task.auto_retries_used } : {}),
         ...(hasResultArtifact(task) ? { result: task.result, result_partial: task.result_partial,
           result_artifact: task.result_artifact, _novelArtifactLoaded: true } : {}),
         _novelDetailLoaded: true, _novelDetailError: false };
@@ -2348,6 +2575,7 @@ async function refreshPreviewBudget() {
               manuscripts: manuscriptsPayload(),
               body_chars: novel.bodyChars,
               max_chapters: novel.maxChapters,
+              output_mode: outputModeForStage(stage),
               elements_version: novel.selectedVersions.elements || undefined,
               outline_version: novel.selectedVersions.outline || undefined,
               ...(stage === "outline" && novel.continueOutlineVersion
@@ -2418,6 +2646,7 @@ async function generateStage({ confirmLarge = false } = {}) {
     ...(isStoryboard ? { scene_ids: [], ...storyboardRequest() } : {
       chapter_ids: picked, manuscripts: manuscriptsPayload(), body_chars: novel.bodyChars,
       max_chapters: novel.maxChapters,
+      output_mode: outputModeForStage(stage),
       elements_version: novel.selectedVersions.elements || undefined,
       outline_version: novel.selectedVersions.outline || undefined,
       ...(stage === "outline" && novel.continueOutlineVersion
@@ -2442,6 +2671,9 @@ async function generateStage({ confirmLarge = false } = {}) {
     stageData.viewTaskId = "";
     stageData.streamText = "";
     stageData.taskCursor = 0;
+    stageData.validation = null;
+    stageData.review = null;
+    stageData.validationSeq = (stageData.validationSeq || 0) + 1;
     stageData.warnings = Array.isArray(payload.warnings) ? payload.warnings : [];
     stageData.submittedAt = Date.now();
     stageData.firstDeltaAt = 0;
@@ -2511,6 +2743,9 @@ async function retryStageTask() {
     slot.streamText = "";
     slot.taskCursor = 0;
     slot.progressNote = "";
+    slot.validation = null;
+    slot.review = null;
+    slot.validationSeq = (slot.validationSeq || 0) + 1;
     if (slot.rows) {
       slot.rows = [];
       slot.parsed = false;
@@ -2525,7 +2760,7 @@ async function retryStageTask() {
   }
 }
 
-async function applyStageResult() {
+async function applyStageResult(override = null) {
   const stage = novel.stage;
   if (stage === "storyboard") {
     toast("分镜提示词不写回作品；勾选后发送到造梦机出图");
@@ -2545,14 +2780,24 @@ async function applyStageResult() {
     toast("这个任务的结果已保存到作品");
     return;
   }
-  const text = stageTaskText(stageData, task);
+  const text = typeof override?.text === "string" ? override.text : stageTaskText(stageData, task);
   if (!text.trim()) {
     toast("这个任务没有结果可写回");
     return;
   }
+  const jsonMode = JSON_OUTPUT_STAGES.has(stage) && taskOutputMode(task) === "json";
+  // 校验未通过时不直接保存：先让用户修正 JSON 或重新生成（原始 TXT 不动）。
+  if (jsonMode && !override?.text && stageData.validation?.taskId === taskId
+      && stageData.validation.valid === false) {
+    startCorrection(stageData, task);
+    toast("结构化字段校验未通过：请修正 JSON 后采用，或重新生成");
+    return;
+  }
   const label = stageLabel(stage);
   const destination = stage === "script" ? "场次列表" : "作品资料";
-  if (!window.confirm(`把这次的${label}保存为${destination}的新版本吗？已有版本会保留。`)) return;
+  if (!override?.text && !window.confirm(jsonMode
+    ? `先按结构化 schema 校验，通过后把这次的${label}保存为${destination}的新版本。已有版本会保留。`
+    : `把这次的${label}保存为${destination}的新版本吗？已有版本会保留。`)) return;
   stageData.applyingTaskId = taskId;
   renderStagePanel();
   try {
@@ -2573,6 +2818,8 @@ async function applyStageResult() {
       stageData.taskCursor = 0;
     }
     if (stageData.viewTaskId === taskId) stageData.viewTaskId = "";
+    stageData.validation = null;
+    stageData.review = null;
     // 新保存的结果立即成为本阶段展示及后续阶段默认引用的版本。
     novel.selectedVersions[stage] = 0;
     novel.sceneEditing = 0;
@@ -2581,9 +2828,19 @@ async function applyStageResult() {
     setSaveState("已保存", `${label}已写回作品。`);
     renderAll();
     void refreshPreviewBudget();
-    toast(`${label}已保存到作品`);
+    toast(`${label}已保存到作品${payload.corrected ? "（已采用修正内容）" : ""}`);
   } catch (error) {
     if (bookId !== novel.bookId || bookToken !== novel.bookToken) return;
+    const response = error?.payload && typeof error.payload === "object" ? error.payload : {};
+    const issues = Array.isArray(response.issues) ? response.issues : [];
+    if (issues.length) {
+      // 保存失败保留编辑草稿；服务端问题逐条展示，不吞成一句「失败」。
+      stageData.validation = { taskId, valid: false, issues, raw_chars: text.length };
+      stageData.review = {
+        editing: jsonMode, taskId, draft: text, rendered: false,
+      };
+      renderStagePanel();
+    }
     // 409 = 任务/阶段不符或作品已被改过；如实提示，不覆盖。
     fail(`写回${label}失败`, error);
   } finally {
@@ -3974,6 +4231,7 @@ export function bindNovelEvents() {
   bindBodyDraftLifecycle(novelBodyDrafts, captureNovelBody);
   prepareStagePanels();
   restoreLimits();
+  restoreOutputMode();
   restoreStoryboardConfig(null);
   novel.initialized = true;
   onProvidersChanged((providerKeys) => {
@@ -4353,6 +4611,33 @@ export function bindNovelEvents() {
     panel.querySelector('[data-novel-control="novelStageCancel"]')?.addEventListener("click", () => void cancelStageTask());
     panel.querySelector('[data-novel-control="novelStageRetry"]')?.addEventListener("click", () => void retryStageTask());
     panel.querySelector('[data-novel-control="novelStageApply"]')?.addEventListener("click", () => void applyStageResult());
+    panel.querySelector('[data-novel-control="novelJsonOutput"]')?.addEventListener("click", () => {
+      setOutputMode(outputModeForStage(panel.dataset.stagePanel) === "json" ? "text" : "json");
+    });
+    const reviewData = () => stageState(panel.dataset.stagePanel);
+    panel.querySelector('[data-novel-control="novelStageReviewEdit"]')?.addEventListener("click", () => {
+      const data = reviewData();
+      const task = currentStageTask(panel.dataset.stagePanel, data);
+      if (task) startCorrection(data, task);
+    });
+    panel.querySelector('[data-novel-control="novelStageReviewSave"]')?.addEventListener("click", () => {
+      const data = reviewData();
+      const task = currentStageTask(panel.dataset.stagePanel, data);
+      if (task) void saveCorrectedStage(data, task);
+    });
+    panel.querySelector('[data-novel-control="novelStageReviewCancel"]')?.addEventListener("click", () => cancelCorrection(reviewData()));
+    panel.querySelector('[data-novel-control="novelStageReviewRegenerate"]')?.addEventListener("click", () => {
+      const data = reviewData();
+      const task = currentStageTask(panel.dataset.stagePanel, data);
+      if (task) void regenerateInvalidStage(data, task);
+    });
+    panel.querySelector('[data-novel-control="novelStageReviewText"]')?.addEventListener("input", (event) => {
+      const data = reviewData();
+      if (data.review) {
+        data.review.draft = String(event.target.value || "");
+        data.review.rendered = true;
+      }
+    });
     panel.querySelector('[data-novel-control="novelStageProvider"]')?.addEventListener("change", (event) => {
       novel.stageProviderKey = String(event.target.value || "");
       novel.stageModelName = "";

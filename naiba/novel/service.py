@@ -45,9 +45,10 @@ from naiba.core.shell_open import open_folder
 from naiba.core.contracts import (
     WORK_GLOBAL_SYSTEM_PROMPT_KEY, WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY,
     STORYBOARD_PROMPT_CONFIG_KEY, NOVEL_SCRIPT_VERSION_KEY,
+    NOVEL_OUTPUT_MODE_KEY, NOVEL_SCHEMA_VERSION_KEY,
     STUDIO_PROMPT_SOURCE_KEY, STUDIO_SKILL_IDS_KEY,
 )
-from naiba.novel import manuscripts, prompts
+from naiba.novel import manuscripts, prompts, schema
 from naiba.novel import migration
 from naiba.tools.providers.novel import NovelError, read_text_auto
 
@@ -129,10 +130,12 @@ def _split_elements(text: str) -> dict[str, list[str]]:
         line = raw_line.strip()
         if not line:
             continue
+        # 列表项不能当分类标题：模型常写「· 人物：沈砚」这类条目，提示词里也有「人物」。
+        is_list_item = bool(re.match(r"^(?:[·•]|[-+]\s|\*\s|\d+[.、)])", line))
         # 标题行：`## 人物` / `人物：` / `【人物】` / `**人物**`
         heading = re.sub(r"^[#>*\-\s【\[]+|[】\]:：*\s]+$", "", line)
         matched = ""
-        if len(heading) <= 12:
+        if not is_list_item and len(heading) <= 12:
             for key, hints in _ELEMENT_SECTION_HINTS.items():
                 if any(hint in heading for hint in hints):
                     matched = key
@@ -1150,7 +1153,8 @@ class NovelStore:
 
     def apply_elements(self, book_id: str, *, task_id: str, raw: str,
                        expected_revision: Any = None, chapter_ids: list[int] | None = None,
-                       manuscripts_by_chapter: dict[int, str] | None = None) -> dict[str, Any]:
+                       manuscripts_by_chapter: dict[int, str] | None = None,
+                       output_mode: str = "text", schema_version: int = 0) -> dict[str, Any]:
         """要素写回：原文整段留存 + 尽力拆成人物/场景/道具三类。
 
         拆分只按列表项前缀归并，识别不了就整段留在 `raw` 里——**不猜、不编**，
@@ -1179,6 +1183,8 @@ class NovelStore:
                      "updated_at": _now_ms(), "task_id": str(task_id or "")}
             entry["chapter_ids"] = list(chapter_ids or [])
             entry["manuscripts"] = self._manuscript_refs(manuscripts_by_chapter)
+            entry["output_mode"] = "json" if output_mode == "json" else "text"
+            entry["schema_version"] = int(schema_version or 0)
             versions.append(entry)
             manifest["elements_versions"] = versions
             manifest["elements"] = {
@@ -1196,7 +1202,8 @@ class NovelStore:
 
     def apply_outline(self, book_id: str, *, task_id: str, text: str,
                       expected_revision: Any = None, chapter_ids: list[int] | None = None,
-                      manuscripts_by_chapter: dict[int, str] | None = None) -> dict[str, Any]:
+                      manuscripts_by_chapter: dict[int, str] | None = None,
+                      output_mode: str = "text", schema_version: int = 0) -> dict[str, Any]:
         """大纲写回（三幕结构整段留存，阶段三按它生成场次）。"""
         with self._lock:
             manifest = self._check_apply_revision(book_id, expected_revision)
@@ -1218,7 +1225,9 @@ class NovelStore:
             entry = {"id": _new_version_id("ol"), "version": version, "text": body,
                      "updated_at": _now_ms(), "task_id": str(task_id or ""),
                      "chapter_ids": list(chapter_ids or []),
-                     "manuscripts": self._manuscript_refs(manuscripts_by_chapter)}
+                     "manuscripts": self._manuscript_refs(manuscripts_by_chapter),
+                     "output_mode": "json" if output_mode == "json" else "text",
+                     "schema_version": int(schema_version or 0)}
             versions.append(entry)
             manifest["outline_versions"] = versions
             manifest["outline"] = body
@@ -1232,7 +1241,8 @@ class NovelStore:
     def apply_script(self, book_id: str, *, task_id: str, text: str,
                      from_chapter: int = 0, chapter_ids: list[int] | None = None,
                      expected_revision: Any = None,
-                     manuscripts_by_chapter: dict[int, str] | None = None) -> dict[str, Any]:
+                     manuscripts_by_chapter: dict[int, str] | None = None,
+                     output_mode: str = "text", schema_version: int = 0) -> dict[str, Any]:
         """剧本写回：解析并保存场次快照，按所选章节替换现有场次。
 
         解析失败时 `scene` 留空、`parsed=False`，前端明示「未能识别场次结构，
@@ -1276,7 +1286,9 @@ class NovelStore:
             entry = {"id": _new_version_id("sc"), "version": version, "script": manifest["script"],
                      "updated_at": _now_ms(), "task_id": str(task_id or ""),
                      "chapter_ids": source_chapters,
-                     "manuscripts": self._manuscript_refs(manuscripts_by_chapter)}
+                     "manuscripts": self._manuscript_refs(manuscripts_by_chapter),
+                     "output_mode": "json" if output_mode == "json" else "text",
+                     "schema_version": int(schema_version or 0)}
             versions.append(entry)
             manifest["script_versions"] = versions
             manifest["script_version"] = version
@@ -1492,6 +1504,8 @@ class NovelStore:
             "chapter_ids": [int(n) for n in (row.get("chapter_ids") or [])],
             "manuscripts": [dict(item) for item in (row.get("manuscripts") or []) if isinstance(item, dict)],
             "kind": "elements" if prefix == "el" else "outline",
+            "output_mode": str(row.get("output_mode") or "text"),
+            "schema_version": int(row.get("schema_version") or 0),
         }
 
     @staticmethod
@@ -1506,6 +1520,8 @@ class NovelStore:
             "chapter_ids": [int(n) for n in (row.get("chapter_ids") or [])],
             "manuscripts": [dict(item) for item in (row.get("manuscripts") or []) if isinstance(item, dict)],
             "kind": "script",
+            "output_mode": str(row.get("output_mode") or "text"),
+            "schema_version": int(row.get("schema_version") or 0),
         }
 
     def delete_records(self, book_id: str, items: list[dict[str, Any]],
@@ -1943,6 +1959,8 @@ class NovelService:
             return {"error": str(exc)}, 400
         return {
             "stage": built["stage"],
+            "output_mode": built.get("output_mode") or schema.OUTPUT_MODE_TEXT,
+            "schema_version": schema.SCHEMA_VERSION if built.get("output_mode") == schema.OUTPUT_MODE_JSON else 0,
             "budget": built["budget"],
             "warnings": built["warnings"],
             "chapters": built["chapters"],
@@ -1958,6 +1976,10 @@ class NovelService:
             raise NovelServiceError("只有分镜阶段支持 Skill 来源")
         if stage not in prompts.ALL_STAGES:
             raise NovelServiceError(f"未知阶段：{stage or '（空）'}")
+        try:
+            output_mode = schema.resolve_output_mode(stage, body.get(NOVEL_OUTPUT_MODE_KEY))
+        except schema.OutputModeError as exc:
+            raise NovelServiceError(str(exc)) from exc
         book_id = str(body.get("book_id") or "").strip()
         context_window = self._context_window(str(body.get("model_key") or ""))
         extra_note = str(body.get("extra_note") or "")
@@ -2032,6 +2054,7 @@ class NovelService:
             max_chapters=max_chapters,
             manuscript_ids=manuscript_ids,
             continue_outline=continue_outline,
+            output_mode=output_mode,
         )
         prompts.add_reference_material(built, kg)
         built["system"] = prompts.compose_stage_system(manifest.get(WORK_GLOBAL_SYSTEM_PROMPT_KEY, ""))
@@ -2051,6 +2074,7 @@ class NovelService:
             "budget": budget,
             "limits": {"body_chars": body_limit, "max_chapters": max_chapters},
             "manuscript_ids": manuscript_ids,
+            "output_mode": output_mode,
             "elements_version": elements_version,
             "outline_version": outline_version,
             "sources": self._source_rows(manifest, material, elements_version, outline_version,
@@ -2128,6 +2152,7 @@ class NovelService:
             "budget": budget,
             "limits": {"body_chars": body_limit, "max_chapters": max_chapters},
             "manuscript_ids": manuscript_ids,
+            "output_mode": schema.OUTPUT_MODE_TEXT,
             "elements_version": 0,
             "outline_version": 0,
             "sources": self._source_rows(manifest, material, 0, 0, None, None,
@@ -2252,6 +2277,7 @@ class NovelService:
             "budget": budget,
             "limits": {"body_chars": prompts.BODY_SLOT_CHARS, "max_chapters": 1},
             "manuscript_ids": {},
+            "output_mode": schema.OUTPUT_MODE_TEXT,
             "elements_version": 0,
             "outline_version": 0,
             "sources": sources,
@@ -2377,6 +2403,12 @@ class NovelService:
             "max_chapters": prepared["limits"]["max_chapters"],
             "chapter_snapshot": prepared["chapters"],
             "sources": prepared["sources"],
+            # 输出模式在任务开始时冻结：设置页之后改动不影响本任务，重试/续接沿用。
+            NOVEL_OUTPUT_MODE_KEY: prepared.get("output_mode") or schema.OUTPUT_MODE_TEXT,
+            NOVEL_SCHEMA_VERSION_KEY: (
+                schema.SCHEMA_VERSION
+                if prepared.get("output_mode") == schema.OUTPUT_MODE_JSON else 0
+            ),
             WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY: int(manifest.get(WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY) or 0),
         }
         if stage == prompts.STORYBOARD_STAGE:
@@ -2434,6 +2466,7 @@ class NovelService:
             "warnings": built["warnings"],
             "budget": budget,
             "sources": prepared["sources"],
+            "output_mode": novel_payload[NOVEL_OUTPUT_MODE_KEY],
             "book_revision": book_revision,
         }, 201
 
@@ -2511,17 +2544,56 @@ class NovelService:
             return {"error": f"任务阶段不符：任务是「{novel_input.get('stage')}」，请求是「{stage}」"}, 409
         if str(task.get("status") or "") != "done":
             return {"error": "任务还没完成，不能写回结果"}, 409
+        frozen_mode = str(novel_input.get(NOVEL_OUTPUT_MODE_KEY) or "")
+        output_mode = (schema.OUTPUT_MODE_JSON
+                       if stage in schema.JSON_STAGES and frozen_mode == schema.OUTPUT_MODE_JSON
+                       else schema.OUTPUT_MODE_TEXT)
+        schema_version = 0
+        try:
+            schema_version = int(novel_input.get(NOVEL_SCHEMA_VERSION_KEY) or 0)
+        except (TypeError, ValueError):
+            schema_version = 0
+        corrected = False
         if self._uses_result_artifact(task):
             try:
-                text = self._result_artifact_text(task_id)
+                artifact_text = self._result_artifact_text(task_id)
             except NovelServiceError as exc:
                 return {"error": str(exc)}, 409
+            text = artifact_text
+            if output_mode == schema.OUTPUT_MODE_JSON:
+                # 只有 JSON 模式允许「修正后采用」，且修正稿必须重新通过服务端 schema 校验；
+                # 自由文本模式继续忽略浏览器上传的正文，避免绕过其它校验。
+                draft = body.get("text")
+                if isinstance(draft, str) and draft.strip() and draft != artifact_text:
+                    if len(draft.encode("utf-8")) > schema.MAX_JSON_REVIEW_BYTES:
+                        return {"error": "修正内容超过体积上限，未保存", "output_mode": output_mode}, 400
+                    text = draft
+                    corrected = True
             task_id = self._logical_result_id(task)
         elif not isinstance(text, str):
             return {"error": "text 必须是文本"}, 400
         chapter_ids = novel_input.get("chapter_ids") or []
         manuscripts_map = novel_input.get("manuscripts") if isinstance(novel_input.get("manuscripts"), dict) else {}
         by_chapter = {int(key): str(value) for key, value in manuscripts_map.items() if str(key).isdigit()}
+        canonical = text
+        if output_mode == schema.OUTPUT_MODE_JSON:
+            sources = novel_input.get("sources") if isinstance(novel_input.get("sources"), dict) else {}
+            try:
+                parsed = schema.validate_stage_json(
+                    stage, text,
+                    allowed_chapters={int(n) for n in chapter_ids if str(n).isdigit()},
+                    relaxed_outline=bool(sources.get("continues_outline")),
+                )
+            except schema.NovelContentInvalid as exc:
+                # 保留原始 TXT，不写版本：用户修正后重试，或重新生成。
+                return {
+                    "error": str(exc),
+                    "issues": exc.issues,
+                    "output_mode": output_mode,
+                    "task_id": task_id,
+                }, 422
+            canonical = parsed["canonical_text"]
+        text = canonical
         try:
             if stage == prompts.ADAPT_STAGE:
                 chapter_no = int(chapter_ids[0]) if chapter_ids else 0
@@ -2532,12 +2604,14 @@ class NovelService:
                     user_request=str(input_data.get("user_request") or ""),
                     expected_revision=body.get("revision"),
                 )
-                return {"book": self.store.get_book(book_id)["book"], **payload}, 200
+                return {"book": self.store.get_book(book_id)["book"], **payload,
+                        **({"corrected": True} if corrected else {})}, 200
             if stage == "elements":
                 book = self.store.apply_elements(
                     book_id, task_id=task_id, raw=text,
                     expected_revision=body.get("revision"),
                     chapter_ids=chapter_ids, manuscripts_by_chapter=by_chapter,
+                    output_mode=output_mode, schema_version=schema_version,
                 )
             elif stage == "script":
                 from_chapter = int(chapter_ids[0]) if chapter_ids else 0
@@ -2546,20 +2620,137 @@ class NovelService:
                     from_chapter=from_chapter, chapter_ids=chapter_ids,
                     expected_revision=body.get("revision"),
                     manuscripts_by_chapter=by_chapter,
+                    output_mode=output_mode, schema_version=schema_version,
                 )
             else:
                 book = self.store.apply_outline(
                     book_id, task_id=task_id, text=text,
                     expected_revision=body.get("revision"),
                     chapter_ids=chapter_ids, manuscripts_by_chapter=by_chapter,
+                    output_mode=output_mode, schema_version=schema_version,
                 )
-            return {"book": book}, 200
+            return {"book": book, **({"corrected": True} if corrected else {})}, 200
         except LookupError as exc:
             return {"error": str(exc)}, 404
         except NovelConflictError as exc:
             return {"error": str(exc)}, 409
         except NovelServiceError as exc:
             return {"error": str(exc)}, 400
+
+    def api_validate_content(self, book_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """只读校验：TXT 完整不等于业务结构可用。
+
+        任务身份（作品/阶段/完成态）必须匹配；JSON 模式接受用户修正稿，但仍由
+        服务端按同一 schema 校验，前端不自行判定。自由文本模式只做兼容性提示，
+        不把「场景没解析出来」升级成 JSON 失败。
+        """
+        if not isinstance(body, dict):
+            return {"error": "请求体必须是对象"}, 400
+        stage = str(body.get("stage") or "").strip()
+        task_id = str(body.get("task_id") or "").strip()
+        if stage not in schema.JSON_STAGES:
+            return {"error": "只有要素、大纲、剧本支持内容校验"}, 400
+        if not task_id:
+            return {"error": "缺少 task_id"}, 400
+        try:
+            task = self.app.studio.jobs.task(task_id)
+        except Exception:  # noqa: BLE001 - 任务存储异常按「查不到」处理
+            task = None
+        if not task:
+            return {"error": "任务不存在"}, 404
+        input_data = task.get("input") if isinstance(task.get("input"), dict) else {}
+        novel_input = input_data.get("novel") if isinstance(input_data.get("novel"), dict) else {}
+        if str(novel_input.get("book_id") or "") != book_id:
+            return {"error": "这个任务不属于当前作品"}, 409
+        if str(novel_input.get("stage") or "") != stage:
+            return {"error": "任务阶段不符"}, 409
+        if str(task.get("status") or "") != "done":
+            return {"error": "任务还没完成，不能校验"}, 409
+        frozen_mode = str(novel_input.get(NOVEL_OUTPUT_MODE_KEY) or "")
+        output_mode = (schema.OUTPUT_MODE_JSON
+                       if frozen_mode == schema.OUTPUT_MODE_JSON
+                       else schema.OUTPUT_MODE_TEXT)
+        schema_version = 0
+        try:
+            schema_version = int(novel_input.get(NOVEL_SCHEMA_VERSION_KEY) or 0)
+        except (TypeError, ValueError):
+            schema_version = 0
+        raw = ""
+        artifact_ready = False
+        if self._uses_result_artifact(task):
+            try:
+                raw = self._result_artifact_text(task_id)
+                artifact_ready = True
+            except NovelServiceError as exc:
+                return {"error": str(exc)}, 409
+        elif isinstance(task.get("result"), str):
+            raw = task["result"]
+        if output_mode == schema.OUTPUT_MODE_JSON:
+            auto_retries_used = 0
+            try:
+                auto_retries_used = int(task.get("auto_retries_used") or 0)
+            except (TypeError, ValueError):
+                pass
+            draft = body.get("draft")
+            text = draft if isinstance(draft, str) and draft.strip() else raw
+            if not str(text or "").strip():
+                return {
+                    "valid": False, "output_mode": output_mode,
+                    "schema_version": schema_version, "artifact_ready": artifact_ready,
+                    "issues": [{"path": "$", "code": "empty", "message": "任务没有可校验的正文"}],
+                    "raw_chars": 0,
+                }, 200
+            if len(str(text).encode("utf-8")) > schema.MAX_JSON_REVIEW_BYTES:
+                return {"error": "修正内容超过体积上限"}, 400
+            sources = novel_input.get("sources") if isinstance(novel_input.get("sources"), dict) else {}
+            chapter_ids = novel_input.get("chapter_ids") or []
+            try:
+                parsed = schema.validate_stage_json(
+                    stage, str(text),
+                    allowed_chapters={int(n) for n in chapter_ids if str(n).isdigit()},
+                    relaxed_outline=bool(sources.get("continues_outline")),
+                )
+            except schema.NovelContentInvalid as exc:
+                return {
+                    "valid": False, "output_mode": output_mode,
+                    "schema_version": schema_version, "artifact_ready": artifact_ready,
+                    "issues": exc.issues, "raw_chars": len(str(raw)),
+                    "auto_retries_used": auto_retries_used,
+                    "corrected": isinstance(draft, str) and bool(draft.strip()) and draft != raw,
+                }, 200
+            canonical = parsed["canonical_text"]
+            return {
+                "valid": True, "output_mode": output_mode,
+                "schema_version": schema_version, "artifact_ready": artifact_ready,
+                "issues": [], "counts": parsed["counts"],
+                "raw_chars": len(str(raw)), "canonical_chars": len(canonical),
+                "canonical_preview": canonical[:600],
+                "auto_retries_used": auto_retries_used,
+                "corrected": isinstance(draft, str) and bool(draft.strip()) and draft != raw,
+            }, 200
+        # 自由文本：保留原有语义，只做兼容性提示（不阻断保存）。
+        notes: list[str] = []
+        counts: dict[str, Any] = {"chars": len(raw)}
+        if stage == "script":
+            chapter_ids = novel_input.get("chapter_ids") or []
+            from_chapter = int(chapter_ids[0]) if chapter_ids else 0
+            scenes, parsed = prompts.parse_scenes(raw, from_chapter=from_chapter)
+            counts["scenes"] = len(scenes)
+            counts["scene_parsed"] = bool(parsed)
+            if not parsed:
+                notes.append("未能识别场次结构；保存时会按整段保存（自由文本模式的既有口径）。")
+        elif stage == "elements":
+            buckets = _split_elements(raw)
+            counts["characters"] = len(buckets["characters"])
+            counts["scenes"] = len(buckets["scenes"])
+            counts["props"] = len(buckets["props"])
+            if not any(buckets.values()):
+                notes.append("未识别到分类清单；保存时会按整段原文保存。")
+        return {
+            "valid": True, "output_mode": output_mode, "schema_version": schema_version,
+            "artifact_ready": artifact_ready, "issues": [], "notes": notes, "counts": counts,
+            "raw_chars": len(raw),
+        }, 200
 
     @staticmethod
     def _uses_result_artifact(task: dict[str, Any]) -> bool:

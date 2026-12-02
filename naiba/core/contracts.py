@@ -115,6 +115,14 @@ STUDIO_SYSTEM_PROMPT_KEY = "system_prompt"
 WORK_GLOBAL_SYSTEM_PROMPT_KEY = "global_system_prompt"
 WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY = "global_system_prompt_revision"
 WRITER_OUTPUT_MODE_KEY = "output_mode"
+# Novel structured output shares the Writer key name, but is frozen per task in
+# input.novel. Old tasks without it (or non-JSON stages) keep free text.
+NOVEL_OUTPUT_MODE_KEY = "output_mode"
+NOVEL_SCHEMA_VERSION_KEY = "schema_version"
+# Studio keeps the empty-result auto-retry budget and the structured failure
+# reason on the task record so a restart cannot reset the budget.
+STUDIO_AUTO_RETRY_KEY = "auto_retries_used"
+STUDIO_RESULT_FAILURE_KEY = "result_failure"
 STORYBOARD_PROMPT_CONFIG_KEY = "storyboard_prompt_config"
 # Storyboard requests select one saved script version; omitted/null/empty means
 # current. Resolved version and scene text are frozen in the Studio input, with
@@ -154,6 +162,26 @@ class StudioResultOutput(TypedDict, total=False):
     result_artifact: StudioResultArtifact
     result_resumed_from: str
     result_resumed_into: str
+
+
+class StudioResultFailure(TypedDict, total=False):
+    """Why a TXT-backed task stopped, without matching exception strings."""
+
+    category: str  # empty | incomplete | storage | network | invalid_file
+    detail: str
+    confirmed_chars: int
+    auto_retries_used: int
+    auto_retries_budget: int
+    finish_reason: str
+    requests: int
+    model_requests: int
+
+
+class NovelStageOutput(TypedDict, total=False):
+    """Novel task snapshot: output mode is frozen when the task is created."""
+
+    output_mode: str  # text | json
+    schema_version: int
 
 
 class WorkbenchPromptConfig(TypedDict, total=False):

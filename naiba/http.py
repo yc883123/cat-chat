@@ -1071,6 +1071,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             # 把任务结果写回作品（要素 / 大纲 / 剧本 / 单章改编）
             book_id = path[len("/api/novel/books/"):-len("/apply")]
             self._json(*self.app.novel.api_apply(book_id, body))
+        elif path.startswith("/api/novel/books/") and path.endswith("/validate-content"):
+            # 只读校验：TXT 完整但业务结构不合格时不写版本，先给逐字段问题。
+            book_id = path[len("/api/novel/books/"):-len("/validate-content")]
+            self._json(*self.app.novel.api_validate_content(book_id, body))
         elif path.startswith("/api/novel/books/") and path.endswith("/manuscripts"):
             # 保存一份改编稿：POST /api/novel/books/<id>/chapters/<i>/manuscripts
             head = path[:-len("/manuscripts")]

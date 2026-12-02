@@ -744,7 +744,7 @@ class StageTaskFlowGuardTests(unittest.TestCase):
         self.assertIn("novelStageBackToActive", panel, "要有返回当前任务入口")
         self.assertNotIn("apply.hidden = isStoryboard || viewingHistory", panel,
                          "历史已完成结果也应能保存为新版本")
-        apply = js[js.index("async function applyStageResult()"):]
+        apply = js[js.index("async function applyStageResult("):]
         apply = apply[: apply.index("// ---- 单章 AI 改编")]
         self.assertIn("row.id === stageData.viewTaskId", apply, "保存认当前展示的任务")
         self.assertIn("const taskSource = task?.novel || task?.input?.novel;", apply,

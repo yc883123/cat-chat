@@ -259,6 +259,23 @@ class SidebarViewFrontendTests(unittest.TestCase):
         self.assertIn('data-conversation-action="archive"', menu)
         self.assertIn("归档", menu)
 
+    def test_conversation_menu_copies_clicked_conversation_id(self) -> None:
+        """「复制会话 ID」必须复制用户点开的那条会话，不是当前正在查看的会话。"""
+        index = (ROOT / "public/index.html").read_text(encoding="utf-8")
+        menu = index[index.index('id="conversationItemMenu"'):]
+        menu = menu[: menu.index("</div>")]
+        self.assertIn('data-conversation-action="copy-id"', menu)
+        self.assertIn("复制会话 ID", menu)
+        actions = [chunk.split('"', 1)[0] for chunk in menu.split('data-conversation-action="')[1:]]
+        self.assertEqual(len(actions), len(set(actions)), "菜单动作值必须唯一")
+        bind = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
+        self.assertIn("conversationMenuTargetId()", bind, "复制动作必须用菜单目标会话编号")
+        branch = bind[bind.index("dataset.conversationAction === 'copy-id'"):]
+        branch = branch[: branch.index("else if (button.dataset.conversationAction")]
+        self.assertIn("copyText(id)", branch, "复制分支必须调用 copyText() 且使用菜单目标编号")
+        self.assertIn("已复制会话 ID", branch)
+        self.assertNotIn("openConversation(", branch, "复制不得切换当前会话")
+
     def test_frontend_renders_filter_and_flat_and_drag(self) -> None:
         source = (ROOT / "public/js/08-conversations.js").read_text(encoding="utf-8")
         self.assertIn("sidebarFilter", source, "筛选三档没有接入渲染")

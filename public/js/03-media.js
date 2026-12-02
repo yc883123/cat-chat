@@ -9,7 +9,7 @@ import { renderPendingFiles } from "./10-upload.js";
 // 输入框自增高（§九.128）：placeholder 与输入区宽度都在 updateContextComposerLock 里变，
 // 必须在那里同步重算一次高度（13-skill-refs 只依赖 01-core/02-markdown，不引入新的成环面）。
 import { resizeTextarea, stripSkillReferences } from "./13-skill-refs.js";
-import { goalBlocksChat, goalCanPause, goalDraftEnabled, goalIsActive } from "./31-goals.js";
+import { goalBlocksChat, goalDraftEnabled, goalInputBlockedReason, goalInputGoal, goalInputLocked, goalIsActive } from "./31-goals.js";
 export function fileUrl(source) {
   const value = String(source || '');
   if (/^https?:\/\//i.test(value) && !/^https?:\/\/(?:127\.0\.0\.1|localhost):8188\//i.test(value)) return value;
@@ -1390,30 +1390,36 @@ export function updateContextComposerLock(busy = false) {
   const editing = Boolean(state.editingMessageId);
   const editPending = state.messageEditPendingIds?.has(String(state.conversationId || ''));
   const atCeiling = Boolean(state.contextAtCeiling) && !editing && !editPending;
-  const goalLocked = goalBlocksChat();
+  const goalLocked = goalBlocksChat();          // 目标活跃/状态未知：历史变更入口仍全部隐藏
   const goalDraft = goalDraftEnabled();
+  const goalActive = goalIsActive();
+  const goalTarget = goalInputGoal();
+  const goalAccepts = Boolean(goalTarget) && !goalInputLocked();
   $('#messages')?.classList.toggle('conversation-goal-locked', goalLocked);
   const input = $('#messageInput');
-  // 输入区移动到历史消息后继续接受输入；编辑重发会先截断历史，上下文占用随后重算。
+  // 输入区始终可编辑：目标等待/暂停/阻塞时也要能先把草稿写好；提交归属由发送入口校验。
   if (input) {
-    input.disabled = atCeiling || goalLocked;
-    // 编辑态文案按平台切（第 1 项）：粗指针设备上 Shift / Esc 都不存在、裸回车也已改判为换行，
-    // 所以那里只能承诺「点右侧按钮」——不许给用户看做不到的提示（§六 同族要求）。
-    input.placeholder = goalLocked
-      ? (goalIsActive() ? '目标未结束，暂不能发送消息' : '正在确认目标状态…')
-      : editing
-        ? (isCoarsePointer()
-          ? '编辑消息，点右侧按钮重新发送'
-          : '编辑消息，Enter 重新发送，Shift+Enter 换行，Esc 取消')
-        : (atCeiling
-          ? '上下文已满，请新建对话后继续'
+    input.disabled = atCeiling;
+    input.placeholder = atCeiling
+      ? '上下文已满，请新建对话后继续'
+      : goalActive
+        ? (goalAccepts
+          ? (goalTarget.status === 'needs_user'
+            ? '回答目标的问题，或写下补充说明'
+            : (goalTarget.status === 'paused' || goalTarget.status === 'blocked'
+              ? '给目标补充说明（继续目标后生效）'
+              : '输入消息，发送后交给当前目标'))
+          : goalInputBlockedReason())
+        : editing
+          ? (isCoarsePointer()
+            ? '编辑消息，点右侧按钮重新发送'
+            : '编辑消息，Enter 重新发送，Shift+Enter 换行，Esc 取消')
           : (busy
-            // 运行中同样是「Enter 干什么」的平台差异：桌面 Enter 入队、手机 Enter 换行
             ? (isCoarsePointer() ? '回复进行中…（输入后点插话键加入队列）' : '回复进行中…（输入后 Enter 加入插话队列）')
-            : (goalDraft ? '写下目标…' : '输入消息')));
+            : (goalDraft ? '写下目标…' : '输入消息'));
   }
   const attachButton = $('#attachButton');
-  if (attachButton) attachButton.disabled = goalLocked;
+  if (attachButton) attachButton.disabled = atCeiling || (goalActive ? !goalAccepts : goalLocked);
   const goalChip = $('#goalDraftChip');
   if (goalChip) goalChip.hidden = !goalDraft || goalIsActive();
   const planButton = $('#goalPlanButton');
@@ -1421,7 +1427,7 @@ export function updateContextComposerLock(busy = false) {
     && state.pendingFiles.some(file => file.path && !file.folder));
   $('#composerForm')?.classList.toggle('is-goal-draft', goalDraft && !goalIsActive());
   const exitGoal = $('#exitGoalDraft');
-  if (exitGoal) exitGoal.disabled = goalLocked;
+  if (exitGoal) exitGoal.disabled = goalActive || goalLocked;
   // 发送按钮的可用性由 updateSendButtonState 单点维护（含"运行中即停止键"语义）。
   updateSendButtonState();
   // 收尾重算输入框高度（§九.128）：上面刚改了 placeholder，updateSendButtonState 又经
@@ -1447,13 +1453,18 @@ export function updateSendButtonState() {
   const cancelRequested = Boolean(state.cancelRequested);
   let disabled = false;
   let title = '发送';
-  const goalLocked = goalBlocksChat();
-  const pauseGoal = goalCanPause();
+  const goalActive = goalIsActive();
   const goalDraft = goalDraftEnabled();
-  if (goalLocked) {
-    disabled = !pauseGoal;
-    title = pauseGoal ? '暂停目标' : (goalIsActive() ? '目标未结束' : '正在确认目标状态');
-  } else if (busy) {
+  const goalAccepts = Boolean(goalInputGoal()) && !goalInputLocked();
+  const goalHold = goalActive && !goalAccepts;
+  const goalUnknown = !goalActive && !goalDraft && goalBlocksChat();
+  if (goalHold) {
+    disabled = true;
+    title = goalInputBlockedReason();
+  } else if (goalUnknown) {
+    disabled = true;
+    title = '正在确认目标状态';
+  } else if (busy && !goalActive) {
     disabled = cancelRequested;
     title = cancelRequested ? '正在停止' : '停止当前任务';
   } else if (state.messageEditPendingIds?.has(String(state.conversationId || ''))) {
@@ -1467,7 +1478,7 @@ export function updateSendButtonState() {
     const uploading = state.pendingFiles.find((file) => file.uploading);
     const hasText = Boolean(String($('#messageInput')?.value || '').trim());
     const hasAttachment = state.pendingFiles.some((file) => file.path);
-    title = editing ? '重新发送（编辑中）' : (goalDraft ? '启动目标' : '发送');
+    title = editing ? '重新发送（编辑中）' : (goalDraft ? '启动目标' : (goalActive ? '发送给目标' : '发送'));
     if (uploading) {
       disabled = true;
       title = `请等待「${uploading.name}」上传完成`;
@@ -1479,8 +1490,10 @@ export function updateSendButtonState() {
       title = editing ? '编辑消息或添加文件后重新发送' : '输入消息或添加文件后发送';
     }
   }
-  const stop = goalLocked ? pauseGoal || goalIsActive() : busy;
-  const icon = !goalLocked && cancelRequested ? 'wait' : (stop ? 'stop' : 'send');
+  // 输入框旁的红色停止键只属于「当前有活动 Run 的普通任务」；GOAL 的暂停/继续/取消
+  // 固定在胶囊浮层的标题行，没有活动 Run 时绝不显示一个点不动的停止键。
+  const stop = busy && !goalActive && !goalDraft && !goalHold && !goalUnknown;
+  const icon = !stop && cancelRequested ? 'wait' : (stop ? 'stop' : 'send');
   if (sendBtn.dataset.actionIcon !== icon) {
     sendBtn.dataset.actionIcon = icon;
     sendBtn.innerHTML = icon === 'wait'
@@ -1493,7 +1506,7 @@ export function updateSendButtonState() {
   sendBtn.disabled = disabled;
   sendBtn.title = title;
   sendBtn.setAttribute('aria-label', title);
-  updateInterjectButtonState(busy && !goalLocked);
+  updateInterjectButtonState(busy && !goalActive && !goalDraft && !goalHold && !goalUnknown);
 }
 
 // 「插话」按钮（回复进行中才出现）的可用性：有文字或附件才可点——空点没有意义。

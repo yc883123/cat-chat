@@ -11,12 +11,12 @@ import { bindKvmemControls, checkUpdate, closeAgentAbilityPopover, closeAgentHel
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
 import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, captureProviderKvmem, hideLocalPickers, pickKvmemPath, providerKvmemServiceAction, refreshProviderKvmemService, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderKvmemFields, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
-import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
+import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
 import { commitSkillSelection, hideSkillPopup, insertSkillRefAtCursor, moveSkillPopupSelection, popupState, positionSkillPopup, renderInputMirror, resizeTextarea, setSkillPopupSelection, skillList, syncComposerMirrorScroll, toggleComposerExpanded, updateSkillPopup } from "./13-skill-refs.js";
 import { activateFileTab, activeFileTab, applyFilePanelOpenClass, cancelFileEdit, closeFilePanel, closeSidebar, convFileRawUrl, filePanelState, filePanelUsable, fileVersionToken, loadFileTab, openFilePanel, openSidebar, removeFileTab, reopenFilePanel, restoreLeftSidebarCollapse, saveFileTab, setLeftSidebarCollapsed, sidebarDesktop, startFileEdit, updateFileTabsButton } from "./14-file-panel.js";
 import { handleFilePopupClick, handleFilePopupKey, hideFilePopup, positionFilePopup, updateFilePopup } from "./16-file-refs.js";
 import { guideAllInterjections, sendRunInterjection } from "./18-interjections.js";
-import { changeGoal, clearGoalPlan, goalBlocksChat, loadGoalRounds, previewGoalPlan, refreshGoal, setGoalDraftMode, submitGoalExtend, syncGoalConversation } from "./31-goals.js";
+import { changeGoal, clearGoalPlan, goalBlocksChat, goalDraftEnabled, goalInputGoal, goalIsActive, loadGoalRounds, previewGoalPlan, refreshGoal, setGoalDraftMode, submitGoalExtend, syncGoalConversation } from "./31-goals.js";
 import { changeOnboardingModel, dismissOnboarding, loadOnboardingModels, openOnboardingModelPicker, resetOnboarding, saveOnboardingProvider, scheduleOnboardingModelCheck, selectOnboardingPreset, testOnboardingConnection } from "./19-onboarding.js";
 // 辅助对话 import 追加在 import 块末尾：守门测试（test_turn_rail / test_context_menu）
 // 按 import 区的**行号**断言 01-core / 04-messages 的位置，插在前面会把它们推后而报红。
@@ -978,6 +978,9 @@ export function bindEvents() {
   });
   document.addEventListener('naiba:goal-changed', () => {
     updateContextComposerLock(state.chatBusy);
+    // 目标状态变化必须同步选择面板的可用性：只在「输入区锁刷新」里改 composer，
+    // 会让已经挂着的选项永远保持旧 disabled（打开会话时的 GOAL 读取竞态就是这样）。
+    refreshChoicePanelLock();
     if (goalBlocksChat()) { hideAttachMenu(); hideSkillPopup(); hideFilePopup(); }
   });
   document.addEventListener('visibilitychange', () => { void refreshGoal(); });
@@ -1499,6 +1502,12 @@ export function bindEvents() {
     closeConversationMenu();
     if (!id) return;
     if (button.dataset.conversationAction === 'rename') openRenameConversation(id);
+    else if (button.dataset.conversationAction === 'copy-id') {
+      // 复制的是用户点开的那一行自己的编号（不是当前正在查看的会话），也不切换视图。
+      copyText(id)
+        .then(() => toast('已复制会话 ID'))
+        .catch((error) => toast(`复制会话 ID 失败：${error.message}`));
+    }
     else if (button.dataset.conversationAction === 'archive') {
       toggleConversationArchive(id).catch((error) => toast(`归档失败：${error.message}`));
     } else if (button.dataset.conversationAction === 'delete') {
@@ -1597,10 +1606,11 @@ export function bindEvents() {
   });
   $('#composerForm').addEventListener('submit', (event) => {
     event.preventDefault();
-    // GOAL 的停止键在换轮空隙仍暂停整个目标，不取消单轮 Run。
-    if (goalBlocksChat()) { void cancelCurrentRun(); return; }
     // 输入区在编辑态下已移到消息处，提交同一表单时确认当前编辑。
     if (state.editingMessageId) { confirmActiveEdit(); return; }
+    // GOAL 活跃时输入交给目标（sendChatMessage 内按目标状态路由或给出原因）；
+    // 目标状态尚未确认/写入中也不再误判成「停止目标」。
+    if (!goalDraftEnabled() && (goalInputGoal() || goalBlocksChat())) { void sendMessage(); return; }
     if (state.chatRunId || state.abortController) cancelCurrentRun();
     else sendMessage();
   });
@@ -1621,7 +1631,7 @@ export function bindEvents() {
   window.visualViewport?.addEventListener('resize', repositionComposerPopups);
   window.visualViewport?.addEventListener('scroll', repositionComposerPopups);
   $('#messageInput').addEventListener('keydown', (event) => {
-    if (goalBlocksChat()) return;
+    if (!goalInputGoal() && goalBlocksChat()) return;
     // @ 工作区引用弹层优先消费按键（Tab 进目录 / Shift+Tab 返回 / Enter 引用）。
     if (handleFilePopupKey(event)) {
       if (event.key === 'Escape') event.stopPropagation();
@@ -1661,6 +1671,8 @@ export function bindEvents() {
       event.preventDefault();
       // 编辑态下回车同样确认编辑，与当前输入区的发送按钮保持一致。
       if (state.editingMessageId) { confirmActiveEdit(); return; }
+      // 目标活跃：回车 = 把输入交给目标（不是 Run 插话队列；GOAL 下那条通道会被后端拒绝）。
+      if (goalIsActive() && !goalDraftEnabled()) { void sendMessage(); return; }
       if (state.chatRunId || state.abortController) {
         // 运行中回车 = 入队插话（Ctrl/Cmd+回车 = 把队列里所有待引导项一次放行）。
         // 刻意不再是「回复进行中，请等待完成」——运行中打字本来就是合法输入通道。
@@ -1718,7 +1730,7 @@ export function bindEvents() {
   });
   // 主对话「＋」统一为添加菜单，手机保留原来的两种文件选择。
   $('#attachButton').addEventListener('click', (event) => {
-    if (goalBlocksChat()) return;
+    if (!goalInputGoal() && goalBlocksChat()) return;
     event.stopPropagation();  // 别让下面的 document 点击兜底立刻把它收起来
     if ($('#attachMenu')?.hidden === false) hideAttachMenu();
     else showAttachMenu(event.currentTarget);
@@ -1743,7 +1755,7 @@ export function bindEvents() {
     if (event.target.closest?.('#starterPromptDialog')) return;
     closeQuickMessagePanel();
   });
-  $('#fileInput').addEventListener('change', (event) => { if (!goalBlocksChat()) uploadFiles([...event.target.files]); event.target.value = ''; });
+  $('#fileInput').addEventListener('change', (event) => { if (goalInputGoal() || !goalBlocksChat()) uploadFiles([...event.target.files]); event.target.value = ''; });
   // 全窗口兜底：拖放落点在输入区（或 Skill 上传区）之外时，只吞掉默认行为、什么都不做。
   // 不拦的话 WebView2 会把拖入的文件/文件夹当成 URL **导航走整个页面**（聊天记录、
   // 未发送内容全丢），而"顺手在消息区松手还建了索引 chip"也是没人想要的副作用。
@@ -1778,7 +1790,7 @@ export function bindEvents() {
       if (!event.dataTransfer?.files?.length && !droppedPath) return;
       event.preventDefault();
       composerWrap.classList.remove('dragover');
-      if (goalBlocksChat()) return;
+      if (!goalInputGoal() && goalBlocksChat()) return;
       if (hasDroppedDirectory(event)) {
         // 必须在同步阶段把 File 对象交给原生（dataTransfer 出了事件就失效），
         // 顺便把原生这一步的异常抓下来传给 Python 侧做诊断。

@@ -105,6 +105,85 @@ export function goalCanPause() {
   return !writes.has(conversationId()) && Boolean(ACTIONS[currentGoal()?.status]?.includes('pause'));
 }
 
+/** 目标是否接收用户输入（补充约束 / 回答待处理问题）。 */
+export function goalInputGoal() {
+  const goal = currentGoal();
+  if (!goal || !isCurrentView(conversationId())) return null;
+  if (!['queued', 'running', 'waiting_tool', 'paused', 'needs_user', 'blocked'].includes(goal.status)) return null;
+  // 带停止原因的 needs_user（配置漂移、写入未知、等待丢失等）只能走显式「继续 /
+  // 按当前设置继续」，发一句话不会解除阻塞。
+  if (goal.status === 'needs_user' && String(goal.stop_code || '')) return null;
+  return goal;
+}
+
+/** 状态还没确认 / 正在写入 / 上次读取失败：不接受归属不明的提交。 */
+export function goalInputLocked(id = conversationId()) {
+  const key = String(id || '');
+  return writes.has(key) || pendingChecks.has(key) || readErrors.has(key);
+}
+
+/** 目标当前状态不接受输入时的说明；可输入时返回空串。 */
+export function goalInputBlockedReason() {
+  const goal = currentGoal();
+  if (!goal || !isCurrentView(conversationId())) return '目标状态尚未确认，请稍后重试';
+  const label = STATUS[goal.status] || '当前状态';
+  if (goal.status === 'awaiting_review') return '目标等待验收，请先确认完成或取消目标';
+  if (goal.status === 'needs_user') return '目标需要你处理，请先点「继续目标」或「取消」';
+  return `目标${label}，暂不能接收输入`;
+}
+
+export function goalWritesActive(id = conversationId()) {
+  return writes.has(String(id || ''));
+}
+
+const inputRetries = new Map();
+
+/** 把一次输入（补充约束 / 选择题答案）交给当前目标。不另开普通 Run。 */
+export async function submitGoalInput(payload) {
+  const id = String(payload?.conversation_id || '');
+  const goal = currentGoal();
+  const content = String(payload?.content || '').trim();
+  const attachments = Array.isArray(payload?.attachments) ? payload.attachments : [];
+  if (!id || !goal || !isCurrentView(id) || goalInputLocked(id) || !goalInputGoal()) return false;
+  if (!content && !attachments.length) return false;
+  const fingerprint = JSON.stringify([goal.id, goal.version, content, attachments]);
+  const prior = inputRetries.get(goal.id);
+  const requestId = prior?.fingerprint === fingerprint ? prior.requestId : randomUuid();
+  inputRetries.set(goal.id, { fingerprint, requestId });
+  beginGoalWrite(id);
+  let accepted = false;
+  try {
+    const result = await api(`/api/goals/${encodeURIComponent(goal.id)}/inputs`, {
+      method: 'POST',
+      body: {
+        conversation_id: id,
+        request_id: requestId,
+        kind: String(payload?.kind || 'message'),
+        content,
+        display_content: String(payload?.display_content || ''),
+        attachments,
+      },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (result.goal && !storeGoal(id, result.goal)) throw new Error('服务端未返回有效目标状态');
+    pendingChecks.delete(id);
+    readErrors.delete(id);
+    inputRetries.delete(goal.id);
+    accepted = true;
+    if (isCurrentView(id)) {
+      if (result.resumed) toast('已提交回答，目标继续执行');
+      else if (result.goal?.status === 'paused') toast('已保存；目标仍暂停，点「继续」后生效');
+      else if (result.goal?.status === 'needs_user') toast('已保存；目标需要你点「继续目标」');
+      else toast('已发送给目标：下一步会读取');
+    }
+  } catch (error) {
+    if (isCurrentView(id)) toast(`发送给目标失败：${error.message}`);
+  } finally {
+    finishGoalWrite(id);
+  }
+  return accepted;
+}
+
 export function dismissGoal(goalId = currentGoal()?.id) {
   const gid = String(goalId || '');
   const goal = currentGoal();
@@ -204,7 +283,8 @@ function paint() {
         const stages = Array.isArray(goal.stages) ? goal.stages : [];
         const manualItems = Array.isArray(goal.manual_items) ? goal.manual_items : [];
         const extendable = !isContinuous && !['cancelled', 'completed', 'cancelling'].includes(goal.status);
-        const actions = actionsForGoal(goal);
+        // 暂停/继续/取消固定在状态浮层标题行（32-chat-status），卡内只保留验收与关闭显示。
+        const actions = actionsForGoal(goal).filter(action => action === 'accept' || action === 'dismiss');
         card.innerHTML = `<header><strong>GOAL</strong><span role="status">${STATUS_DETAIL[goal.status] || '状态未知'}</span>${isContinuous ? '<span class="goal-policy-badge">持续执行</span>' : ''}</header>
           <div class="goal-card-message">${escapeHtml(goal.message || '')}</div>
           ${goal.reason ? `<p class="goal-card-reason">${escapeHtml(goal.reason)}</p>` : ''}

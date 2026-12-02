@@ -1257,8 +1257,10 @@ class ConversationRunMixin:
                 goal_cycle.cancel_event = cancel_event
                 goal_cycle.event = event
                 run_context["confirmation_ui"] = False
-                run_context["pull_interjections"] = None
-                run_context["mark_interjections_consumed"] = None
+                # 目标级输入（而不是 Run 插话）：跨轮、等待与暂停期间都按 goal_id 保留；
+                # 消费回执不在这里立即写，等 GoalCycle 保存检查点时同事务标记（见 store.checkpoint）。
+                run_context["pull_interjections"] = goal_cycle.pull_inputs
+                run_context["mark_interjections_consumed"] = goal_cycle.note_inputs_seen
                 run_context["execution_guard"] = goal_cycle.guard
                 run_context["compact_context"] = goal_cycle.compact
             if conv_kind != "aux" and goal_cycle is None:

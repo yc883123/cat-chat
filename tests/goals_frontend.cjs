@@ -302,14 +302,56 @@ test('late attachment precheck cannot submit a goal into another conversation', 
   gate.resolve([]); await sending; assert(!h.calls.some(call => call.url === '/api/goals')); assert.equal(h.elements['#messageInput'].value, 'draft B');
 });
 
-test('active target rejects chat/interjection/history mutation at owning functions', async () => {
+test('active target accepts goal input but rejects chat/interjection/history mutation', async () => {
   const h = harness(); h.defaultGoal = goal('A', 'paused'); await h.navigate('A');
+  h.elements['#messageInput'].value = '补充说明';
   const before = h.calls.length;
-  for (const name of ['sendChatMessage', 'startEditMessage', 'resendFromUserMessage', 'regenerateMessage', 'deleteMessageFlow',
+  await h.context.sendChatMessage();
+  const posted = h.calls.slice(before);
+  assert.equal(posted.length, 1, JSON.stringify(posted));
+  assert.equal(posted[0].url, '/api/goals/goal-A/inputs');
+  assert.equal(posted[0].method, 'POST');
+  assert.equal(posted[0].body.kind, 'message');
+  assert.equal(posted[0].body.content, '补充说明');
+  assert.equal(h.fetches.length, 0, '目标输入不得另开普通 /api/chat');
+  const after = h.calls.length;
+  for (const name of ['startEditMessage', 'resendFromUserMessage', 'regenerateMessage', 'deleteMessageFlow',
     'startNewSession', 'cancelSessionStart', 'cancelCompaction', 'sendRunInterjection', 'guideInterjection', 'guideAllInterjections', 'deleteInterjection', 'reuseInterjection']) {
     await h.context[name]('message');
   }
-  assert.equal(h.calls.length, before); assert.equal(h.fetches.length, 0);
+  assert.equal(h.calls.length, after);
+  assert.equal(h.fetches.length, 0);
+});
+
+test('goal input matrix follows status and stop_code', async () => {
+  const h = harness();
+  for (const status of ['queued', 'running', 'waiting_tool', 'paused', 'blocked']) {
+    h.defaultGoal = goal('A', status); await h.navigate('A'); await flush();
+    assert(h.context.goalInputGoal(), status);
+  }
+  h.defaultGoal = goal('A', 'needs_user'); await h.navigate('A'); await flush();
+  assert(h.context.goalInputGoal(), 'model question is answerable');
+  h.defaultGoal = goal('A', 'needs_user', 2, { stop_code: 'configuration' }); await h.navigate('A'); await flush();
+  assert.equal(h.context.goalInputGoal(), null);
+  for (const status of ['awaiting_review', 'pausing', 'cancelling', 'cancelled', 'completed']) {
+    h.defaultGoal = goal('A', status); await h.navigate('A'); await flush();
+    assert.equal(h.context.goalInputGoal(), null, status);
+  }
+});
+
+test('paused/running target keeps the send key (no dead red stop) and hides interject', async () => {
+  const h = harness(); h.defaultGoal = goal('A', 'paused'); await h.navigate('A');
+  h.elements['#messageInput'].value = '补充';
+  h.context.updateSendButtonState();
+  assert.equal(h.elements['#sendButton'].dataset.actionIcon, 'send');
+  assert.equal(h.elements['#sendButton'].disabled, false);
+  assert.equal(h.elements['#interjectButton'].hidden, true);
+  h.state.chatBusy = true; h.context.updateSendButtonState();
+  assert.equal(h.elements['#sendButton'].dataset.actionIcon, 'send', 'GOAL 运行中也不显示普通停止键');
+  // 普通对话（没有目标）仍在运行中显示停止键。
+  h.defaultGoal = null; await h.navigate('B'); await flush();
+  h.state.chatBusy = true; h.context.updateSendButtonState();
+  assert.equal(h.elements['#sendButton'].dataset.actionIcon, 'stop');
 });
 
 test('returning to a cached idle conversation still checks for goals created elsewhere', async () => {
@@ -382,7 +424,9 @@ test('real add-menu and submit event handlers select mode and preserve synchrono
   h.context.cancelCurrentRun = () => { paused++; }; h.context.sendMessage = () => { ordinary++; };
   const submit = h.elements['#composerForm'].listeners.submit[0];
   submit({ preventDefault() {} }); assert.equal(ordinary, 1);
-  h.defaultGoal = goal(); await h.context.refreshGoal(); submit({ preventDefault() {} }); assert.equal(paused, 1);
+  // 目标活跃时提交表单同样是「发消息」（由 sendChatMessage 路由到目标输入），不再误判成暂停目标。
+  h.defaultGoal = goal(); await h.context.refreshGoal(); submit({ preventDefault() {} });
+  assert.equal(ordinary, 2); assert.equal(paused, 0);
 });
 
 test('attachment edits during GOAL precheck do not send a stale attachment snapshot', async () => {
@@ -490,14 +534,16 @@ test('blocked goal allows resume and configuration drift offers rebaseline resum
   const h = harness();
   h.defaultGoal = goal('A', 'blocked', 5, { execution_policy: 'continuous', reason: 'paused' });
   await h.navigate('A');
-  assert(h.elements['#goalCard'].innerHTML.includes('继续目标'));
+  // 继续/暂停已移到状态浮层标题行（32-chat-status.js），卡内只保留验收/关闭显示。
+  assert(!h.elements['#goalCard'].innerHTML.includes('继续目标'));
   h.postQueue.push({ goal: goal('A', 'queued', 6, { execution_policy: 'continuous' }) });
   assert.equal(await h.context.changeGoal('resume'), true);
   await flush();
 
   h.defaultGoal = goal('A', 'needs_user', 7, { execution_policy: 'continuous', stop_code: 'configuration' });
   await h.context.refreshGoal();
-  assert(h.elements['#goalCard'].innerHTML.includes('按当前设置继续'));
+  assert(!h.elements['#goalCard'].innerHTML.includes('按当前设置继续'));
+  assert.deepEqual(h.context.goalStatusInfo('A').goal.stop_code, 'configuration');
   h.postQueue.push({ goal: goal('A', 'queued', 8, { execution_policy: 'continuous' }) });
   assert.equal(await h.context.changeGoal('rebaseline'), true);
   const rebaselinePost = h.calls.filter(c => c.method === 'POST').at(-1);

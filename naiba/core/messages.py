@@ -60,6 +60,14 @@ MESSAGE_METADATA_KEYS: tuple[str, ...] = (
     # 普通等待（job_wait notify_on_completion）：程序派发的后台结果来源 + 原回复上的等待状态卡。
     "job_wait_source",
     "job_wait",
+    # GOAL 目标输入（用户对进行中目标说的话 / 提交的选择题答案）：落库为 role=user 消息。
+    # goal_input 是身份标记，goal_id 绑目标，request_id 做幂等，consumed 表示已随检查点
+    # 进入该目标的模型视图（下一轮不会重复追加）。
+    "goal_input",
+    "goal_id",
+    "goal_input_request_id",
+    "goal_input_kind",
+    "goal_input_consumed",
 )
 
 
@@ -123,6 +131,13 @@ class MetadataKeys:
     #                      前端据此显示「等待后台任务完成」与「停止等待 / 继续查看结果」。
     JOB_WAIT_SOURCE = "job_wait_source"
     JOB_WAIT = "job_wait"
+    # GOAL 目标输入：用户在对活动目标说话（补充约束 / 回答待处理问题）。与插话不同，
+    # 它归属**目标**而不是某个 Run——轮次交接、等待后台任务、暂停期间都不丢。
+    GOAL_INPUT = "goal_input"
+    GOAL_ID = "goal_id"
+    GOAL_INPUT_REQUEST_ID = "goal_input_request_id"
+    GOAL_INPUT_KIND = "goal_input_kind"
+    GOAL_INPUT_CONSUMED = "goal_input_consumed"
     PERFORMANCE = "performance"
 
 

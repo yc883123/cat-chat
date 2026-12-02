@@ -89,6 +89,16 @@ async function itemSnapshot(page, title) {
 
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  // 复制会话 ID 用：无头环境没有剪贴板授权，记录 copyText() 实际写入的文本。
+  await page.addInitScript(() => {
+    window.__copiedTexts = [];
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { window.__copiedTexts.push(String(text)); } },
+      });
+    } catch (_) { /* textarea 回退时读不到记录，静态用例仍覆盖接线 */ }
+  });
   const pageErrors = [];
   const notFound = [];
   // 状态点红灯用例会故意 abort 请求，这类"网络失败"噪音单独收集，不算页面错误。
@@ -289,8 +299,29 @@ async function itemSnapshot(page, title) {
       };
     });
     check('⋯ 菜单打开且挂到 body（不被侧栏裁剪）', menu.hidden === false && menu.parentIsBody, JSON.stringify(menu));
-    check('菜单含 重命名 / 删除', menu.items.join(',') === '重命名,删除', JSON.stringify(menu.items));
+    check('菜单含 归档 / 重命名 / 复制会话 ID / 删除', menu.items.join(',') === '归档,重命名,复制会话 ID,删除', JSON.stringify(menu.items));
     check('菜单完整落在视口内', menu.inViewport, JSON.stringify(menu));
+
+    // 复制的是用户点开的那一行（B-02）自己的编号，不切走当前会话。
+    const copyTarget = await page.evaluate((needle) => {
+      const item = [...document.querySelectorAll('#sidebarWorkspaceTree .conversation-item')]
+        .find((el) => (el.querySelector('.conversation-open')?.textContent || '').includes(needle));
+      return { id: item?.dataset.conversationId || '', activeId: document.querySelector('#sidebarWorkspaceTree .conversation-item.active')?.dataset.conversationId || '' };
+    }, renameTarget);
+    await page.click('#conversationItemMenu [data-conversation-action="copy-id"]');
+    await page.waitForTimeout(350);
+    const copied = await page.evaluate(() => ({
+      texts: window.__copiedTexts || [],
+      menuHidden: document.querySelector('#conversationItemMenu').hidden,
+      activeId: document.querySelector('#sidebarWorkspaceTree .conversation-item.active')?.dataset.conversationId || '',
+      toast: document.querySelector('#toast')?.textContent || '',
+    }));
+    check('复制会话 ID 写入的是被点开会话的编号', copied.texts[copied.texts.length - 1] === copyTarget.id && Boolean(copyTarget.id), JSON.stringify({ copied: copied.texts, target: copyTarget }));
+    check('复制后菜单关闭且当前会话未切换', copied.menuHidden === true && copied.activeId === copyTarget.activeId, JSON.stringify(copied));
+    check('复制后有成功提示', copied.toast.includes('已复制会话 ID'), copied.toast);
+    // 重命名用例要重新打开菜单。
+    await page.click(`#sidebarWorkspaceTree .conversation-item:has-text("${renameTarget}") .conversation-more`);
+    await page.waitForTimeout(350);
 
     await page.click('#conversationItemMenu [data-conversation-action="rename"]');
     await page.waitForSelector('#renameConversationDialog[open]', { timeout: 5000 });

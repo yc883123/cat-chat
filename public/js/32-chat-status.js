@@ -2,7 +2,7 @@
 // 只依赖 01-core / 06-tasks-plans / 31-goals，避免与 08/12/15 形成循环引用。
 import { $, escapeHtml, state } from './01-core.js';
 import { activeTaskStatuses, taskDisplayTitle, taskStatusLabel } from './06-tasks-plans.js';
-import { goalStatusInfo } from './31-goals.js';
+import { changeGoal, goalStatusInfo, goalWritesActive } from './31-goals.js';
 
 const PILL_IDS = {
   todo: '#todoStatusPill',
@@ -175,6 +175,44 @@ function renderSubagentPane(items) {
     <div class="chat-status-subagent-list">${rows}</div>`;
 }
 
+function renderGoalHeaderActions(goalInfo) {
+  const host = $('#chatStatusPopoverActions');
+  if (!host) return;
+  const goal = goalInfo.visible ? goalInfo.goal : null;
+  if (!goal || goalInfo.terminal) {
+    host.hidden = true;
+    host.replaceChildren();
+    host.dataset.renderKey = '';
+    return;
+  }
+  const status = String(goal.status || '');
+  const writing = goalWritesActive();
+  const button = (action, label, tone, title, disabled = false) => `<button type="button" class="chat-status-goal-action ${tone}" data-status-goal-action="${action}" title="${escapeHtml(title)}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+  const cancelMarkup = '<svg class="chat-status-goal-action-x" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg>取消';
+  const parts = [];
+  if (status === 'pausing') {
+    parts.push(button('pause', 'Ⅱ 暂停中', 'is-primary', '暂停处理中，请稍候', true));
+  } else if (status === 'cancelling') {
+    parts.push(button('cancel', '取消中', 'is-danger', '取消处理中，请稍候', true));
+  } else if (['paused', 'needs_user', 'blocked'].includes(status)) {
+    const rebaseline = String(goal.stop_code || '') === 'configuration';
+    parts.push(button(rebaseline ? 'rebaseline' : 'resume',
+      rebaseline ? '按当前设置继续' : '▷ 继续',
+      'is-primary', rebaseline ? '按当前设置继续目标' : '继续目标', writing));
+  } else if (['queued', 'running', 'waiting_tool'].includes(status)) {
+    parts.push(button('pause', 'Ⅱ 暂停', 'is-primary', '暂停目标', writing));
+  }
+  if (!['cancelling', 'completed', 'cancelled'].includes(status)) {
+    parts.push(button('cancel', cancelMarkup, 'is-danger', '取消目标（需要确认）', writing));
+  }
+  const markup = parts.join('');
+  host.hidden = !markup || openKind !== 'goal';
+  if (host.dataset.renderKey !== markup) {
+    host.dataset.renderKey = markup;
+    host.innerHTML = markup;
+  }
+}
+
 export function syncChatStatusBarHeight() {
   const bar = $('#chatStatusBar');
   const main = document.querySelector('.chat-main');
@@ -314,6 +352,8 @@ export function renderChatStatusBar() {
       : (goalInfo.goal?.reason || goalInfo.goal?.message || goalInfo.pillText),
     kind: 'goal',
   });
+  // 暂停 / 继续 / 取消固定在浮层标题行：正文再长也不会滚出视口。
+  renderGoalHeaderActions(goalInfo);
 
   // 3. 子代理胶囊（右）
   const subTotal = subagents.length;
@@ -374,6 +414,17 @@ export function bindChatStatusEvents({ onOpenTask = null, onCancelTask = null, o
   }
   $('#chatStatusPopoverClose')?.addEventListener('click', () => closeChatStatusPopover({ restoreFocus: true }));
   $('#chatStatusBackdrop')?.addEventListener('click', () => closeChatStatusPopover());
+
+  // GOAL 浮层标题行：暂停 / 继续 / 取消走与目标卡完全相同的服务端动作与版本校验。
+  $('#chatStatusPopoverActions')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-status-goal-action]');
+    if (!button || button.disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = button.dataset.statusGoalAction;
+    button.disabled = true;
+    Promise.resolve(changeGoal(action)).finally(() => { renderChatStatusBar(); });
+  });
 
   $('#subagentStatusPane')?.addEventListener('click', (event) => {
     const openBtn = event.target.closest?.('[data-status-open-task]');

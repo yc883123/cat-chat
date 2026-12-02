@@ -1830,6 +1830,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                     if len(parts) == 3 and parts[2] == "plan-preview":
                         self._json({"plan": self.app.goals.preview_plan(body)})
                         return
+                    if len(parts) == 4 and parts[3] == "inputs":
+                        # 目标级输入：补充约束 / 回答待处理问题；不是另开普通 Run。
+                        self._json(self.app.goals.submit_input(parts[2], body))
+                        return
                     if len(parts) != 4 or parts[3] not in {"pause", "resume", "cancel", "accept", "extend"}:
                         raise LookupError("目标操作不存在")
                     if type(body.get("version")) is not int:

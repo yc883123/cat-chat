@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 GOAL_TOOLS = frozenset({"read_file", "list_directory", "search_files", "write_file", "edit_file", "reset_context",
                         "job_status", "job_output", "job_wait"})
-GOAL_SYSTEM = """GOAL 模式：根据原始目标自主工作，在现有工具权限内继续，先复核产物再交付。不要向用户追问。没有权限或缺少资料时，报告真实阻塞；不要用其他工具绕过。需要交接时在最终回复末尾另起一行写 GOAL: continue、GOAL: completed、GOAL: blocked 或 GOAL: needs_user。服务端独立验收，回复文字不等于验收。"""
+GOAL_SYSTEM = """GOAL 模式：根据原始目标自主工作，在现有工具权限内继续，先复核产物再交付。优先自己查证；只有缺少必须由用户提供的信息、或必须在互斥方案间做选择时才向用户提问，并在最终回复末尾写 GOAL: continue、GOAL: completed、GOAL: blocked 或 GOAL: needs_user。不要每轮询问是否继续，也不要遇到真实阻塞仍硬跑。没有权限或缺少资料时，报告真实阻塞；不要用其他工具绕过。服务端独立验收，回复文字不等于验收。"""
 _QUANTUM = 24
 _MAX_ROUNDS = 32
 _MAX_MODEL_REQUESTS = 256
@@ -93,6 +93,28 @@ class GoalCycle:
         self._guard_lock = threading.Lock()
         self.cancel_event = None
         self.event = lambda payload: None
+        # 目标输入：pull 时记下 id，随检查点同一事务标 consumed（见 save）。
+        self.pending_input_ids: set[str] = set()
+
+    def pull_inputs(self) -> list[dict[str, Any]]:
+        """当前轮可读取的目标输入（跨轮保留；已纳入检查点的不再返回）。"""
+        try:
+            items = self.service.store.list_inputs(self.row["id"], self.row["conversation_id"])
+        except Exception:  # noqa: BLE001 - 读取失败不能把整轮打崩，下一轮还能再取
+            logger.debug("目标输入读取失败：%s", self.row["id"], exc_info=True)
+            return []
+        for item in items:
+            message_id = str(item.get("id") or "")
+            if message_id:
+                self.pending_input_ids.add(message_id)
+        return items
+
+    def note_inputs_seen(self, message_ids: list[str]) -> None:
+        """agent 消费点的回执：id 已由 pull_inputs 记下，真正标记等检查点提交。"""
+        for message_id in message_ids or []:
+            value = str(message_id or "").strip()
+            if value:
+                self.pending_input_ids.add(value)
 
     def guard(self) -> str:
         self.stop_code = ""
@@ -145,7 +167,10 @@ class GoalCycle:
             "owner_run_id": self.row["run_id"],
             "stop_code": self.stop_code,
         })
-        self.service.store.checkpoint(self.row["id"], self.row["run_id"], self.checkpoint)
+        consumed = sorted(self.pending_input_ids)
+        self.service.store.checkpoint(self.row["id"], self.row["run_id"], self.checkpoint,
+                                      consumed_inputs=consumed)
+        self.pending_input_ids.clear()
 
     def boundary(self, messages: list[dict[str, Any]], step: int, step_limit: int) -> bool:
         self.step = step
@@ -509,6 +534,91 @@ class GoalService:
 
     def rounds(self, goal_id: str, page_size: int = 20, cursor: str = "") -> dict[str, Any]:
         return self.store.rounds(goal_id, page_size, cursor)
+
+    # needs_user 里只有「模型主动停下来问」才可以被一条答复直接解除；配置漂移、写入
+    # 结果未知、等待绑定丢失等停止原因必须走显式「继续目标 / 按当前设置继续」。
+    _INPUT_MAX_CHARS = 20000
+    _INPUT_MAX_ATTACHMENTS = 20
+
+    def _input_can_resume(self, row: dict[str, Any]) -> bool:
+        if row["status"] != "needs_user":
+            return False
+        # 任何带停止原因的 needs_user 都要走显式「继续/按当前设置继续」，不能被一句话解除。
+        if str(row.get("stop_code") or ""):
+            return False
+        if self.store.pending_actions(row["id"]):
+            return False
+        checkpoint = row.get("checkpoint") if isinstance(row.get("checkpoint"), dict) else {}
+        # 只有「模型写在正文末尾的 GOAL: needs_user」算可答复的问题；工具确认/权限停止
+        # 需要用户改设置或换权限，直接收下这句话也不会解除阻塞。
+        return str(checkpoint.get("outcome") or "") == "needs_user" and not checkpoint.get("needs_user_stop")
+
+    def submit_input(self, goal_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """接收目标级输入：补充约束 / 回答待处理问题。
+
+        输入先落成一条 role=user 消息（按 goal + request_id 幂等），再由目标收件箱在
+        下一处可消费边界交给模型；needs_user（模型主动提问）时的答复会在同一把服务锁里
+        把目标转回 queued。暂停/阻塞时只保存，不自动恢复。
+        """
+        with self._lock:
+            row = self.store.get(goal_id)
+            if not row:
+                raise LookupError("目标不存在")
+            conversation_id = str(row.get("conversation_id") or "")
+            requested = str(body.get("conversation_id") or "").strip()
+            if not requested or requested != conversation_id:
+                raise GoalConflict("会话与目标不匹配")
+            request_id = str(body.get("request_id") or "").strip()
+            if not request_id or len(request_id) > 128:
+                raise ValueError("需要请求标识 request_id")
+            content = str(body.get("content") or "").strip()
+            display = str(body.get("display_content") or "").strip()
+            if len(content) > self._INPUT_MAX_CHARS or len(display) > self._INPUT_MAX_CHARS:
+                raise ValueError("目标输入过长")
+            raw_attachments = body.get("attachments")
+            if raw_attachments is None:
+                raw_attachments = []
+            if not isinstance(raw_attachments, list) or len(raw_attachments) > self._INPUT_MAX_ATTACHMENTS:
+                raise ValueError("目标输入附件无效")
+            attachments = []
+            for item in raw_attachments:
+                if not isinstance(item, dict):
+                    raise ValueError("目标输入附件无效")
+                path = str(item.get("path") or "").strip()
+                if not path or len(path) > 1024:
+                    raise ValueError("目标输入附件路径无效")
+                attachments.append({key: item.get(key) for key in ("name", "path", "size", "thumb_path")
+                                    if item.get(key) is not None})
+            if not content and not attachments:
+                raise ValueError("目标输入不能为空")
+            kind = str(body.get("kind") or "message").strip().lower()
+            if kind not in {"message", "answer"}:
+                raise ValueError("目标输入类型无效")
+            # 已经受理过（响应丢失/客户端重试）：即使目标后来结束也返回原回执。
+            receipt = self.store.find_input(goal_id, conversation_id, request_id)
+            if receipt:
+                if str(receipt.get("content") or "") != content:
+                    raise GoalConflict("同一请求标识的输入内容不一致")
+                return {"goal": self.public(self.store.get(goal_id)), "input": receipt,
+                        "duplicate": True, "resumed": False}
+            status = str(row.get("status") or "")
+            if status in GOAL_TERMINAL or status in {"cancelling", "awaiting_review"}:
+                raise GoalConflict("目标当前状态不能接收输入，请先等待处理完成或结束目标")
+            message, duplicate = self.store.add_input(
+                row, request_id=request_id, kind=kind, content=content,
+                attachments=attachments, display_content=display,
+            )
+            resumed = False
+            if kind in {"message", "answer"} and self._input_can_resume(row):
+                checkpoint = {**row["checkpoint"], "outcome": "", "repeat_error_count": 0,
+                              "prev_error_sig": "", "needs_user_stop": False}
+                checkpoint.pop("wait_binding", None)
+                if self.store.transition(row, "queued", "收到你的回答，继续目标", checkpoint=checkpoint,
+                                         no_progress=0, stop_code=""):
+                    resumed = True
+            self.start()
+            return {"goal": self.public(self.store.get(goal_id)), "input": message,
+                    "duplicate": duplicate, "resumed": resumed}
 
     def preview_plan(self, body: dict[str, Any]) -> dict[str, Any]:
         """Freeze explicit plan sources; no source discovery and no authorization here."""

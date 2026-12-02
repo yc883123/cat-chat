@@ -15,7 +15,7 @@ import { insertTextAtCursor, renderInputMirror, resizeTextarea, updateSkillPopup
 import { normalizeChoiceGroups } from "./17-choice-groups.js";
 import { freezeQueuedInterjections, handleInterjectionConsumedEvent, handleUserGuidanceEvent, queuedInterjectionStats } from "./18-interjections.js";
 import { SKILL_SCRIPT_RULES } from "./skill-script-rules.js";
-import { changeGoal, goalBlocksChat } from "./31-goals.js";
+import { changeGoal, goalBlocksChat, goalInputGoal, goalInputLocked } from "./31-goals.js";
 export async function startSkillInstall() {
   if (state.chatRunId || state.abortController) {
     toast('请先等待当前任务结束或停止后再安装 Skill');
@@ -369,8 +369,8 @@ export async function startSkillEdit(skill = null) {
   sendMessage(target ? `${target}\n${SKILL_EDIT_PRESET}` : SKILL_EDIT_PRESET);
 }
 
-export async function sendMessage(textOverride = '') {
-  await sendChatMessage(textOverride);
+export async function sendMessage(textOverride = '', options = {}) {
+  await sendChatMessage(textOverride, options);
 }
 
 // 思考强度等级的中文名（按钮下方标签 + 菜单高亮共用同一份，避免两处各写一套）。
@@ -570,7 +570,8 @@ export function markdownFilePreview(text) {
 }
 
 export async function handlePasteImage(event) {
-  if (goalBlocksChat()) return;
+  // 目标运行中仍可把截图粘贴成目标输入附件；只有状态无法核验时挡下。
+  if (goalInputGoal() ? goalInputLocked() : goalBlocksChat()) return;
   const items = (event.clipboardData && event.clipboardData.items) || [];
   const imageFiles = [];
   for (const item of items) {
@@ -1416,8 +1417,10 @@ function handleErrorEvent(event, { row, answer, collapseReasoning, conversationI
  */
 const choiceSelections = new Map();  // key → { groups, answers, index, collapsed, done }
 const CHOICE_MEMORY_MAX = 24;        // 内存里最多保留多少条临时选择（按插入序淘汰最旧）
-let activeChoiceKey = '';
-let choicePendingSubmit = null;      // 提交中的面板（失败可回退，见 rollbackChoiceSubmit）
+let activeChoiceKey = '';            // 当前**显示在输入区上方**的面板（会话切换即清空）
+// 提交事务绑定「原会话 + 原 key + 打开代次」：失败回滚只还给原视图，成功只失效原会话的
+// 临时选择；迟到的旧回包不能把 A 的题画进 B，也不能删 B 的选择缓存。
+let choicePendingSubmit = null;      // { key, conversationId, messageId, generation }
 let pendingChoiceCustomFocus = -1;   // 刚展开「自定义回复」的题号：下次渲染后把焦点落进输入框
 let choiceSubmitting = false;        // 「发送」防连点：一轮发送流程结束前不再受理
 
@@ -1425,6 +1428,26 @@ function choiceKeyOf(conversationId, messageId) {
   const conversation = String(conversationId ?? '');
   const message = String(messageId || '');
   return `${conversation}::${message || 'legacy'}`;
+}
+
+function choiceKeyConversation(key) {
+  const text = String(key || '');
+  const index = text.indexOf('::');
+  return index < 0 ? '' : text.slice(0, index);
+}
+
+function choiceKeyMessage(key) {
+  const text = String(key || '');
+  const index = text.indexOf('::');
+  return index < 0 ? '' : text.slice(index + 2);
+}
+
+function choiceKeyIsCurrent(key) {
+  return Boolean(key) && choiceKeyConversation(key) === String(state.conversationId || '');
+}
+
+function currentChoiceEntry() {
+  return choiceKeyIsCurrent(activeChoiceKey) ? choiceSelections.get(activeChoiceKey) || null : null;
 }
 
 function pruneChoiceSelections() {
@@ -1507,18 +1530,43 @@ function choiceAnswerBlock(entry) {
     .join('\n');
 }
 
-function syncChoicePanelLock(busy = Boolean(state.abortController)) {
-  busy ||= goalBlocksChat();
+/**
+ * 选项面板是否可作答 —— 初次渲染、总锁刷新、局部刷新、折叠/展开、翻题、跳过、
+ * 自定义输入和点击处理全部走这一处，避免「重绘后忽然能点」或「目标解锁了选项还灰着」。
+ */
+export function choiceCanInteract() {
+  const entry = currentChoiceEntry();
+  if (!entry || entry.done) return false;
+  if (choiceSubmitting) return false;
+  // 普通 Run 正在流式执行时不能答题；GOAL 停在 needs_user 时没有活动 Run，面板可用。
+  if (state.abortController) return false;
+  // 目标写入中 / 状态尚未确认 / 上次读取失败：归属无法核验，先不允许提交。
+  if (goalInputLocked()) return false;
+  return true;
+}
+
+/** GOAL 状态 / 会话切换 / Run 恢复完成后统一调用：按同一判定刷新面板。 */
+export function refreshChoicePanelLock() {
+  if (!choiceKeyIsCurrent(activeChoiceKey)) return;
+  const host = $('#choiceButtons');
+  if (host && host.dataset.choiceKey !== activeChoiceKey) return;
+  syncChoicePanelLock();
+  const entry = choiceSelections.get(activeChoiceKey);
+  if (entry) syncChoiceSelectionUi(entry);
+}
+
+function syncChoicePanelLock() {
   const host = $('#choiceButtons');
   if (!host) return;
-  const entry = choiceSelections.get(activeChoiceKey);
+  const entry = currentChoiceEntry();
+  const can = choiceCanInteract();
   const hasAnswer = entry ? choiceResolved(entry, entry.index) : false;
-  host.classList.toggle('is-busy', Boolean(busy));
+  host.classList.toggle('is-busy', !can);
   $$('#choiceButtons button').forEach((button) => {
     const nav = button.dataset.choiceNav;
-    if (nav === 'collapse') return;            // 折叠是纯显示操作，运行中也允许
-    if (nav === 'next' || nav === 'done') button.disabled = Boolean(busy) || !hasAnswer;
-    else button.disabled = Boolean(busy);      // 选项卡片 / 上一题 / 自定义
+    if (nav === 'collapse') return;            // 折叠是纯显示操作，任何状态都允许
+    if (nav === 'next' || nav === 'done') button.disabled = !can || !hasAnswer;
+    else button.disabled = !can;               // 选项卡片 / 上一题 / 跳过 / 自定义
   });
 }
 
@@ -1539,12 +1587,12 @@ function syncChoiceSelectionUi(entry) {
   const hint = host.querySelector('.choice-hint');
   if (hint) hint.textContent = choiceHintText(entry, index);
   const go = host.querySelector('.choice-nav-primary');
-  if (go) go.disabled = Boolean(state.abortController) || !choiceResolved(entry, index);
+  if (go) go.disabled = !choiceCanInteract() || !choiceResolved(entry, index);
 }
 
 /** 跳过/取消跳过当前题：跳过即前进（与单选点选项一致），最后一题停在原地等「完成」。 */
 function toggleChoiceSkip(entry, index) {
-  if (state.abortController) return;           // 运行中不接受操作
+  if (!choiceCanInteract()) return;            // 运行中/无法核验归属时不接受操作
   if (!Array.isArray(entry.skipped)) entry.skipped = [];
   entry.skipped[index] = !choiceSkipped(entry, index);
   if (entry.skipped[index] && index < entry.groups.length - 1) {
@@ -1557,7 +1605,7 @@ function toggleChoiceSkip(entry, index) {
 }
 
 function onChoiceOptionClick(entry, choice) {
-  if (state.abortController) return;           // 运行中不接受答题
+  if (!choiceCanInteract()) return;            // 运行中/无法核验归属时不接受答题
   const group = entry.groups[entry.index];
   const picked = choicePicked(entry, entry.index);
   const choiceIndex = Number(choice);
@@ -1589,8 +1637,14 @@ function onChoiceOptionClick(entry, choice) {
 
 /** 收尾：把答案直接作为一轮消息发送（失败时面板连答案一起还给用户，见 rollbackChoiceSubmit）。 */
 function completeChoicePanel() {
-  const entry = choiceSelections.get(activeChoiceKey);
+  const key = activeChoiceKey;
+  const entry = choiceSelections.get(key);
   if (!entry || choiceSubmitting) return;      // 防连点：一轮发送流程结束前不再受理
+  if (!choiceKeyIsCurrent(key) || !choiceCanInteract()) {
+    // 面板显示的题不属于当前会话、或当前状态无法核验归属：不提交、不猜。
+    if (!choiceKeyIsCurrent(key)) hideChoiceButtons();
+    return;
+  }
   const unanswered = entry.groups.findIndex((_, index) => !choiceResolved(entry, index));
   if (unanswered >= 0) {                       // 每题要么作答、要么显式跳过
     entry.index = unanswered;
@@ -1603,16 +1657,26 @@ function completeChoicePanel() {
   const text = block || '（已跳过全部选择题）';
   entry.collapsed = false;
   choiceSubmitting = true;
+  const choiceSource = {
+    key,
+    conversationId: String(state.conversationId || ''),
+    messageId: choiceKeyMessage(key),
+    generation: conversationOpenGeneration(),
+  };
   // 面板不在这里提前隐藏：sendChatMessage 的守卫（模型未选 / 回复进行中 / 上下文提醒）都在
   // beginChoiceSubmit 之前 return，被拦下时面板与答案保持原样，用户可修正后重试。
-  Promise.resolve(sendMessage(text)).finally(() => { choiceSubmitting = false; });
+  Promise.resolve(sendMessage(text, { choiceSource })).finally(() => { choiceSubmitting = false; });
 }
 
 function renderChoicePanel() {
-  const entry = choiceSelections.get(activeChoiceKey);
+  const entry = currentChoiceEntry();
   const composerWrap = $('.composer-wrap');
   const composer = $('#composerForm');
-  if (!entry || !composerWrap || !composer) return;
+  if (!entry || !composerWrap || !composer) {
+    // 活动面板属于别的会话（或已失效）：整块摘掉，绝不在当前会话里重建旧题。
+    $('#choiceButtons')?.remove();
+    return;
+  }
   let host = $('#choiceButtons');
   if (!host) {
     host = document.createElement('div');
@@ -1625,10 +1689,11 @@ function renderChoicePanel() {
   const picked = choicePicked(entry, entry.index);
   const multi = group.mode === 'multi';
   const last = entry.index === entry.groups.length - 1;
-  const busy = Boolean(state.abortController);
+  const busy = !choiceCanInteract();
   host.dataset.choiceKey = activeChoiceKey;
   host.classList.toggle('is-collapsed', entry.collapsed);
   host.classList.toggle('is-busy', busy);
+  host.classList.toggle('is-submitting', choiceSubmitting);
   host.setAttribute('aria-label', group.prompt || `第 ${entry.index + 1} 组选项`);
   host.replaceChildren();
 
@@ -1801,6 +1866,9 @@ function renderChoicePanel() {
   actions.appendChild(go);
   host.appendChild(actions);
 
+  // 重建末尾再统一套一次总锁：折叠/翻题/局部刷新都不能改变「能不能作答」。
+  syncChoicePanelLock();
+
   // 刚点开「自定义回复」：把焦点落进输入框（光标置尾），省得用户再点一次
   if (pendingChoiceCustomFocus === entry.index) {
     pendingChoiceCustomFocus = -1;
@@ -1814,12 +1882,15 @@ function renderChoicePanel() {
 }
 
 export function showChoiceButtons(choices, choiceGroups = [], context = {}) {
+  const conversationId = String(context.conversationId ?? state.conversationId ?? '');
+  // 迟到的旧会话事件/旧渲染不能把面板挂到当前会话上（A 的题不得出现在 B）。
+  if (conversationId !== String(state.conversationId || '')) return;
   const groups = normalizeChoiceGroups(choices, choiceGroups);
   if (!groups.length) {
     hideChoiceButtons();
     return;
   }
-  const key = choiceKeyOf(context.conversationId ?? state.conversationId, context.messageId);
+  const key = choiceKeyOf(conversationId, context.messageId);
   const known = choiceSelections.get(key);
   if (known?.done) return;                     // 已完成（答案已在输入框里）：重复事件/重渲染不再弹
   if (known) {
@@ -1841,37 +1912,65 @@ export function showChoiceButtons(choices, choiceGroups = [], context = {}) {
   scrollToBottom();
 }
 
-/** 只移除 DOM，不清内存：会话切换后切回来仍能接着答（整页刷新才真正丢弃）。 */
-export function hideChoiceButtons() {
+/**
+ * 只移除 DOM，不清内存：会话切换后切回来仍能接着答（整页刷新才真正丢弃）。
+ * 同时清掉「当前显示绑定」——否则切到 B 后 activeChoiceKey 还指向 A，
+ * 下一次普通发送的回滚会把 A 的题重绘到 B 上。
+ */
+export function hideChoiceButtons({ keepActive = false } = {}) {
   const existing = $('#choiceButtons');
   if (existing) existing.remove();
+  if (!keepActive && !choicePendingSubmit) activeChoiceKey = '';
 }
 
 /** 提交路径①：本轮已带上面板的答案发出，先只隐藏不销毁（失败可回退）。 */
-export function beginChoiceSubmit() {
-  const entry = choiceSelections.get(activeChoiceKey);
-  hideChoiceButtons();
-  if (!entry) return false;
-  choicePendingSubmit = { key: activeChoiceKey };
+export function beginChoiceSubmit(source = null) {
+  const conversationId = String(state.conversationId || '');
+  const generation = conversationOpenGeneration();
+  const key = String(source?.key || activeChoiceKey || '');
+  if (!key || !choiceSelections.has(key)) { hideChoiceButtons(); return false; }
+  if (choiceKeyConversation(key) !== conversationId) { hideChoiceButtons(); return false; }
+  if (source && (String(source.conversationId || '') !== conversationId
+      || Number(source.generation) !== generation)) return false;
+  // 只有面板真的挂在本会话的输入区上才建立提交事务（普通消息不得拿无关 key 回滚）。
+  const host = $('#choiceButtons');
+  if (!host || host.dataset.choiceKey !== key) { hideChoiceButtons(); return false; }
+  hideChoiceButtons({ keepActive: true });
+  choicePendingSubmit = {
+    key,
+    conversationId,
+    messageId: choiceKeyMessage(key),
+    generation,
+  };
   return true;
 }
 
-/** 提交路径②：请求被受理 → 旧面板与其临时选择一起失效。 */
+/** 提交路径②：请求被受理 → 原提交会话里的旧面板与其临时选择一起失效。 */
 export function commitChoiceSubmit() {
+  const pending = choicePendingSubmit;
   choicePendingSubmit = null;
-  const prefix = `${String(state.conversationId ?? '')}::`;
-  [...choiceSelections.keys()].forEach((key) => {
-    if (key.startsWith(prefix)) choiceSelections.delete(key);
-  });
+  // 只删原提交所属会话的选择，不能用响应时的 state.conversationId 去删别的会话。
+  const conversationId = pending?.conversationId || '';
+  if (conversationId) {
+    const prefix = `${conversationId}::`;
+    [...choiceSelections.keys()].forEach((key) => {
+      if (key.startsWith(prefix)) choiceSelections.delete(key);
+    });
+    if (activeChoiceKey.startsWith(prefix)) activeChoiceKey = '';
+  }
 }
 
-/** 提交路径③：请求被拒（网络错误 / 409）→ 面板连答案一起还给用户。 */
+/** 提交路径③：请求被拒（网络错误 / 409）→ 面板连答案一起还给用户（仅原视图）。 */
 export function rollbackChoiceSubmit() {
   const pending = choicePendingSubmit;
   choicePendingSubmit = null;
   if (!pending) return;
+  // 响应迟到或会话已切走：只恢复原会话缓存，不在当前页面挂旧面板，也不删当前会话缓存。
+  if (String(state.conversationId || '') !== pending.conversationId
+      || conversationOpenGeneration() !== pending.generation) return;
+  if (!choiceSelections.has(pending.key)) return;
   activeChoiceKey = pending.key;
-  if (choiceSelections.has(pending.key)) renderChoicePanel();
+  renderChoicePanel();
 }
 
 
@@ -1952,9 +2051,8 @@ export function setBusy(busy) {
   state.chatBusy = busy;
   const mc = $('#messages');
   if (mc) mc.classList.toggle('conversation-running', busy);
-  // 选择面板：运行中禁用答题，结束时按「是否已选」恢复（下一题/完成要求每题至少选一项，
-  // 不能一律 enable；单一写入点见 syncChoicePanelLock）。
-  syncChoicePanelLock(busy);
+  // 选择面板：运行中禁用答题，结束时按「是否已选/目标状态」恢复（单一判定见 choiceCanInteract）。
+  syncChoicePanelLock();
   // 输入框的 disabled/placeholder 与发送按钮一律由 updateContextComposerLock /
   // updateSendButtonState 单点维护（含「上下文已满」与「正在编辑消息」两种锁定原因），
   // 此处不再写图标与停止态，统一交给 updateSendButtonState，避免覆盖目标级暂停。

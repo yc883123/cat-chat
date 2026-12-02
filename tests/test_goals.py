@@ -251,6 +251,86 @@ class GoalTests(unittest.TestCase):
                 extras={"request_id": "add-negative", "increments": {"model_requests": -1}, "extra_minutes": 0})
         self.assertEqual(self.app.goals.store.get(goal["id"])["status"], "blocked")
 
+    # ---- 目标级输入（补充约束 / 回答待处理问题） ----
+
+    def goal_input_message(self, needle: str) -> dict:
+        messages = self.app.storage.get_conversation(self.cid)["messages"]
+        for message in reversed(messages):
+            if message.get("role") == "user" and needle in str(message.get("content") or ""):
+                return message
+        self.fail(f"目标输入未落库：{needle}")
+
+    def test_answer_resumes_needs_user_goal_and_is_consumed_once(self):
+        """模型主动提问的 needs_user 可以被一条答复续办；输入只进一次模型上下文。"""
+        prompts = []
+        def reply(body):
+            prompts.append(json.dumps(body, ensure_ascii=False))
+            if len(self.wire) == 1:
+                return self.text("需要你选择写入 a 还是 b。\nGOAL: needs_user")
+            return self.text("已按你的选择完成。\nGOAL: completed")
+        self.reply = reply
+        goal = self.submit(criteria=[])
+        needs = self.wait(goal["id"], ("needs_user", "blocked"))
+        self.assertEqual(needs["status"], "needs_user", needs["reason"])
+        result = self.app.goals.submit_input(goal["id"], {
+            "conversation_id": self.cid, "request_id": "answer-1",
+            "kind": "answer", "content": "写 a，不要写 b",
+        })
+        self.assertTrue(result["resumed"], result)
+        self.assertEqual(result["goal"]["status"], "queued")
+        final = self.wait(goal["id"])
+        self.assertIn(final["status"], {"awaiting_review", "completed"}, final["reason"])
+        self.assertEqual(len(prompts), 2)
+        # 模型实际收到了这条答复，而且只出现一次。
+        self.assertEqual(prompts[1].count("写 a，不要写 b"), 1, prompts[1][-1500:])
+        stored = self.goal_input_message("写 a，不要写 b")
+        self.assertTrue(stored["metadata"].get("goal_input"))
+        self.assertTrue(stored["metadata"].get("goal_input_consumed"))
+        self.assertEqual(stored["metadata"].get("goal_id"), goal["id"])
+        # 同一 request_id 的重放返回原回执，不重复落消息。
+        again = self.app.goals.submit_input(goal["id"], {
+            "conversation_id": self.cid, "request_id": "answer-1",
+            "kind": "answer", "content": "写 a，不要写 b",
+        })
+        self.assertTrue(again["duplicate"])
+        self.assertEqual(sum("写 a，不要写 b" in str(row.get("content") or "")
+                             for row in self.app.storage.get_conversation(self.cid)["messages"]), 1)
+        with self.assertRaises(GoalConflict):
+            self.app.goals.submit_input(goal["id"], {
+                "conversation_id": self.cid, "request_id": "answer-1",
+                "kind": "answer", "content": "换成写 c",
+            })
+
+    def test_needs_user_with_stop_code_stays_blocked_and_input_is_kept(self):
+        """配置漂移等 needs_user 不能被一句话解除：输入落库，状态仍是 needs_user。"""
+        with patch.object(self.app.goals, "start"):
+            goal = self.submit()
+        self.app.storage.update_conversation_settings(self.cid, permission_mode="auto")
+        self.app.goals.start()
+        needs = self.wait(goal["id"], ("needs_user", "blocked"))
+        self.assertEqual(needs["status"], "needs_user", needs["reason"])
+        self.assertEqual(needs["stop_code"], "configuration")
+        result = self.app.goals.submit_input(goal["id"], {
+            "conversation_id": self.cid, "request_id": "config-supplement",
+            "kind": "message", "content": "先别写文件，改做只读评估",
+        })
+        self.assertFalse(result["resumed"])
+        self.assertEqual(result["goal"]["status"], "needs_user")
+        stored = self.goal_input_message("先别写文件，改做只读评估")
+        self.assertFalse(stored["metadata"].get("goal_input_consumed"))
+
+    def test_input_rejects_wrong_conversation_and_empty_content(self):
+        with patch.object(self.app.goals, "start"):
+            goal = self.submit()
+        with self.assertRaises(GoalConflict):
+            self.app.goals.submit_input(goal["id"], {
+                "conversation_id": "other", "request_id": "x", "kind": "message", "content": "hi",
+            })
+        with self.assertRaises(ValueError):
+            self.app.goals.submit_input(goal["id"], {
+                "conversation_id": self.cid, "request_id": "y", "kind": "message", "content": "",
+            })
+
 
 class GoalWirePrefixTests(unittest.TestCase):
     """Compare real serialized requests, not checkpoint/internal message projections."""

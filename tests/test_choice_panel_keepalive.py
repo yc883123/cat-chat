@@ -114,13 +114,14 @@ class CustomReplyWiringTests(unittest.TestCase):
             return CHAT_JS[start:end]
 
         click_handler = extract("function onChoiceOptionClick(entry, choice) {", "\n/** 收尾：")
-        answer_builder = extract("function choiceAnswerBlock(entry) {", "\nfunction syncChoicePanelLock(")
+        answer_builder = extract("function choiceAnswerBlock(entry) {", "\n/**\n * 选项面板是否可作答")
         harness = (
             "const vm = require('node:vm'); const assert = require('node:assert/strict');\n"
             "const choicePicked = (entry, index) => entry.answers[index] || [];\n"
             "const choiceCustom = () => ''; const syncChoiceSelectionUi = () => {};\n"
             "const renderChoicePanel = () => {}; const scrollToBottom = () => {};\n"
             "const state = { abortController: null };\n"
+            "const choiceCanInteract = () => true;\n"
             + click_handler + "\n" + answer_builder
             + "\nconst entry = { index: 0, groups: [{ prompt: 'P', mode: 'multi', choices: ['Alpha', 'Beta'], choice_values: ['same', 'same'] }], answers: [] };\n"
             + "onChoiceOptionClick(entry, 0); onChoiceOptionClick(entry, 1);\n"
@@ -177,7 +178,7 @@ class CustomReplyWiringTests(unittest.TestCase):
 
     def test_complete_sends_directly_without_composer(self):
         # 2026-09-16：点「完成」= 直接发送，不再把答案填进输入框（长答案平铺太占地方）
-        self.assertIn("Promise.resolve(sendMessage(text)).finally", CHAT_JS)
+        self.assertIn("Promise.resolve(sendMessage(text, { choiceSource })).finally", CHAT_JS)
         self.assertIn("go.textContent = last ? '完成' : '下一题';", CHAT_JS)
         self.assertNotIn("fillComposerAnswer", CHAT_JS)
         self.assertNotIn("选择已填入输入框", CHAT_JS)
@@ -265,6 +266,74 @@ class CueRelaxationWiringTests(unittest.TestCase):
     def test_bare_select_still_rejected(self):
         # 旧口径保留：SQL 的裸 SELECT 不得被当成选项意图
         self.assertEqual(detect_choice_groups("SELECT * FROM users\n1. a\n2. b"), [])
+
+
+class ChoicePanelLockAndIsolationTests(unittest.TestCase):
+    """目标活跃不再锁死选项；提交事务按「会话 + 原 key + 导航代次」隔离。"""
+
+    def test_single_interaction_predicate_used_everywhere(self):
+        self.assertIn("export function choiceCanInteract()", CHAT_JS)
+        for fragment in (
+            "if (!choiceCanInteract()) return;",                 # 选项点击 / 跳过
+            "go.disabled = !choiceCanInteract()",                # 主按钮
+            "const busy = !choiceCanInteract();",                # 首次渲染
+            "const can = choiceCanInteract();",                  # 总锁刷新
+            "syncChoicePanelLock();\n\n  // 刚点开",             # 重建末尾统一补锁
+        ):
+            self.assertIn(fragment, CHAT_JS, fragment)
+        # 旧的「只按 abortController + GOAL 全锁」判定退役
+        self.assertNotIn("syncChoicePanelLock(busy)", CHAT_JS)
+        self.assertNotIn("busy ||= goalBlocksChat();", CHAT_JS)
+
+    def test_choice_and_composer_locks_do_not_use_goal_blocks_chat_for_input(self):
+        media = (ROOT / "public/js/03-media.js").read_text(encoding="utf-8")
+        self.assertIn("const goalAccepts = Boolean(goalInputGoal()) && !goalInputLocked();", media)
+        self.assertIn("const stop = busy && !goalActive && !goalDraft && !goalHold && !goalUnknown;", media)
+        self.assertIn("input.disabled = atCeiling;", media)
+        self.assertNotIn("input.disabled = atCeiling || goalLocked;", media)
+
+    def test_submit_transaction_bound_to_source_conversation_and_generation(self):
+        self.assertIn("choicePendingSubmit = {\n    key,\n    conversationId,\n    messageId: choiceKeyMessage(key),\n    generation,", CHAT_JS)
+        self.assertIn("if (String(state.conversationId || '') !== pending.conversationId", CHAT_JS)
+        self.assertIn("|| conversationOpenGeneration() !== pending.generation) return;", CHAT_JS)
+        self.assertIn("const conversationId = pending?.conversationId || '';", CHAT_JS)
+        # 迟到的跨会话事件不得挂面板 / 改当前绑定
+        self.assertIn("if (conversationId !== String(state.conversationId || '')) return;", CHAT_JS)
+        self.assertIn("if (!keepActive && !choicePendingSubmit) activeChoiceKey = '';", CHAT_JS)
+
+    def test_goal_state_changes_refresh_choice_lock(self):
+        events = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
+        self.assertIn("refreshChoicePanelLock();", events)
+        self.assertIn("import {", events)
+        self.assertIn("refreshChoicePanelLock", events)
+
+    def test_disabled_choices_do_not_show_wait_cursor(self):
+        self.assertIn("cursor: not-allowed;", CSS)
+        self.assertIn(".choice-buttons.is-submitting button:disabled { cursor: progress; }", CSS)
+        self.assertNotIn(".choice-btn:disabled, .choice-collapse:disabled, .choice-nav:disabled { opacity: .5; cursor: wait; }", CSS)
+
+
+class GoalStatusPopoverActionsTests(unittest.TestCase):
+    """暂停/继续/取消固定在 GOAL 状态浮层标题行，身体滚动不影响按钮。"""
+
+    def test_header_container_sits_outside_scrollable_body(self):
+        index = (ROOT / "public/index.html").read_text(encoding="utf-8")
+        head = index[index.index('class="chat-status-popover-head"'):]
+        head = head[: head.index("chat-status-popover-body")]
+        self.assertIn('id="chatStatusPopoverActions"', head)
+        self.assertIn('id="chatStatusPopoverClose"', head)
+        css = (ROOT / "public/styles.css").read_text(encoding="utf-8")
+        self.assertIn(".chat-status-popover-actions {", css)
+        self.assertIn(".chat-status-goal-action.is-danger", css)
+
+    def test_status_module_renders_and_dispatches_goal_actions(self):
+        source = (ROOT / "public/js/32-chat-status.js").read_text(encoding="utf-8")
+        self.assertIn("renderGoalHeaderActions(goalInfo);", source)
+        for fragment in ("data-status-goal-action", "'resume'", "'pause'", "'cancel'", "'rebaseline'", "changeGoal(action)"):
+            self.assertIn(fragment, source, fragment)
+        # 卡内不再重复渲染暂停/继续/取消，避免同一动作两套入口
+        goals = (ROOT / "public/js/31-goals.js").read_text(encoding="utf-8")
+        self.assertIn("filter(action => action === 'accept' || action === 'dismiss')", goals)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ import { hideFilePopup } from "./16-file-refs.js";
 import { sendRunInterjection } from "./18-interjections.js";
 import { notifyRunDone } from "./20-sound.js";
 import { SKILL_SCRIPT_RULES } from "./skill-script-rules.js";
-import { goalDraftEnabled, goalPlan, guardGoalChat, submitGoal } from "./31-goals.js";
+import { goalDraftEnabled, goalInputBlockedReason, goalInputGoal, goalInputLocked, goalIsActive, goalPlan, goalBlocksChat, guardGoalChat, submitGoalInput, submitGoal } from "./31-goals.js";
 
 // 发送前附件存在性校验的互斥标志（模块内私有，不对外共享）：
 // 校验要走一次本地 HTTP，await 期间连点发送不能被放过去。
@@ -574,11 +574,17 @@ function canSendCardAction(source) {
   return true;
 }
 
-export async function sendChatMessage(textOverride = '', { skipContextWarning = false, cardSource = null } = {}) {
+export async function sendChatMessage(textOverride = '', { skipContextWarning = false, cardSource = null, choiceSource = null } = {}) {
   if (cardSource && !canSendCardAction(cardSource)) return;
   if (state.messageEditPendingIds?.has(String(state.conversationId || ''))) return;
-  if (guardGoalChat()) return;
   const goalMode = goalDraftEnabled();
+  // GOAL 运行/暂停/等待回答时，输入交给目标自己（跨轮保留）；其余情况沿用原来的
+  // 「目标状态未确认」总锁，不能拿一个 goalBlocksChat() 把正常聊天和回答问题一起挡掉。
+  if (!goalMode && goalIsActive()) {
+    if (!goalInputGoal()) { toast(goalInputBlockedReason()); return; }
+    if (goalInputLocked()) { toast('正在确认目标状态，请稍后重试'); return; }
+    if (cardSource) { toast('目标未结束，卡片操作未发送'); return; }
+  } else if (guardGoalChat()) return;
   const input = $('#messageInput');
   const inputText = cardSource ? '' : String(input.value || '').trim();
   const goalDraftFiles = state.pendingFiles;
@@ -608,15 +614,21 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
   if (!state.conversationId && (cardSource || !await createConversation())) return;
   const selectionConversation = state.conversationId;
   const selectionOpenGeneration = conversationOpenGeneration();
+  // 一次发送在多个 await 之后都要按同一个「目标/普通」口径复核，不能只查第一道。
+  const goalSendBlocked = () => {
+    if (goalDraftEnabled()) return false;
+    if (goalIsActive()) return !goalInputGoal() || goalInputLocked();
+    return goalBlocksChat();
+  };
   while (pendingConversationModelSave(selectionConversation)) {
     try { await pendingConversationModelSave(selectionConversation); }
     catch (error) { toast(`模型设置尚未保存：${error.message}`); return; }
     if (!isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
   }
   if ((cardSource && !canSendCardAction(cardSource))
-      || guardGoalChat() || goalMode !== goalDraftEnabled() || !isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
+      || goalSendBlocked() || goalMode !== goalDraftEnabled() || !isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
   if (goalMode && !stripSkillReferences(text)) { toast('写下目标后再发送'); return; }
-  if (state.chatRunId || state.abortController) {
+  if ((state.chatRunId || state.abortController) && !goalIsActive()) {
     if (goalMode) return;
     // 运行中：改走**插话队列**（入队后由用户决定何时「引导」），而不是把消息丢掉。
     // 不合并 text 而是把按钮附带的那段传下去：sendRunInterjection 会自己与输入框内容
@@ -648,7 +660,7 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     } finally {
       attachmentPrecheckPending = false;
     }
-    if (!isConversationOpenCurrent(selectionOpenGeneration, selectionConversation) || guardGoalChat()) return;
+    if (!isConversationOpenCurrent(selectionOpenGeneration, selectionConversation) || goalSendBlocked()) return;
     if (goalMode && (!goalDraftEnabled() || JSON.stringify(state.pendingFiles) !== goalFilesSnapshot)) return;
     if (missing.length) {
       const missingSet = new Set(missing);
@@ -662,11 +674,11 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     }
   }
   if (state.messageEditPendingIds?.has(selectionConversation)
-      || guardGoalChat() || !isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
+      || goalSendBlocked() || !isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
   if (goalMode) {
     // 附件预检期间可以切会话或改草稿，迟到的预检不能启动旧目标。
     if (!goalDraftEnabled() || String(input.value || '').trim() !== inputText || state.pendingFiles !== goalDraftFiles
-        || JSON.stringify(state.pendingFiles) !== goalFilesSnapshot || state.chatRunId || state.abortController) return;
+        || JSON.stringify(state.pendingFiles) !== goalFilesSnapshot || goalIsActive() || state.chatRunId || state.abortController) return;
     const plan = goalPlan();
     const accepted = await submitGoal({
       conversation_id: selectionConversation,
@@ -693,11 +705,49 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     }
     return;
   }
+  if (!goalMode && goalIsActive()) {
+    // 目标运行/等待/暂停：输入交给目标收件箱（跨轮保留），既不另开普通 Run，也不走
+    // Run 插话队列（那条通道在 GOAL 下被后端拒绝）。目标是 needs_user 且模型主动提问时，
+    // 这条输入会让目标自动续办；配置/写入类 needs_user 只保存，仍要用户点「继续目标」。
+    if (folders.length) { toast('文件夹不能随目标输入发送：请先移除文件夹再发送'); return; }
+    if (!goalInputGoal()) { toast(goalInputBlockedReason()); return; }
+    if (goalInputLocked()) { toast('正在确认目标状态，请稍后重试'); return; }
+    const choiceSubmit = choiceSource ? beginChoiceSubmit(choiceSource) : false;
+    const sentFilePaths = new Set(attachments.map((item) => String(item.path || '')));
+    const inputSnapshot = String(input.value || '');
+    const accepted = await submitGoalInput({
+      conversation_id: selectionConversation,
+      content: stripSkillReferences(text),
+      display_content: text,
+      attachments,
+      kind: choiceSource ? 'answer' : 'message',
+    });
+    if (accepted) {
+      commitChoiceSubmit();       // 有选择题提交事务时一并失效；普通输入为 no-op
+      // 只移除本次确实发出去的附件；预检/提交期间新加的图片不能被一起清掉。
+      state.pendingFiles = state.pendingFiles.filter((file) => !sentFilePaths.has(String(file.path || '')));
+      renderPendingFiles();
+      if (String(input.value || '') === inputSnapshot) input.value = '';
+      collapseComposerIfExpanded();
+      resizeTextarea();
+      renderInputMirror();
+      hideSkillPopup();
+      hideFilePopup();
+      closeQuickMessagePanel();
+      if (isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) {
+        try { await openConversation(selectionConversation, { expectedGeneration: selectionOpenGeneration }); }
+        catch (error) { toast(`目标输入已保存，加载对话失败：${error.message}`); }
+      }
+    } else if (choiceSubmit) {
+      rollbackChoiceSubmit();
+    }
+    return;
+  }
   // 用户新发起一轮：恢复跟随，让新答复从底部开始流式显示。
   setStickToBottom(true);
   // 新消息提交使旧选择面板失效：先只隐藏（不清临时选择），请求被受理后才真正失效，
   // 被拒（网络错误 / 409）时把面板连答案一起还给用户（见 restoreRejectedSubmit）。
-  beginChoiceSubmit();
+  beginChoiceSubmit(choiceSource);
   // 卡片载荷是模型生成的交互数据，不从其中解析用户的 /Skill 引用。
   const referencedIds = cardSource ? [] : parseSkillReferences(text).map((tok) => tok.skill.id);
   const messageText = cardSource ? text : stripSkillReferences(text);

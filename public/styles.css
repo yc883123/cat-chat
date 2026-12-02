@@ -3333,7 +3333,9 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 .choice-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .choice-btn:active { transform: scale(.97); }
 .choice-btn.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.choice-btn:disabled, .choice-collapse:disabled, .choice-nav:disabled { opacity: .5; cursor: wait; }
+.choice-btn:disabled, .choice-collapse:disabled, .choice-nav:disabled { opacity: .5; cursor: not-allowed; }
+/* 只有真正提交中的短暂状态才用等待反馈；「目标未结束 / 状态未确认」是禁用而不是加载 */
+.choice-buttons.is-submitting button:disabled { cursor: progress; }
 /* 多选勾选标记：未选空心方框，已选实心打勾（纯 CSS，不引图标资源） */
 .choice-check { display: inline-block; width: 13px; height: 13px; margin-right: 7px; border: 1px solid var(--line-strong); border-radius: 3px; vertical-align: -2px; position: relative; }
 .choice-btn.is-selected .choice-check { border-color: var(--accent); background: var(--accent); }
@@ -9396,6 +9398,39 @@ html[data-theme="dark"] .chat-status-pill {
   font-size: 18px;
   line-height: 1;
 }
+/* GOAL 浮层标题行操作：暂停/继续/取消固定在头部，不随正文滚动；
+   窄屏只允许换行，不把标题挤没。 */
+.chat-status-popover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.chat-status-popover-actions[hidden] { display: none; }
+.chat-status-goal-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-status-goal-action:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.chat-status-goal-action.is-primary { border-color: var(--accent); color: var(--accent); }
+.chat-status-goal-action.is-danger { border-color: rgba(214, 69, 69, .55); color: #d64545; }
+.chat-status-goal-action.is-danger:hover:not(:disabled) { border-color: #d64545; background: rgba(214, 69, 69, .08); }
+.chat-status-goal-action:disabled { opacity: .55; cursor: default; }
+.chat-status-goal-action-x { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .chat-status-popover-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -9575,6 +9610,7 @@ html[data-theme="dark"] .chat-status-dot.is-done { background: #4ade80; }
   }
   .chat-status-popover.is-sheet .chat-status-sheet-handle { display: block; }
   .chat-status-popover.is-sheet .chat-status-popover-close { width: 40px; height: 40px; }
+  .chat-status-popover.is-sheet .chat-status-goal-action { min-height: 36px; padding: 0 12px; font-size: 13px; }
   .chat-status-popover.is-sheet .chat-status-subagent-actions .control-button { min-height: 44px; padding: 0 14px; }
 }
 

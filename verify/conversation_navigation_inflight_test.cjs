@@ -110,6 +110,8 @@ function harness() {
     SKILL_INSTALL_PRESET: 'install preset', SKILL_EDIT_PRESET: 'edit preset',
     guardGoalChat: () => false, goalBlocksChat: () => false, goalDraftEnabled: () => false,
     goalIsActive: () => false, goalCanPause: () => false, isCoarsePointer: () => false,
+    // 目标输入三件套（03-media 的组合锁/发送键判定会读）：普通会话下恒为「无目标」。
+    goalInputGoal: () => null, goalInputLocked: () => false, goalInputBlockedReason: () => '目标不可用',
     folderChipsFromIndexes: items => items.map(item => ({ ...item, folder: true })),
   };
   context.detachRunSubscription = () => {

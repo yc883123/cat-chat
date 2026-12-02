@@ -314,6 +314,7 @@
         <div class="chat-status-sheet-handle" aria-hidden="true"></div>
         <div class="chat-status-popover-head">
           <strong id="chatStatusPopoverTitle">状态详情</strong>
+          <div class="chat-status-popover-actions" id="chatStatusPopoverActions" hidden></div>
           <button class="icon-button chat-status-popover-close" id="chatStatusPopoverClose" type="button" aria-label="关闭详情" title="关闭">×</button>
         </div>
         <div class="chat-status-popover-body">
@@ -2821,6 +2822,7 @@
   <div class="conversation-menu" id="conversationItemMenu" hidden role="menu" aria-label="会话操作">
     <button type="button" role="menuitem" data-conversation-action="archive">归档</button>
     <button type="button" role="menuitem" data-conversation-action="rename">重命名</button>
+    <button type="button" role="menuitem" data-conversation-action="copy-id">复制会话 ID</button>
     <button type="button" role="menuitem" class="is-danger" data-conversation-action="delete">删除</button>
   </div>
 

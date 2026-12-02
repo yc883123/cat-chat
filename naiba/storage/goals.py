@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import time
+import uuid
 from typing import Any
 
 from naiba.core.contracts import (GOAL_COMPLETION_POLICIES, GOAL_DEFAULT_LIMITS, GOAL_EXECUTION_POLICIES,
@@ -365,10 +366,12 @@ class GoalStore:
                            (goal_id, run_id))
             return bool(changed)
 
-    def checkpoint(self, goal_id: str, run_id: str, checkpoint: dict[str, Any]) -> None:
+    def checkpoint(self, goal_id: str, run_id: str, checkpoint: dict[str, Any],
+                   consumed_inputs: list[str] | None = None) -> None:
         encoded = goal_json(checkpoint)
         if len(encoded.encode("utf-8")) > 8 * 1024 * 1024:
             raise GoalConflict("目标模型视图过大，无法安全保存检查点")
+        ids = [str(item).strip() for item in (consumed_inputs or []) if str(item).strip()]
         with self.storage._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute("UPDATE chat_goals SET checkpoint=?, updated_at=? "
@@ -378,6 +381,111 @@ class GoalStore:
                 raise GoalConflict("目标检查点已失效")
             db.execute("UPDATE chat_goal_actions SET state='checkpointed' WHERE goal_id=? AND run_id=? AND state='confirmed'",
                        (goal_id, run_id))
+            # 目标输入的「已纳入模型视图」和检查点必须在同一事务提交：先标已消费再存
+            # 检查点，崩溃后会丢输入；先存检查点后标，崩溃后会重复追加一次。
+            for message_id in ids:
+                db.execute(
+                    "UPDATE messages SET metadata = json_set(COALESCE(NULLIF(metadata, ''), '{}'), "
+                    "'$.goal_input_consumed', json('true')) "
+                    "WHERE id=? AND metadata IS NOT NULL AND json_valid(metadata) "
+                    "AND json_extract(metadata, '$.goal_input') = 1 "
+                    "AND json_extract(metadata, '$.goal_id') = ?",
+                    (message_id, goal_id),
+                )
+
+    def find_input(self, goal_id: str, conversation_id: str, request_id: str) -> dict[str, Any] | None:
+        """按 (目标, request_id) 查已有输入回执（目标后来结束也要能回答重放）。"""
+        with self.storage._connect() as db:
+            row = db.execute(
+                "SELECT id, role, content, metadata, created_at FROM messages "
+                "WHERE conversation_id=? AND role='user' AND metadata IS NOT NULL AND json_valid(metadata) "
+                "AND json_extract(metadata, '$.goal_input') = 1 "
+                "AND json_extract(metadata, '$.goal_id') = ? "
+                "AND json_extract(metadata, '$.goal_input_request_id') = ? LIMIT 1",
+                (conversation_id, goal_id, request_id),
+            ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        try:
+            item["metadata"] = json.loads(item.get("metadata") or "{}")
+        except (json.JSONDecodeError, TypeError):
+            item["metadata"] = {}
+        return item
+
+    def add_input(self, row: dict[str, Any], *, request_id: str, kind: str, content: str,
+                  attachments: list[dict[str, Any]], display_content: str = "") -> tuple[dict[str, Any], bool]:
+        """把用户对目标说的话落成一条 role=user 消息（幂等：同 request_id 返回原记录）。"""
+        from naiba.core.messages import MetadataKeys as Keys
+
+        goal_id = str(row["id"])
+        conversation_id = str(row["conversation_id"])
+        now = goal_now()
+        metadata = {
+            Keys.ATTACHMENTS: list(attachments or []),
+            Keys.GOAL_INPUT: True,
+            Keys.GOAL_ID: goal_id,
+            Keys.GOAL_INPUT_REQUEST_ID: request_id,
+            Keys.GOAL_INPUT_KIND: kind,
+            Keys.GOAL_INPUT_CONSUMED: False,
+        }
+        if display_content and display_content != content:
+            metadata[Keys.DISPLAY_CONTENT] = display_content
+        with self.storage._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT id, role, content, metadata, created_at FROM messages "
+                "WHERE conversation_id=? AND role='user' AND metadata IS NOT NULL AND json_valid(metadata) "
+                "AND json_extract(metadata, '$.goal_input') = 1 "
+                "AND json_extract(metadata, '$.goal_id') = ? "
+                "AND json_extract(metadata, '$.goal_input_request_id') = ? LIMIT 1",
+                (conversation_id, goal_id, request_id),
+            ).fetchone()
+            if existing:
+                record = dict(existing)
+                try:
+                    record["metadata"] = json.loads(record.get("metadata") or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    record["metadata"] = {}
+                if str(record.get("content") or "") != content:
+                    raise GoalConflict("同一请求标识的输入内容不一致")
+                return record, True
+            message_id = uuid.uuid4().hex
+            db.execute(
+                "INSERT INTO messages(id, conversation_id, role, content, metadata, created_at) "
+                "VALUES (?, ?, 'user', ?, ?, ?)",
+                (message_id, conversation_id, content, goal_json(metadata), now),
+            )
+            db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conversation_id))
+        return {
+            "id": message_id,
+            "role": "user",
+            "content": content,
+            "metadata": metadata,
+            "created_at": now,
+        }, False
+
+    def list_inputs(self, goal_id: str, conversation_id: str) -> list[dict[str, Any]]:
+        """该目标尚未纳入模型视图的输入（跨轮、跨 Run 保留，按写入顺序）。"""
+        with self.storage._connect() as db:
+            rows = db.execute(
+                "SELECT id, role, content, metadata, created_at FROM messages "
+                "WHERE conversation_id=? AND role='user' AND metadata IS NOT NULL AND json_valid(metadata) "
+                "AND json_extract(metadata, '$.goal_input') = 1 "
+                "AND json_extract(metadata, '$.goal_id') = ? "
+                "AND COALESCE(json_extract(metadata, '$.goal_input_consumed'), 0) = 0 "
+                "ORDER BY created_at, rowid",
+                (conversation_id, goal_id),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["metadata"] = json.loads(item.get("metadata") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                item["metadata"] = {}
+            items.append(item)
+        return items
 
     def reserve(self, goal_id: str, run_id: str, counter: str, count: int, maximum: int | None = None) -> bool:
         if (counter not in {"model_requests", "tool_actions"} or type(count) is not int

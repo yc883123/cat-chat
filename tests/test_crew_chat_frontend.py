@@ -352,7 +352,8 @@ assert.equal(state.taskManagerTab, 'crew');
         self.assertIn('id="memberInbox"', composer)
         messages = (ROOT / 'public/js/04-messages.js').read_text('utf-8')
         queue_body = messages[messages.index('export function renderMemberQueue'):]
-        queue_body = queue_body[:queue_body.index('\n}\n')]
+        # CI 检出是 CRLF：函数末尾是 \r\n}，只认行首的 \n + }，不要写 \n}\n。
+        queue_body = queue_body[:queue_body.index('\n}')]
         self.assertIn("$('#memberInbox')", queue_body)
         self.assertNotIn("$('#messages')", queue_body)
         self.assertNotIn('container.append(host)', queue_body)

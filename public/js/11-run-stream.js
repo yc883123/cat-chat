@@ -2,9 +2,9 @@
 // 11-run-stream.js —— 拆分自 public/app.js 第 4710-5237 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, api, escapeHtml, notifyComposerChanged, state, toast } from "./01-core.js";
+import { $, api, escapeHtml, randomUuid, notifyComposerChanged, setMemberRevisionDraft, state, toast } from "./01-core.js";
 import { pendingContextWarning, showContextWarning } from "./03-media.js";
-import { messageElement, scrollToBottom, setStickToBottom } from "./04-messages.js";
+import { messageElement, renderMemberQueue, scrollToBottom, setStickToBottom } from "./04-messages.js";
 import { loadTasks, scheduleTaskSync } from "./06-tasks-plans.js";
 import { conversationOpenGeneration, isConversationOpenCurrent, createConversation, loadConversations, openConversation, renderSidebar } from "./08-conversations.js";
 import { composerModelChoice, composerModelIsValidated, pendingConversationModelSave, selectedProvider } from "./07-models-agents.js";
@@ -20,6 +20,12 @@ import { goalDraftEnabled, goalInputBlockedReason, goalInputGoal, goalInputLocke
 // 发送前附件存在性校验的互斥标志（模块内私有，不对外共享）：
 // 校验要走一次本地 HTTP，await 期间连点发送不能被放过去。
 let attachmentPrecheckPending = false;
+let memberSending = false, memberRetry = null;
+function memberRequest(body) {
+  const fingerprint = JSON.stringify(body);
+  if (memberRetry?.fingerprint !== fingerprint) memberRetry = { fingerprint, id: randomUuid() };
+  return {...body, request_id:memberRetry.id};
+}
 
 export function clearRunReconnectTimers() {
   state.runReconnectTimers.forEach((timer) => window.clearTimeout(timer));
@@ -577,6 +583,7 @@ function canSendCardAction(source) {
 export async function sendChatMessage(textOverride = '', { skipContextWarning = false, cardSource = null, choiceSource = null } = {}) {
   if (cardSource && !canSendCardAction(cardSource)) return;
   if (state.messageEditPendingIds?.has(String(state.conversationId || ''))) return;
+  const revisionOf = !cardSource && state.memberConversationId === state.conversationId ? state.memberRevisionOf : '';
   const goalMode = goalDraftEnabled();
   // GOAL 运行/暂停/等待回答时，输入交给目标自己（跨轮保留）；其余情况沿用原来的
   // 「目标状态未确认」总锁，不能拿一个 goalBlocksChat() 把正常聊天和回答问题一起挡掉。
@@ -629,7 +636,28 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
       || goalSendBlocked() || goalMode !== goalDraftEnabled() || !isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
   if (goalMode && !stripSkillReferences(text)) { toast('写下目标后再发送'); return; }
   if ((state.chatRunId || state.abortController) && !goalIsActive()) {
+    if (revisionOf) { toast('当前回复结束后才能发送修订'); return; }
     if (goalMode) return;
+    if (state.memberConversationId === selectionConversation) {
+      if (memberSending) return;
+      memberSending = true;
+      const sent = new Set(state.pendingFiles);
+      try {
+        const body = memberRequest({conversation_id:selectionConversation, message:stripSkillReferences(text), display_message:text,
+          attachments, folders, model_key:$('#modelSelect').value, model_name:composerModelChoice(),
+          skill_policy:{mode:'exclusive',referenced_ids:parseSkillReferences(text).map(tok => tok.skill.id)},member_receipt_only:true});
+        const receipt = await api('/api/chat',{method:'POST',body});
+        memberRetry = null;
+        if (!isConversationOpenCurrent(selectionOpenGeneration, selectionConversation)) return;
+        if (String(input.value || '').trim() === inputText) input.value = '';
+        state.pendingFiles = state.pendingFiles.filter(file => !sent.has(file));
+        renderPendingFiles(); resizeTextarea(); renderInputMirror(); notifyComposerChanged(input);
+        renderMemberQueue(receipt.member_queue || []);
+        toast(receipt.member_queue_id ? '已收到，当前步结束后优先处理' : '成员已开始回复');
+      } catch (error) { toast(error.message); }
+      finally { memberSending = false; }
+      return;
+    }
     // 运行中：改走**插话队列**（入队后由用户决定何时「引导」），而不是把消息丢掉。
     // 不合并 text 而是把按钮附带的那段传下去：sendRunInterjection 会自己与输入框内容
     // 做同样的拼接，这里若传已合并的结果就会把输入框里的字重复一遍。
@@ -778,7 +806,8 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
       folder_indexes: folderItems.map(folderIndexMetadata),
     },
   };
-  $('#messages').append(messageElement(optimisticUser));
+  const optimisticRow = messageElement(optimisticUser);
+  $('#messages').append(optimisticRow);
   // 懒加载的渲染窗口以 state.messages 为准（刻度轨也从它收集轮次）：
   // 乐观插入的这轮同步进数组，刻度轨才会立刻多出这一条。
   state.messages = [...(state.messages || []), optimisticUser];
@@ -816,9 +845,10 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
-      body: JSON.stringify({
+      body: JSON.stringify((state.memberConversationId === conversationId ? memberRequest : body => body)({
         conversation_id: conversationId,
         message: messageText,
+        ...(revisionOf ? {revision_of_message_id: revisionOf} : {}),
         display_message: text,
         attachments,
         folders,
@@ -829,7 +859,7 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
           referenced_ids: referencedIds,
         },
         web_search_enabled: state.webSearchEnabled,
-      }),
+      })),
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -847,9 +877,28 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     // 请求已被受理：旧面板与其临时选择现在才真正失效（重试/换会话都不会再弹回来）。
     commitChoiceSubmit();
     requestAccepted = true;
+    if (state.memberConversationId === conversationId) memberRetry = null;
+    if (response.status === 202) {
+      // 202 = 已入队、尚未执行：这条消息还没有落库成会话消息，只在成员队列里。
+      // 前面已经发生的乐观副作用必须对称回收，否则气泡会「发出去又消失」，
+      // 队列面板里还会把同一句话再显示一遍，state.messages 也被一条未落库的行污染。
+      const payload = await response.json().catch(() => ({}));
+      optimisticRow.remove();
+      if (state.messages?.at(-1) === optimisticUser) state.messages = state.messages.slice(0, -1);
+      row.remove();
+      if (state.runRow === row) state.runRow = null;
+      if (revisionOf && revisionOf === state.memberRevisionOf) setMemberRevisionDraft('');
+      renderMemberQueue(payload.member_queue || []);
+      toast('已加入成员队列');
+      return;
+    }
+    if (revisionOf && revisionOf === state.memberRevisionOf) setMemberRevisionDraft('');
     if (cardSource && isConversationOpenCurrent(openGeneration, conversationId)) toast('卡片操作已发送到主对话');
     await consumeRunStream(response, row, conversationId, state.chatRunId, controller, runGeneration);
   } catch (error) {
+    // 提交确定性失败（请求没被受理）→ 丢掉幂等指纹：用户改主意后重发完全相同的内容
+    // 不能被上一次失败的 request_id 当成重复请求吞掉。受理后的断线仍保留指纹（重连语义）。
+    if (!requestAccepted && state.memberConversationId === conversationId) memberRetry = null;
     if (error.name !== 'AbortError' && isConversationOpenCurrent(openGeneration, conversationId)) {
       if (requestAccepted) {
         // 流已受理、中途断线（手机切后台杀连接是最常见诱因）：后端 Run 还在跑，

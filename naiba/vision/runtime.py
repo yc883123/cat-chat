@@ -1269,6 +1269,11 @@ class VisionRouter:
         crop/pixel_diff 产物默认落这里：产物是用户要的交付物，直接放在工作区根目录，
         用户与模型都能直接引用；不再藏进 .naiba-chat/vision 隐藏目录。
         """
+        scope = (ctx or {}).get('crew_artifacts')
+        if scope:
+            directory = scope.directory
+            directory.mkdir(parents=True, exist_ok=True)
+            return directory
         try:
             raw = str((ctx or {}).get("workspace_dir") or "").strip()
             if raw:

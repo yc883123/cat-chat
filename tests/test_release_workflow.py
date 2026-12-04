@@ -123,7 +123,7 @@ class ReleaseTestExecutionPolicyTests(unittest.TestCase):
             self.skipTest(f"不是 git 仓库或 git 不可用：{exc}")
         modules = sorted(Path(line).stem for line in listed.splitlines() if line.strip())
         self.assertEqual(modules, sorted(flat))
-        self.assertEqual(4, len(shards))
+        self.assertEqual(6, len(shards))
 
 
 def release_display(version: str) -> str:

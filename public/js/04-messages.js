@@ -2,10 +2,11 @@
 // 04-messages.js —— 拆分自 public/app.js 第 1212-1501 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, agentAvatarEmoji, agentAvatarSrc, api, draggedFileCache, emptyStateElement, escapeHtml, notifyComposerChanged, state, toast } from "./01-core.js";
+import { $, agentAvatarEmoji, agentAvatarSrc, api, copyText, draggedFileCache, emptyStateElement, escapeHtml, notifyComposerChanged, setMemberRevisionDraft, state, toast } from "./01-core.js";
 import { markdown } from "./02-markdown.js";
 import { scanMarkdownBlocks } from "./02b-markdown-stream.js";
-import { activityMarkup, closeImageLightbox, fileChangesSummaryMarkup, fileUrl, folderIndexMarkup, mediaKind, mediaMarkup, mediaProductsMarkup, mediaTruncatedNotice, reasoningMarkup, remainingAttachments, skillMarkup, sourcesMarkup, toolMarkup, truncationNotice, updateContextComposerLock, updateContextUsage, updateSendButtonState, uploadedFileMarkup, usageMarkup } from "./03-media.js";
+import { isHistoryAction } from "./02c-handoff.js";
+import { activityMarkup, closeImageLightbox, fileChangesSummaryMarkup, fileUrl, folderIndexMarkup, handoffMarkup, mediaKind, mediaMarkup, mediaProductsMarkup, mediaTruncatedNotice, reasoningMarkup, remainingAttachments, skillMarkup, sourcesMarkup, toolMarkup, truncationNotice, updateContextComposerLock, updateContextUsage, updateSendButtonState, uploadedFileMarkup, usageMarkup } from "./03-media.js";
 import { beginConversationNavigation, conversationOpenGeneration, isConversationOpenCurrent, openConversation, renderSidebar, syncCurrentConversation } from "./08-conversations.js";
 import { attachmentChips, folderChips, folderChipsFromIndexes, folderIndexMetadata, renderPendingFiles } from "./10-upload.js";
 import { hideChoiceButtons, sendMessage, showChoiceButtons } from "./12-chat-input.js";
@@ -227,13 +228,15 @@ export async function jobWaitAction(waitId, action) {
 
 export function messageElement(message, temporary = false, {
   auxConversationId = '',
+  crewAuthor = null,
   genuiMessageId = message.id,
 } = {}) {
   if (message.role === 'session') return sessionDividerElement(message);
   const row = document.createElement('article');
   row.className = `message-row ${message.role}`;
   row.dataset.messageId = message.id || '';
-  row.dataset.conversationId = String(auxConversationId || state.conversationId || '');
+  row.dataset.conversationId = crewAuthor ? '' : String(auxConversationId || state.conversationId || '');
+  const memberActions = !!state.memberConversationId && !auxConversationId && !crewAuthor;
   const metadata = message.metadata || {};
   row.__messageMetadata = metadata;
   if (Array.isArray(metadata.attachments)) {
@@ -254,59 +257,70 @@ export function messageElement(message, temporary = false, {
       : '';
     // 「编辑」（破坏性：截断这条提问及其之后）在前，「分支」（非破坏性）居中，「删除」最后——
     // 编辑最常用，删除破坏性最强（因此排在末尾，且带分级确认框）。
-    const actions = message.id
+    const userText = metadata.display_content || message.content;
+    if (memberActions || crewAuthor) row.__copyText = userText || '';
+    const actions = memberActions
+      ? '<div class="message-actions"><button data-copy-message>复制</button></div>'
+      : message.id && !crewAuthor
       ? '<div class="message-actions">'
         + '<button data-edit-message title="编辑这条提问并从这里重新发送（其后的消息会被删除）">编辑</button>'
         + '<button data-branch-message title="从这条消息分支到新会话继续">分支</button>'
         + '<button data-delete-message title="删除这条提问（可只删这一条，或连同 AI 回复整轮删除；10 秒内可撤销）">删除</button>'
         + '</div>'
       : '';
-    row.innerHTML = `<div class="message-body">${supervisedLabel}${waitSourceLabel}${renderUserContent(metadata.display_content || message.content)}${uploadedFileMarkup(metadata.attachments)}${folderIndexMarkup(metadata.folder_indexes)}</div>${actions}`;
+    row.innerHTML = `<div class="message-body">${supervisedLabel}${waitSourceLabel}${renderUserContent(userText)}${uploadedFileMarkup(metadata.attachments)}${folderIndexMarkup(metadata.folder_indexes)}</div>${actions}`;
   } else {
     const abortedBadge = metadata.aborted
       ? '<span class="aborted-badge">已中止</span>'
       : metadata.partial ? '<span class="aborted-badge">未完成</span>' : '';
     // 只有已收尾的助手正文能接上卡片操作，思考、隐藏副本及未完成回复保留为代码。
     const genuiConversationId = String(auxConversationId || state.conversationId || '');
-    const allowGenui = message.role === 'assistant' && !temporary && !message.pending
+    const allowGenui = !crewAuthor && message.role === 'assistant' && !temporary && !message.pending
       && !metadata.aborted && !metadata.partial && genuiConversationId && (auxConversationId || genuiMessageId);
     if (allowGenui) {
       row.dataset.genuiConversationId = genuiConversationId;
       row.dataset.genuiMessageId = String(genuiMessageId || '');
     }
     const activity = Array.isArray(metadata.activity) ? metadata.activity : [];
-    const activityHtml = activity.length ? activityMarkup(activity, { genui: allowGenui }) : '';
-    const activityHasProse = activity.some((item) => item && item.type === 'prose');
-    const reasoningToolHtml = activityHtml || (reasoningMarkup(metadata.reasoning) + toolMarkup(metadata.tool_runs));
-    // 当 activity 已内嵌正文（prose 条目）时，正文按时间交错展示，不再在末尾重复渲染；
-    // 末尾的 answer-content 仅保留用于复制/检索（隐藏），避免与时间线重复。
-    const hideBottomContent = activityHasProse && !temporary;
-    // 媒体就地内嵌在工具调用处（toolRunMarkup 自带）；末尾网格只渲染"没有就地归属"的
-    // 附件——新消息的附件都在 run.media 里（集合命中→不重复渲染），旧会话没有 run.media
-    // （集合为空→末尾网格照旧），两条渲染路径互不打架。
-    const bottomAttachments = remainingAttachments(metadata);
     // 自定义头像：用该 Agent 的会话把默认「AI」圆标换成上传的图片（已中心裁切成正方形）。
-    const avatarUrl = currentAgentAvatarUrl();
-    const avatarEmoji = currentAgentAvatarEmoji();
+    const avatarUrl = crewAuthor ? agentAvatarSrc(crewAuthor) : currentAgentAvatarUrl();
+    const avatarEmoji = crewAuthor ? agentAvatarEmoji(crewAuthor) : currentAgentAvatarEmoji();
     const avatarHtml = avatarUrl
       ? `<img class="message-avatar message-avatar-img" src="${escapeHtml(avatarUrl)}" alt="">`
       : (avatarEmoji
         ? `<div class="message-avatar message-avatar-emoji">${escapeHtml(avatarEmoji)}</div>`
         : '<div class="message-avatar">AI</div>');
-    const agentName = currentAgentName();
+    const agentName = crewAuthor?.name || currentAgentName();
+    // 交接卡（assign/return/history）：作者名给卡片左侧身份用；成员名按拍板只显示 ID。
+    const cardOptions = { genui: allowGenui, authorName: agentName };
+    const activityHtml = activity.length ? activityMarkup(activity, cardOptions) : '';
+    const activityHasProse = activity.some((item) => item && item.type === 'prose');
+    const reasoningToolHtml = activityHtml || (reasoningMarkup(metadata.reasoning) + toolMarkup(metadata.tool_runs, cardOptions));
+    // 当 activity 已内嵌正文（prose 条目）时，正文按时间交错展示，不再在末尾重复渲染；
+    // 末尾的 answer-content 仅保留用于复制/检索（隐藏），避免与时间线重复。
+    const hideBottomContent = activityHasProse && !temporary;
+    // 没有 activity 的助手消息（后台任务写回的中间回复）也可能整段是动作 JSON：
+    // 与 activity.prose 共用交接卡，解析失败仍走下面的 markdown。
+    const bottomHandoff = (!temporary && !hideBottomContent)
+      ? handoffMarkup(message.content, { authorName: agentName, ts: message.created_at })
+      : '';
+    // 媒体就地内嵌在工具调用处（toolRunMarkup 自带）；末尾网格只渲染"没有就地归属"的
+    // 附件——新消息的附件都在 run.media 里（集合命中→不重复渲染），旧会话没有 run.media
+    // （集合为空→末尾网格照旧），两条渲染路径互不打架。
+    const bottomAttachments = remainingAttachments(metadata);
     const headerTime = temporary ? '' : formatMessageHeaderTime(message.created_at);
     // 「新会话」分割线入口：紧挨「复制」右侧（只有已落库的完整回复才有 id，流式临时气泡不给）。
-    const sessionButton = (!temporary && message.id)
+    const sessionButton = !memberActions && !crewAuthor && (!temporary && message.id)
       ? `<button data-session-start-after="${escapeHtml(message.id)}" title="在这条回复之后划一条分割线：此线以上的消息不再进入模型上下文（下方消息仍在上下文中，聊天记录全部保留）">新会话</button>`
       : '';
     // 「重新生成」入口：夹在「复制」与「新会话」之间（操作区顺序 复制 → 重新生成 → 新会话）。
     // 显示条件与「新会话」同口径（!temporary && message.id），因此「已中止 / 未完成」的回复同样有按钮
     // ——那正是最常见的真实场景。
-    const regenerateButton = (!temporary && message.id)
+    const regenerateButton = !memberActions && !crewAuthor && (!temporary && message.id)
       ? `<button data-regenerate-message="${escapeHtml(message.id)}" title="用同一条提问重新生成这条回复（前面的对话历史保持不变）">重新生成</button>`
       : '';
     // 「删除」夹在「重新生成」与「新会话」之间（操作区顺序 复制 → 重新生成 → 删除 → 新会话）。
-    const deleteButton = (!temporary && message.id)
+    const deleteButton = !memberActions && !crewAuthor && (!temporary && message.id)
       ? `<button data-delete-message title="删除这条回复（保留提问；10 秒内可撤销）">删除</button>`
       : '';
     const usageHtml = temporary ? '' : usageMarkup({ ...(metadata.usage || {}), performance: metadata.performance || metadata.usage?.performance }, message.created_at);
@@ -324,7 +338,7 @@ export function messageElement(message, temporary = false, {
         <div class="message-body">
           ${skillMarkup(metadata.skills)}
           ${reasoningToolHtml}
-          <div class="answer-content" data-raw="" ${hideBottomContent ? 'style="display:none"' : ''}>${temporary ? '' : markdown(message.content, true, { genui: allowGenui && !hideBottomContent })}</div>
+          <div class="answer-content" data-raw="" ${hideBottomContent ? 'style="display:none"' : ''}>${temporary ? '' : (bottomHandoff || markdown(message.content, true, { genui: allowGenui && !hideBottomContent }))}</div>
           ${temporary ? '' : truncationNotice(metadata.truncated)}
           ${temporary ? '' : jobWaitMarkup(metadata.job_wait)}
           ${temporary ? '' : sourcesMarkup(metadata.sources)}
@@ -646,6 +660,10 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
       method: 'POST',
       body: { conversation_id: conversationId, message_id: userMessageId },
     });
+    const appendRevision = result.append_revision === true && state.memberConversationId === conversationId;
+    if (state.memberConversationId && isConversationOpenCurrent(generation, conversationId)) {
+      setMemberRevisionDraft(appendRevision ? userMessageId : '');
+    }
     // 恢复原消息的附件，供重发使用。字段口径与「分支」一致（含 thumb_path）：
     // 缺 thumb_path 时渲染层会退化成推导 `<path>_thumb.webp`，一旦缩略图不在同目录就 404。
     const restoredAttachments = Array.isArray(attachmentsOverride) ? attachmentsOverride : (result.attachments || []);
@@ -661,7 +679,7 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
     ];
     // 截断后重新渲染会话（被截断的消息已从历史消失）
     let opened;
-    try { opened = await openConversation(conversationId, { expectedGeneration: generation, recoverRun: false }); }
+    try { opened = appendRevision ? isConversationOpenCurrent(generation, conversationId) : await openConversation(conversationId, { expectedGeneration: generation, recoverRun: false }); }
     catch (error) { restoreDraft(); toast(`${errorPrefix}后重新加载失败：${error.message}，内容已保留，尚未发送`); return false; }
     if (!opened) {
       restoreDraft();
@@ -670,7 +688,7 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
     }
     if (String($('#messageInput').value || '').trim() || state.pendingFiles.length) {
       restoreDraft();
-      toast('历史已截到编辑位置。编辑内容已追加到新草稿，尚未发送，请检查后发送');
+      toast(appendRevision ? '旧版已保留，修订内容在输入框中，请检查后发送' : '历史已截到编辑位置。编辑内容已追加到新草稿，尚未发送，请检查后发送');
       return false;
     }
     state.pendingFiles = restoredFiles;
@@ -682,7 +700,7 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
     renderInputMirror();
     updateSkillPopup();
     notifyComposerChanged(input);
-    toast(successText);
+    toast(appendRevision ? '保留原版及关联任务，本次按修订发送' : successText);
   } catch (error) {
     restoreDraft();
     toast(`${errorPrefix}失败：${error.message}`);
@@ -748,7 +766,9 @@ export async function regenerateMessage(assistantMessageId) {
   const hasDraft = Boolean(input && String(input.value || '').trim());
   if (trailing > 0 || hasDraft) {
     const lines = ['重新生成这条回复？', '', '前面的对话历史保持不变。'];
-    if (trailing > 0) lines.splice(2, 0, `这条回复之后还有 ${trailing} 条消息，会一并删除。`);
+    if (trailing > 0) lines.splice(2, 0, state.memberConversationId
+      ? `这条回复之后还有 ${trailing} 条消息。已关联任务或产物时将追加新版，否则从这里重发。`
+      : `这条回复之后还有 ${trailing} 条消息，会一并删除。`);
     if (hasDraft) lines.push('', '输入框里的草稿会被替换成这条提问。');
     if (!window.confirm(lines.join('\n'))) return;
   }
@@ -843,35 +863,45 @@ export async function branchMessage(row) {
     });
     const newConversation = result.conversation || {};
     const branch = result.branch_message || {};
-    // 让新会话进入侧栏列表
-    const index = state.conversations.findIndex((c) => c.id === newConversation.id);
-    if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...newConversation };
-    else state.conversations.unshift(newConversation);
-    // 切到新会话（复用 openConversation 的完整装载逻辑）
-    if (!await openConversation(newConversation.id, { expectedGeneration: generation })) {
-      renderSidebar();
-      toast('分支会话已创建，可从会话列表打开');
+    const successText = choice === 'reset' ? '已分支到新会话，发送前可在输入区更换 Agent' : '已从该消息分支到新会话';
+    // 成员页刻意保持只读（操作区只有复制），不提供分支入口。这里只做兜底：
+    // 万一将来误把按钮放回成员壳，也不能把分支会话开进 iframe 里。
+    if (state.memberConversationId) {
+      toast('成员页不支持分支，请在普通对话里操作');
       return;
     }
-    // 预填分支消息内容（原样，含 /ref），并恢复其附件为待上传（走现有输入逻辑）
-    hideSkillPopup();
-    const input = $('#messageInput');
-    input.value = branch.display_content || branch.content || '';
-    resizeTextarea();
-    renderInputMirror();
-    state.pendingFiles = [
-      ...(branch.attachments || []).map((f) => ({ name: f.name, path: f.path, size: f.size, thumb_path: f.thumb_path })),
-      ...folderChipsFromIndexes(branch.folder_indexes || branch.metadata?.folder_indexes || []),
-    ];
-    renderPendingFiles();
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-    toast(choice === 'reset'
-      ? '已分支到新会话，发送前可在输入区更换 Agent'
-      : '已从该消息分支到新会话');
+    await openBranchedConversation(newConversation, branch, successText, generation);
   } catch (error) {
     toast(`分支失败：${error.message}`);
   }
+}
+
+// The branch belongs to the ordinary chat shell, including its editable draft and attachments.
+export async function openBranchedConversation(newConversation, branch, successText, generation) {
+  // 让新会话进入侧栏列表
+  const index = state.conversations.findIndex((c) => c.id === newConversation.id);
+  if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...newConversation };
+  else state.conversations.unshift(newConversation);
+  // 切到新会话（复用 openConversation 的完整装载逻辑）
+  if (!await openConversation(newConversation.id, { expectedGeneration: generation })) {
+    renderSidebar();
+    toast('分支会话已创建，可从会话列表打开');
+    return;
+  }
+  // 预填分支消息内容（原样，含 /ref），并恢复其附件为待上传（走现有输入逻辑）
+  hideSkillPopup();
+  const input = $('#messageInput');
+  input.value = branch.display_content || branch.content || '';
+  resizeTextarea();
+  renderInputMirror();
+  state.pendingFiles = [
+    ...(branch.attachments || []).map((f) => ({ name: f.name, path: f.path, size: f.size, thumb_path: f.thumb_path })),
+    ...folderChipsFromIndexes(branch.folder_indexes || branch.metadata?.folder_indexes || []),
+  ];
+  renderPendingFiles();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  toast(successText);
 }
 
 // ---- 删除单条消息 / 整轮 + 撤销 ----
@@ -1458,6 +1488,46 @@ export function revealMessage(messageId) {
   return true;
 }
 
+export function renderMemberQueue(items = []) {
+  if (!state.memberConversationId) return;
+  const host = $('#memberInbox');
+  if (!host) return;
+  // 短指纹：队列项内容不可变，seq/status/error 足够判断是否需要重绘。
+  // 不再把整段 JSON（含正文与附件）塞进 DOM 属性。
+  const signature = items.map((item) => `${item.seq}:${item.status || ''}:${item.error || ''}`).join('|');
+  if (host.dataset.version === signature) return;
+  host.dataset.version = signature;
+  host.replaceChildren();
+  for (const item of items) {
+    const text = String(item.content || item.preview || '');
+    const files = Array.isArray(item.attachments) ? item.attachments.length : 0;
+    const failed = item.status === 'failed';
+    const row = document.createElement('div');
+    row.className = `member-queue-row${failed ? ' is-failed' : ''}`;
+    row.innerHTML = `<span class="member-queue-badge">${failed ? '未执行' : '排队'}</span>`
+      + `<span class="member-queue-text" title="${escapeHtml(text)}">${escapeHtml(text) || '（附件）'}${files ? ` · ${files} 个附件` : ''}</span>`
+      + `<button type="button" class="member-queue-copy" data-copy-member-queue="${escapeHtml(text)}">复制</button>`
+      + `<small class="member-queue-status">${failed ? escapeHtml(item.error || '未执行') : '已收到，当前步结束后优先处理'}</small>`;
+    host.append(row);
+  }
+  host.hidden = !items.length;
+  // 面板已移出 #messages，复制按钮不经过那里的事件委托，在这里单独接一次。
+  if (host.dataset.copyBound !== '1') {
+    host.dataset.copyBound = '1';
+    host.addEventListener('click', async (event) => {
+      const button = event.target.closest?.('[data-copy-member-queue]');
+      if (!button) return;
+      event.stopPropagation();
+      try {
+        await copyText(button.dataset.copyMemberQueue || '');
+        toast('已复制消息');
+      } catch (error) {
+        toast(`复制失败：${error.message}`);
+      }
+    });
+  }
+}
+
 export function renderMessages(messages) {
   const container = $('#messages');
   const empty = emptyStateElement;
@@ -1467,7 +1537,9 @@ export function renderMessages(messages) {
   // 在这里**一次性**把它滤掉，state.messages 才与「用户真正发出过的对话」等价：
   // 刻度轨 / 上下文用量 / 选择面板来源判定都不会被一条还没发出的指令带偏。
   const rawMessages = Array.isArray(messages) ? messages : [];
-  const list = rawMessages.filter((message) => !isQueuedInterjection(message));
+  const list = rawMessages.filter((message) => !isQueuedInterjection(message)
+    // 内部历史查询是模型自己的动作，结果只回模型；不在聊天流里展示。
+    && !(message?.role === 'assistant' && isHistoryAction(message.content)));
   // 切换会话 → 窗口重置为「最近 N 轮」；同一会话刷新（轮询/保存后）→ 保留当前窗口与滚动位置，
   // 否则用户正在往上翻历史时一次轮询就会把他拽回底部。
   const switched = state.messagesConversationId !== String(state.conversationId || '');
@@ -1483,11 +1555,6 @@ export function renderMessages(messages) {
   state.renderStart = list.length ? Math.min(wantedStart, list.length - 1) : 0;
   // 渲染/程序化滚动产生的 scroll 事件不算"用户滚到顶"：这段时间内不触发预渲染。
   lazySuppressUntil = Date.now() + 400;
-  // 诊断日志：定位"消息消失"是数据为空还是渲染崩溃
-  console.log('[naiba] renderMessages 调用, 消息数=', list.length,
-    '渲染起点=', state.renderStart,
-    'conversationId=', state.conversationId,
-    'roles=', list.map((m) => m.role).join(','));
   // 流式中的 run 行必须活过这次重渲染：它就是「正在进行的那条助手回复」，正文此刻只在
   // DOM 里（run 结束才落库）。此前它被 replaceChildren 连根拔掉，而重渲染后又没人把它挂回来，
   // 于是正在流式输出的回复从屏幕上凭空消失，且此后一直不回来（只有等 run 结束才会重新出现）。

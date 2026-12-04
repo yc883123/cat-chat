@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 4.8.9-beta
-  RELEASE_TAG: v4.8.9-beta
+  RELEASE_VERSION: 5.0.0-beta
+  RELEASE_TAG: v5.0.0-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-4.8.9-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.0.0-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-4.8.9-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.0.0-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -23,14 +23,14 @@ concurrency:
 
 jobs:
   # 全量单测约 800s，占整轮 16 分钟里的 13 分钟（Build executable 只有 64s），所以只拆测试：
-  # 按 .github/test-shards.json 的实测配平分四片并行，构建与发布等四片全绿再跑。
+  # 按 .github/test-shards.json 的实测配平分六片并行；长尾 test_supervised_chat_recovery 单独一片，构建与发布等全部分片全绿再跑。
   test:
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: true
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -215,11 +215,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 4.8.9 Beta release
+      - name: Publish 5.0.0 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 4.8.9 Beta
+          name: Cat Chat 5.0.0 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -229,16 +229,17 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 4.8.9 Beta：拆书匠结构化输出与空结果自动重试
+            Cat Chat 5.0.0 Beta：多 Agent 协作对话
 
-            - 拆书匠生成设置新增「结构化字段输出（JSON）」开关：要素、大纲、剧本可以要求模型严格按字段输出；单章改编与分镜生图保持文本。开关只影响之后的新任务，任务开始时冻结模式，历史任务继续按原格式使用。
-            - JSON 结果先校验再写版本：重复键、坏 JSON、字段缺失或类型错误、来源章节越界都会按字段列出来；不合格的结果不会再被悄悄保存成新版本，原始 TXT 与已确认片段保留。
-            - TXT 写完了但结构不合格时，可以直接在结果里修正 JSON 再「校验并保存」，也可以重新生成；修正稿仍要服务端按同一 schema 校验通过才写作品，保存失败保留编辑内容。
-            - 模型只思考、不写正文时会自动重试当前阶段，最多 2 次；已用次数随任务记录，服务重启不会清零。出现已确认片段时不自动重跑，继续走「继续未完成内容」。
-            - 失败卡按原因区分：模型没返回正文、TXT 写入协议未完成（显示已确认字符数）、结果写盘失败、网络错误；不再用一句含糊错误盖住真实原因。
-            - 修正「· 人物：沈砚」这类列表项被误认成分类标题、导致要素里人物分类丢失的问题；自由文本模式的既有保存、场次解析和导出行为不变。
-            - 版本列表记录生成模式（text / json）与 schema 版本，回看版本时能知道它是哪种输出模式生成的。
+            - 任务总管新增「协作对话」页签：从内置或自建 Agent 里选组长和组员，按两层汇报关系组队；每位成员可单独绑定供应商、模型、权限档位和思考强度，修改配置会生成新的成员版本。
+            - 群聊按根任务消息顺序执行：可以 @ 成员或选择收件人，群任务、附件、交接（派活/交付/退回/通过）、工具确认卡、暂停/继续和用量统计都在同一页。
+            - 成员页复用普通对话能力：成员有自己的模型 Run、工具、附件与媒体、后台 Job 和产物；成员页顶部可切换「群聊 / 各成员」，成员队列显示已收到但尚未执行的指令，群聊输入区支持直接拖入文件。
+            - 组长在直聊里返回的派活复用群派发器；成员票按到达顺序处理；审批继续核验原工具、来源与工作区，完全权限免除「执行前先问我」的额外确认。
+            - 内部 history 查询不再出现在聊天流；派单、退回、查记录 JSON 渲染为交接卡，保留原始数据折叠、复制正文/路径和失败态；成员目标按当前决定只显示 ID 徽标。
+            - 排队消息（群新任务、成员页直聊）只排队，不再抢占正在跑的成员 Run；只有群聊里显式「改为插话」才按新要求继续当前步。空关键词/坏游标的历史查询改为模型可见提示，不再让整轮直接失败；ComfyUI 等在线状态以本轮工具探测为准，不复述历史离线结论。
+            - 用户给的路径和公开链接对成员可见，只脱敏密钥、口令、私钥和带 token 的 URL；成员能不能读仍由工具权限与工作区决定，路径可见不等于授权。
+            - 任务总管暂时只显示「协作对话」页签，任务页入口临时隐藏；任务后端、Job 和数据不动，恢复时改一个开关即可。
+            - 修复协作链路的边界问题：202 入队回滚乐观气泡、复制只写一次剪贴板、成员 iframe 原生桥白名单、发送键显式模式、失败后重置幂等指纹、成员队列面板移出消息区并改成紧凑队列行、群聊拖入文件上传。
+            - 验证：全量单测 5666 项通过（2 项按环境跳过）；桌面 1280 宽、手机 375 宽与 320–412 宽浏览器冒烟通过；协作群聊/成员页/拖拽/交接卡使用真实浏览器和隔离夹具验收。
 
-            验证：全量单测 5563 项通过（2 项按环境跳过）；桌面 1280 宽、手机 375 宽与 320–412 宽浏览器冒烟通过。
-
-            Cat Chat 4.8.9 Beta Windows build。保留原有更新协议和双名称发布文件。
+            Cat Chat 5.0.0 Beta Windows build。保留原有更新协议和双名称发布文件。

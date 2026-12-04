@@ -613,11 +613,11 @@ class ConversationRunManager(ConversationRunMixin):
         if not isinstance(attachments, list):
             raise ValueError("attachments 必须是数组")
         with self.supervised_submission_guard(conversation_id):
-            self._supervised_human_input(conversation_id)
-            self._job_wait_human_input(conversation_id)
             saved = self.app.storage.add_run_interjection(
                 conversation_id, run_id, message, attachments
             )
+            self._supervised_human_input(conversation_id)
+            self._job_wait_human_input(conversation_id)
         return {"message": saved, "run_id": run_id}
 
     def guide_interjection(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -627,9 +627,9 @@ class ConversationRunManager(ConversationRunMixin):
         if not conversation_id or not run_id or not message_id:
             raise ValueError("conversation_id、run_id 和 message_id 不能为空")
         with self.supervised_submission_guard(conversation_id):
+            saved = self.app.storage.guide_run_interjection(conversation_id, run_id, message_id)
             self._supervised_human_input(conversation_id)
             self._job_wait_human_input(conversation_id)
-            saved = self.app.storage.guide_run_interjection(conversation_id, run_id, message_id)
         with self._lock:
             executor = self._executors.get(run_id)
         # 待确认的工具调用属于旧轨迹：先拒掉，agent 下一步才能看见新指令
@@ -653,9 +653,9 @@ class ConversationRunManager(ConversationRunMixin):
         if not conversation_id or not run_id or not message_id or not message:
             raise ValueError("conversation_id、run_id、message_id 和 message 不能为空")
         with self.supervised_submission_guard(conversation_id):
+            saved = self.app.storage.edit_run_interjection(conversation_id, run_id, message_id, message)
             self._supervised_human_input(conversation_id)
             self._job_wait_human_input(conversation_id)
-            saved = self.app.storage.edit_run_interjection(conversation_id, run_id, message_id, message)
         return {"message": saved, "run_id": run_id}
 
     def delete_interjection(self, body: dict[str, Any]) -> dict[str, Any]:

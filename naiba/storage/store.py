@@ -24,6 +24,13 @@ from naiba.core.contracts import (
 from naiba.core.exceptions import ActiveRunError
 from naiba.core.messages import MetadataKeys
 from naiba.core.paths import normalized_path_key
+from naiba.storage.crew_activity import migrate_activity as migrate_crew_activity
+from naiba.crew.artifacts import migrate as migrate_crew_artifacts
+from naiba.crew.native_messages import migrate_native_updates
+from naiba.crew.member_queue import epoch as human_input_epoch, migrate as migrate_member_queue
+from naiba.crew.sessions import migrate as migrate_crew_sessions
+from naiba.storage.crews import migrate_crews
+from naiba.storage.crews_runtime import migrate_control as migrate_crew_control, migrate_runtime as migrate_crew_runtime
 from naiba.storage.goals import (
     insert_goal, migrate_goal_continuous, migrate_goal_extensions, migrate_goals, require_no_goal,
 )
@@ -36,7 +43,7 @@ _METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # 当前数据库 schema 版本（user_version）。每次新增迁移 +1。
-CURRENT_SCHEMA_VERSION = 36
+CURRENT_SCHEMA_VERSION = 44
 
 # 自该版本起存在"数据改写型"迁移（v14 起），执行前自动备份整库。
 FIRST_DATA_WRITING_MIGRATION = 14
@@ -1163,6 +1170,14 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     34: migrate_goal_extensions,
     35: _migrate_to_v35,
     36: _migrate_to_v36,
+    37: migrate_crews,
+    38: migrate_crew_runtime,
+    39: migrate_crew_control,
+    40: migrate_crew_activity,
+    41: migrate_crew_sessions,
+    42: migrate_native_updates,
+    43: migrate_crew_artifacts,
+    44: migrate_member_queue,
 }
 
 
@@ -2441,6 +2456,10 @@ class ChatStorage:
             if not row:
                 return None
             result = self._conversation_dict(row)
+            if result.get('conv_kind') == 'crew_member':
+                from naiba.crew.member_queue import queued_view
+                owner = db.execute('SELECT crew_id,member_id FROM crew_member_sessions WHERE conversation_id=?',(conversation_id,)).fetchone()
+                result['member_queue'] = queued_view(db,*owner,include_content=True) if owner else []
             if _table_exists(db, "conversation_todos"):
                 todo_row = db.execute(
                     "SELECT todos_json FROM conversation_todos WHERE conversation_id = ?",
@@ -3001,6 +3020,7 @@ class ChatStorage:
         role: str,
         content: str,
         metadata: dict[str, Any] | None = None,
+        *, crew_public_reply=None,
     ) -> dict[str, Any]:
         now = int(time.time() * 1000)
         message_id = uuid.uuid4().hex
@@ -3032,6 +3052,9 @@ class ChatStorage:
             customized = db.execute(
                 "SELECT title_customized FROM conversations WHERE id = ?", (conversation_id,)
             ).fetchone()[0]
+            if crew_public_reply:
+                from naiba.crew.sessions import mirror_reply
+                mirror_reply(db,crew_public_reply[0],payload['run_id'],crew_public_reply[1],*crew_public_reply[2:])
             if role == "user" and message_count <= 2 and not customized:
                 title = " ".join(content.strip().split())[:36] or _attachment_title(
                     (metadata or {}).get("attachments")
@@ -3314,6 +3337,8 @@ class ChatStorage:
             ).fetchone()
             if row is None:
                 return False
+            if row['conv_kind'] == 'crew_member':
+                return False
             # 辅助对话有独立的关闭/过期语义；主对话才受侧栏删除的活动任务保护。
             if str(row["conv_kind"] or "main") == "main":
                 require_no_goal(db, conversation_id)
@@ -3463,6 +3488,13 @@ class ChatStorage:
             if active_id:
                 raise ActiveRunError(active_id)
             metadata = self._message_dict(db, target, include_trace=False)["metadata"]
+            if db.execute("SELECT 1 FROM crew_member_sessions WHERE conversation_id=?", (conversation_id,)).fetchone():
+                from naiba.crew.revisions import protected_member_messages
+                following = db.execute('''SELECT id,role,metadata FROM messages WHERE conversation_id=?
+                    AND (created_at,rowid)>=(?,?) ORDER BY created_at,rowid''',
+                    (conversation_id, target['created_at'], target['message_rowid']))
+                if protected_member_messages(db, conversation_id, following):
+                    return 0, {**metadata, 'append_revision': True}
             removed = _truncate_message_tail(db, conversation_id, target["created_at"], target["message_rowid"])
             return removed, metadata
 
@@ -3517,6 +3549,9 @@ class ChatStorage:
                     if str(row["role"]) not in ("assistant", "session"):
                         break  # 遇到下一条 user（或任何非本轮角色）即停
                     victims.append(row)
+            from naiba.crew.revisions import protected_member_messages
+            if protected_member_messages(db, conversation_id, victims):
+                raise ValueError('这条成员记录已关联交接、工具或产物，需要保留原记录。')
             db.execute(
                 "DELETE FROM messages WHERE id IN (%s)"
                 % ",".join("?" for _ in victims),
@@ -4065,6 +4100,7 @@ class ChatStorage:
         submission_guard: Callable[[sqlite3.Connection], None] | None = None,
         job_wait_dispatch: dict[str, Any] | None = None,
         goal_spec: dict[str, Any] | None = None,
+        crew_run_id: str = "",
     ) -> dict[str, Any]:
         """Atomically append the user message and create its owning run.
 
@@ -4079,13 +4115,15 @@ class ChatStorage:
         ``get_conversation``；冻结历史继续由 ``input_message_id`` 游标表达。
         """
         now = int(time.time() * 1000)
-        run_id = uuid.uuid4().hex
+        run_id = crew_run_id or uuid.uuid4().hex
         message_id = uuid.uuid4().hex
         metadata = {
             "attachments": attachments,
             "run_id": run_id,
             "agent_id": str(agent.get("id") or ""),
         }
+        if snapshot.get('revision_of_message_id'):
+            metadata['revision_of_message_id'] = snapshot['revision_of_message_id']
         if supervised_context is not None:
             metadata[MetadataKeys.SUPERVISED_SOURCE] = {
                 key: supervised_context[key] for key in (
@@ -4166,10 +4204,7 @@ class ChatStorage:
                     raise RuntimeError("等待尚未就绪或已处理")
                 if str(wait_row["resume_run_id"] or ""):
                     raise RuntimeError("等待已派发过结果回复")
-                epoch = db.execute(
-                    "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'",
-                    (conversation_id,),
-                ).fetchone()[0]
+                epoch = human_input_epoch(db, conversation_id)
                 if int(epoch or 0) != int(wait_row["human_epoch"] or 0):
                     raise RuntimeError("会话已有新的人工输入，旧等待不得抢占")
                 db.execute(
@@ -4221,6 +4256,12 @@ class ChatStorage:
                     owner_session_id or conversation_id,
                 ),
             )
+            if snapshot.get('member_queue_id'):
+                db.execute("UPDATE crew_member_queue SET status='sent',run_id=? WHERE seq=? AND status='queued'",
+                           (run_id,snapshot['member_queue_id']))
+            if snapshot.get('crew_direct'):
+                from naiba.crew.sessions import mirror_input
+                mirror_input(db,snapshot['crew_direct'],run_id,title_text or message,attachments)
             goal_row_id = str((goal_spec or {}).get("id") or "")
             if goal_row_id and _table_exists(db, "task_goal_links"):
                 db.execute(
@@ -5195,11 +5236,7 @@ class ChatStorage:
     def count_user_messages(self, conversation_id: str) -> int:
         """人工接管代次：用户消息条数。派发续答必须与登记时**同事务**比对它。"""
         with self._connect() as db:
-            row = db.execute(
-                "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'",
-                (conversation_id,),
-            ).fetchone()
-        return int(row[0] or 0) if row else 0
+            return human_input_epoch(db, conversation_id)
 
     @_retry_transient_write
     def create_job_wait(
@@ -5251,10 +5288,10 @@ class ChatStorage:
             ).fetchone()[0]
             if int(active_total or 0) >= JOB_WAIT_MAX_ACTIVE_GLOBAL:
                 return None, f"全局等待数已达上限（{JOB_WAIT_MAX_ACTIVE_GLOBAL}）"
-            epoch = db.execute(
-                "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user'",
-                (conversation_id,),
-            ).fetchone()[0]
+            epoch = human_input_epoch(db, conversation_id)
+            source = db.execute("SELECT json_extract(snapshot, '$.crew_human_epoch') FROM background_tasks WHERE id=? AND conversation_id=?", (origin_run_id,conversation_id)).fetchone()
+            if source and source[0] is not None and source[0] != epoch:
+                return None, '成员已收到新的人工指令，旧步骤不能登记自动续答'
             db.execute(
                 "INSERT INTO job_waits(id, conversation_id, origin_run_id, target_job_ids, "
                 "human_epoch, snapshot, status, created_at, updated_at, deadline_at) "
@@ -5485,7 +5522,7 @@ class ChatStorage:
         result["interaction_mode"] = "craft"
         # 会话种类：'main'（普通会话）| 'aux'（辅助对话，不进侧栏/搜索/统计）。
         # 老库行对象可能缺列，统一补默认值，调用方只按字符串相等判断。
-        result["conv_kind"] = "aux" if str(result.get("conv_kind") or "") == "aux" else "main"
+        result['conv_kind'] = result.get('conv_kind') if result.get('conv_kind') in ('aux', 'crew_member') else 'main'
         # 轻量模式已退役（2026-09：工具/Skill 一律按 Agent 固化集，富文本恒开）：
         # 历史列仍留在表里，但不再对外暴露，避免旧值被前端误用。
         result.pop("lightweight_mode", None)

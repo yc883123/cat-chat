@@ -20,6 +20,7 @@ export const initialSkillMode = ['auto', 'pinned', 'exclusive'].includes(storedS
 export const state = {
   token: urlToken || localStorage.getItem('naibaChatToken') || localStorage.getItem('lanSkillToken') || '',
   bootstrap: null,
+  memberConversationId: window.frameElement?.dataset?.memberConversation || '',
   // 顶层应用视图：任务总管是独立只读入口，不混入旧 Chat/Job 任务状态。
   appView: 'chat',
   appearance: {
@@ -1188,11 +1189,19 @@ export const emptyStateElement = $('#emptyState');
 
 // 顶层应用视图的唯一状态写入口。模块只负责各自业务生命周期，不能再各自
 // 改按钮、hidden 和 data-studio，避免 chat/studio/super-agent 三套状态漂移。
+export function setMemberRevisionDraft(messageId) {
+  state.memberRevisionOf = messageId;
+  const chip = $('#memberRevisionChip');
+  if (chip) chip.hidden = !messageId;
+}
+
 export function setAppView(view) {
-  const next = ['chat', 'studio', 'super-agent'].includes(view) ? view : 'chat';
+  const next = !state.memberConversationId && ['chat', 'studio', 'super-agent'].includes(view) ? view : 'chat';
   // 离开对话视图先收口对话侧栏的临时状态（批量管理的勾选）。
   if (next !== 'chat') appViewLeaveChat?.();
+  const previousView = state.appView;
   state.appView = next;
+  if (previousView !== next) document.dispatchEvent(new CustomEvent('naiba:app-view', { detail: { previousView, next } }));
   document.body.dataset.appView = next;
   document.body.dataset.studio = next === 'studio' ? 'on' : 'off';
   $('#studioView')?.toggleAttribute('hidden', next !== 'studio');

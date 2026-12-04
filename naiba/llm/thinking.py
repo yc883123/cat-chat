@@ -359,6 +359,16 @@ def resolve_thinking(
     return _apply_card(base, data.get("thinking"))
 
 
+def conversation_reasoning_effort(settings: dict, profile: dict) -> str:
+    effort = str(settings.get('reasoning_effort') or '').strip().lower()
+    if effort == 'auto':
+        provider = str(profile.get('reasoning_effort') or '').strip().lower()
+        return provider if provider in THINKING_EFFORT_KEYS else 'auto'
+    if effort in THINKING_EFFORT_KEYS:
+        return effort
+    return 'medium' if settings.get('deep_reasoning_enabled') else 'off'
+
+
 def thinking_payload(preset: dict[str, Any], effort: Any, *, strict: bool = True) -> dict[str, Any]:
     """把界面档映射成 wire 补丁（``auto`` / 未声明档位返回空对象）。
 

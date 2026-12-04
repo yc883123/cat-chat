@@ -566,7 +566,10 @@ def build_core_tool_specs() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="http_request",
-            description="发起 HTTP 请求。",
+            description=(
+                "发起 HTTP 请求，可读取公开网页。用户要求上网查询或核实信息，且当前没有 web_search 工具时，"
+                "可用本工具请求公开搜索结果页或相关网页，根据实际返回的内容回答。"
+            ),
             parameters={
                 "type": "object",
                 "properties": {

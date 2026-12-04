@@ -44,15 +44,18 @@ export function taskDisplayTitle(task) {
 }
 
 export async function loadTasks() {
-  if (state.taskPollInFlight || document.visibilityState === 'hidden') return;
+  if (state.taskPollInFlight || document.visibilityState === 'hidden' || window.frameElement?.hidden) return;
   state.taskPollInFlight = true;
   try {
     // jobs_only=1：只要后台作业。background_tasks 是 run 与 job 共用的一张表，
     // chat/plan_execute 那些行是「每一次回答的记录」而不是任务，混在一起会让
     // 用户看到"我发过的每一句话都是一个任务"。
-    const result = await api('/api/tasks?jobs_only=1');
+    const result = await api(state.memberConversationId
+      ? `/api/tasks?jobs_only=1&conversation_id=${encodeURIComponent(state.memberConversationId)}`
+      : '/api/tasks?jobs_only=1');
     const previous = new Map(state.tasks.map((task) => [task.id, task.status]));
-    state.tasks = result.tasks || [];
+    const tasks = result.tasks || [];
+    state.tasks = state.memberConversationId ? tasks.filter(task => task.conversation_id === state.memberConversationId) : tasks;
     state.taskSyncFailed = '';
     state.taskSyncedAt = Date.now();
     renderRunTasks();
@@ -75,7 +78,9 @@ export async function loadTasks() {
 
 export async function syncActiveConversationRuns() {
   try {
-    const result = await api('/api/runs?active_only=1');
+    const result = await api(state.memberConversationId
+      ? `/api/runs?active_only=1&conversation_id=${encodeURIComponent(state.memberConversationId)}`
+      : '/api/runs?active_only=1');
     const next = new Set((result.runs || [])
       .filter((run) => !String(run.parent_job_id || '').trim()
         && !Boolean(run.detached)

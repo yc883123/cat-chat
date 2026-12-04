@@ -296,6 +296,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._json({"error": "QQ 渠道状态只能在本机查看"}, HTTPStatus.FORBIDDEN)
                 return
             self._json(self.app.api_onebot_status())
+        elif path == '/api/crews' or path.startswith('/api/crews/'):
+            self._crew_request('GET', parsed)
         # ---- Super-agent 任务总管只读接口 ----
         elif path == "/api/super-agent/threads":
             from urllib.parse import parse_qs, urlsplit
@@ -550,7 +552,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(info or {}, HTTPStatus.OK)
         elif path.startswith("/api/conversations/"):
             conversation_id = path.rsplit("/", 1)[-1]
-            conversation = self.app.storage.get_conversation(conversation_id, include_trace=False)
+            inbox_only = urllib.parse.parse_qs(parsed.query).get('member_queue_only') == ['1']
+            conversation = self.app.storage.get_conversation(conversation_id, include_messages=not inbox_only, include_trace=False)
+            if inbox_only and conversation:
+                self._json({key:conversation.get(key) for key in ('id','conv_kind','member_queue')})
+                return
             if conversation and conversation.get("messages"):
                 backfill_turn_choice_groups(conversation["messages"])
                 # trace 是后端专用的线协议回放副本（`public/` 里零引用），却是最占体积的一份：
@@ -891,12 +897,41 @@ class RequestHandler(BaseHTTPRequestHandler):
         else:
             self._serve_static(path)
 
+    def _crew_request(self, method, parsed, body=None):
+        parts = parsed.path.rstrip('/').split('/')[3:]
+        if method == 'GET' and len(parts) == 3 and parts[1] == 'artifacts':
+            from naiba.crew.artifacts import download_path
+            try:
+                source = download_path(self.app.storage,parts[0],parts[2])
+            except (LookupError,ValueError,OSError) as exc:
+                self._json({'error':str(exc)},HTTPStatus.NOT_FOUND)
+                return
+            self._send_local_bytes(source,download=True)
+            return
+        if method == 'GET' and len(parts) == 3 and parts[1] == 'uploads':
+            try:
+                source = self.app.crews.store.attachment_path(parts[0], parts[2])
+            except LookupError as exc:
+                self._json({'error': str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            self._serve_local_file(str(source), download=True)
+            return
+        self._json(*self.app.api_crew(method, parts, body or {}, urllib.parse.parse_qs(parsed.query)))
+
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         # 上传接口改 multipart 流式（不再走 JSON base64）：跳过 JSON 读取分流。
         if path == "/api/uploads" and self.headers.get("Content-Type", "").lower().startswith("multipart/form-data"):
             self._upload_request()
+            return
+        crew_parts = path.split('/')
+        if (len(crew_parts) == 5 and crew_parts[1:3] == ['api', 'crews'] and crew_parts[3]
+                and crew_parts[4] == 'uploads' and self.headers.get('Content-Type', '').lower().startswith('multipart/form-data')):
+            if not self._authorized(parsed):
+                self._json({'error':'访问口令无效'}, HTTPStatus.UNAUTHORIZED)
+                return
+            self._upload_request(crew_id=crew_parts[3])
             return
         # 打标器专用上传（原图留存 + 不去重缓存副本）：同样必须在 JSON 读取前分流。
         if path == "/api/labeler/uploads" and self.headers.get("Content-Type", "").lower().startswith("multipart/form-data"):
@@ -958,6 +993,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 f"Skill 上传内容超过当前上限（{skill_mb} MB，含 base64 编码膨胀）。"
                 "可在 设置 → Skills 管理 调大「Skill 大小上限」后重试"
             )
+        elif path == '/api/crews' or path.startswith('/api/crews/'):
+            skill_max_size = 4 * 1024 * 1024
+            skill_oversize_error = '协作请求过大'
         elif path == "/api/labeler/tasks":
             skill_max_size = 32 * 1024 * 1024
             skill_oversize_error = "贴签批次引用超过 32 MiB 请求上限，请检查路径长度或拆分批次"
@@ -1023,6 +1061,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/comfyui/batches":
             # 造梦机批量生成：一次提交一个批次（方案 + 条目，逐条目一个任务）。
             self._json(*self.app.comfyui.api_batch_create(body))
+        elif path == '/api/crews' or path.startswith('/api/crews/'):
+            self._crew_request('POST', parsed, body)
         elif path == "/api/super-agent/threads":
             self._json(*self.app.api_super_agent_create_thread(body))
         elif path.startswith("/api/super-agent/threads/") and path.endswith("/archive"):
@@ -1925,6 +1965,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not self._authorized(parsed):
             self._json({"error": "访问口令无效"}, HTTPStatus.UNAUTHORIZED)
             return
+        if path.startswith('/api/crews/'):
+            self._crew_request('PATCH', parsed, body)
+            return
         if path.startswith("/api/skills/") and path.endswith("/override"):
             # PATCH /api/skills/{skill_id}/override：别名/备注覆盖层（Skills 管理页改版）。
             skill_id = path[len("/api/skills/"):-len("/override")]
@@ -2335,6 +2378,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not path.is_file():
             self._json({"error": "文件不存在"}, HTTPStatus.NOT_FOUND)
             return
+        self._send_local_bytes(path, download=download)
+
+    def _send_local_bytes(self, path: Path, *, download: bool) -> None:
         size = path.stat().st_size
         # 单区间 Range：视频/音频可 seek（浏览器拖动进度条、preload=metadata 只拉所需区间）。
         # 不解析成功（无头/非法/多区间）→ 整包 200；语法合法但越界 → 416 + bytes */size。
@@ -2593,7 +2639,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _upload_request(self, labeler: bool = False, comfyui: bool = False) -> None:
+    def _upload_request(self, labeler: bool = False, comfyui: bool = False, crew_id: str = '') -> None:
         """multipart/form-data 流式上传：解析到临时 spool 后交给 app 落盘。
 
         设计：python_multipart 流式回调（不整包进内存），文件 part 字节直接写
@@ -2744,7 +2790,9 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json({"error": "上传中断或未收到文件内容"}, HTTPStatus.BAD_REQUEST)
             return
         try:
-            if comfyui:
+            if crew_id:
+                self._json(*self.app.api_crew_upload(crew_id, spool_path, state["filename"]))
+            elif comfyui:
                 self._json(*self.app._upload_comfyui_spooled(spool_path, state["filename"]))
             elif labeler:
                 self._json(*self.app._upload_labeler_spooled(spool_path, state["filename"]))
@@ -2820,6 +2868,12 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         except (ValueError, TypeError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+        if body.get('member_receipt_only') and run.get('id'):
+            self._json({'run_id':run['id']}, HTTPStatus.OK)
+            return
+        if run.get('member_queue_id') and not run.get('id'):
+            self._json(run, HTTPStatus.ACCEPTED)
             return
         self._stream_run(str(run["id"]), 0, known_run=run)
 

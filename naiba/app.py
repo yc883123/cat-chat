@@ -345,7 +345,9 @@ class NaibaChatApp:
         )
         if repaired_bindings:
             print(f"Repaired {repaired_bindings} conversation workspace binding(s)")
+        from naiba.crew.service import CrewService
         self.models = ModelRuntime()
+        self.crews = CrewService(self, enable_runtime=True)
         # Keep packaged Skills in the persistent managed directory as well.
         # A one-file executable extracts bundled assets to a temporary folder;
         # without this copy, replacing the executable can make a Skill that
@@ -628,6 +630,10 @@ class NaibaChatApp:
         self.goals = GoalService(self)
         if self.goals.store.pending():
             self.goals.start()
+        with self.storage._connect() as db:
+            pending_direct = db.execute("SELECT 1 FROM crew_member_queue WHERE kind='direct' AND status='queued' LIMIT 1").fetchone()
+        if pending_direct:
+            self.crews.runtime.direct_drain.kick()
 
     def stop(self) -> None:
         goals = getattr(self, "goals", None)
@@ -644,6 +650,9 @@ class NaibaChatApp:
                 coordinator.stop()
         except Exception:  # noqa: BLE001 - 收尾不互相阻断
             logger.exception("等待协调器收尾失败")
+        crew_runtime = getattr(getattr(self, 'crews', None), 'runtime', None)
+        if crew_runtime is not None:
+            crew_runtime.shutdown()
         self.super_agent_domain.runtime.shutdown()
         self.runs.shutdown()
         self.plans.shutdown()
@@ -1105,6 +1114,20 @@ class NaibaChatApp:
             return {"ok": False, "error": str(exc), **self.migration_health()}
         return {"ok": True, "report": report, **self.migration_health()}
 
+    def api_crew(self, method, parts, body, query):
+        return self.crews.api(method, parts, body, query)
+
+    def api_crew_upload(self, crew_id, spool_path, name):
+        try:
+            self.crews.store.get_crew(crew_id)
+        except LookupError:
+            Path(spool_path).unlink(missing_ok=True)
+            return {"error": "协作对话不存在"}, HTTPStatus.NOT_FOUND
+        info, status = self._upload_spooled(spool_path, name)
+        if status != HTTPStatus.OK:
+            return info, status
+        return {"attachment": self.crews.store.record_upload(crew_id, {**info, 'name': name})}, status
+
     # ---- Super-agent 只读任务总管 API（P2 第一切片） ----
 
     @staticmethod
@@ -1350,6 +1373,17 @@ class NaibaChatApp:
         return {"conversations": self.storage.list_aux_conversations()}, HTTPStatus.OK
 
     def api_update_conversation_settings(self, conversation_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        member_policy_keys = ('permission_mode', 'reasoning_effort', 'deep_reasoning_enabled')
+        if any(key in body for key in ('agent_id', 'provider_id', 'model_key', 'model_name', 'workspace_dir', 'workspace_group', *member_policy_keys)):
+            current = self.storage.get_conversation(conversation_id, include_messages=False) or {}
+            if current.get('conv_kind') == 'crew_member' and any(key in body for key in member_policy_keys):
+                return {'error':'请在「成员与 API」中修改成员权限和思考强度'}, HTTPStatus.CONFLICT
+            if current.get('conv_kind') == 'crew_member' and ('workspace_dir' in body or 'workspace_group' in body):
+                return {'error':'协作对话统一使用默认工作区'}, HTTPStatus.CONFLICT
+            if current.get('conv_kind') == 'crew_member' and any(
+                key in body and body[key] != current.get(key) for key in ('agent_id', 'provider_id', 'model_key', 'model_name')
+            ):
+                return {'error':'请在组队配置中修改成员 Agent 和模型'}, HTTPStatus.CONFLICT
         title = body.get("title")
         system_prompt = body.get("system_prompt")
         stream_enabled = body.get("stream_enabled")
@@ -2334,6 +2368,7 @@ class NaibaChatApp:
         return self._reply({
             "ok": True,
             "removed": removed,
+            **({"append_revision": True, "revision_of_message_id": message_id} if metadata.get('append_revision') else {}),
             "attachments": metadata.get("attachments") or [],
             # 文件夹索引与附件同源：编辑后重发要把它们一起还给输入区（见 04-messages.js）。
             "folder_indexes": metadata.get("folder_indexes") or [],
@@ -3130,6 +3165,9 @@ class NaibaChatApp:
             logger.exception("回收孤儿 message trace 失败，按保守策略继续扫描")
         roots = [cache_scope_dir(self._paths.data_dir, item) for item in scopes]
         keys = self.storage.referenced_cache_paths(roots)
+        crews = getattr(self, 'crews', None)
+        if crews is not None:
+            keys.update(crews.store.referenced_upload_paths())
         studio = getattr(self, "studio", None)
         if studio is not None:
             try:
@@ -3279,6 +3317,9 @@ class NaibaChatApp:
         """
         try:
             if self.storage.upload_path_referenced(target):
+                return True
+            crews = getattr(self, 'crews', None)
+            if crews is not None and crews.store.upload_in_use(target):
                 return True
         except (OSError, ValueError):
             return True  # 判定不了时宁可保留（与清理侧同向）

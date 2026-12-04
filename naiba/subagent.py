@@ -725,7 +725,7 @@ def job_wait_execution_snapshot(value: Any) -> dict[str, Any]:
         "model_key", "model_name", "provider_id", "agent", "skill_policy",
         "allowed_tools", "workspace_dir", "conv_kind", "interaction_mode",
         "stream_enabled", "chat_supports_images", "generation_options",
-        "web_search_enabled", "deep_reasoning_enabled", "reasoning_effort", "permission_mode",
+        "web_search_enabled", "deep_reasoning_enabled", "reasoning_effort", "permission_mode", "crew_ask_before_execute",
     )
     return {key: copy.deepcopy(value[key]) for key in keys if key in value}
 

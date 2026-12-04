@@ -144,6 +144,11 @@ class ToolExecutor:
     ) -> str:
         """确认理由评估入口：只做诊断日志出口，判定逻辑见 _evaluate_confirmation_reason。"""
         reason = self._evaluate_confirmation_reason(tool, arguments, active_skills, run_context)
+        if not reason and self.permission_mode != 'full' and (run_context or {}).get('crew_ask_before_execute'):
+            name = self._resolve_tool_name(tool)
+            spec = self._def_resolver(name) if self._def_resolver else None
+            if spec is None or spec.side_effect:
+                reason = f'协作规则要求执行前确认：{name}'
         if _permission_debug_enabled():
             # warning 级：仓库不配置 logging，info 级不会输出（诊断开关打开时才记录）
             logger.warning(
@@ -281,6 +286,10 @@ class ToolExecutor:
         分发：别名归一 → MCP（mcp__ 前缀 / server.tool）→ def.execute，全部经单一通道。
         """
         try:
+            scope = (run_context or {}).get('crew_artifacts')
+            if scope and self._resolve_tool_name(tool) in ('write_file','edit_file'):
+                if str(scope.target(arguments.get('path'))) != arguments.get('path'):
+                    return False, '协作产物路径已变化'
             guard = (run_context or {}).get("execution_guard")
             if callable(guard):
                 denial = str(guard() or "")

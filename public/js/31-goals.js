@@ -91,6 +91,7 @@ export function goalIsActive(id = conversationId()) {
 }
 
 export function goalBlocksChat(id = conversationId()) {
+  if (state.memberConversationId) return false;
   id = String(id || '');
   return goalIsActive(id) || writes.has(id) || pendingChecks.has(id) || readErrors.has(id) || Boolean(id && !snapshots.has(id));
 }
@@ -358,6 +359,7 @@ function goalExtendForm(id) {
 }
 
 export function setGoalDraftMode(enabled) {
+  if (enabled && state.memberConversationId) return false;
   if (goalBlocksChat() || (enabled && (state.chatBusy || state.chatRunId || state.abortController || state.editingMessageId))) return false;
   draftMode = Boolean(enabled);
   draftScoped ||= draftMode;
@@ -420,6 +422,7 @@ function paintPlanSummary() {
 }
 
 export function syncGoalConversation({ created = false } = {}) {
+  if (state.memberConversationId) return false;
   const id = conversationId();
   let restored = false;
   if (viewId !== id) {
@@ -470,6 +473,7 @@ function scheduleGoalPoll() {
 }
 
 export async function refreshGoal() {
+  if (state.memberConversationId) return;
   clearTimeout(timer);
   const id = viewId;
   if (!id || !isCurrentView(id)) { paint(); return; }

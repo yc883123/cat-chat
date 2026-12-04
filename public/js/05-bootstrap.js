@@ -5,7 +5,7 @@
 import { $, $$, api, initializeAppearance, setAppView, setServerStatus, state, syncAppearanceFromBootstrap, syncSidebarPrefsFromBootstrap, toast } from "./01-core.js";
 import { loadTasks, startTaskSync } from "./06-tasks-plans.js";
 import { populateModels, renderAgents, renderUpdateStatus, startUpdatePoll as startFastUpdatePoll } from "./07-models-agents.js";
-import { loadConversationPromptPresets, loadConversations, restoreSidebarWidth, setSidebarScrollToActive, startConversationSync } from "./08-conversations.js";
+import { loadConversationPromptPresets, loadConversations, openConversation, restoreSidebarWidth, setSidebarScrollToActive, startConversationSync, syncCurrentConversation } from "./08-conversations.js";
 import { loadProviderPresets, migrateLegacyToolTemplates, populateAppearanceSettings, populateRuntimeSettings, populateSearchSettings, populateSkillSizeSetting, populateVisionSettings, renderAgentManager, renderMcp, renderProviders, renderSkills, startMcpPoll } from "./09-settings.js";
 import { loadStarterPrompts } from "./12-chat-input.js";
 import { restoreStudioViewFromPrefs } from "./22-studio.js";
@@ -52,8 +52,49 @@ export async function enableLanAccess() {
   }
 }
 
+// 成员 iframe 与宿主同源，但这里**不能**把宿主的原生桥整个交出去：
+// iframe 里渲染的是模型输出的 markdown/HTML，一旦这条渲染链出现 XSS，
+// 直接把 window.pywebview 传过去等于把原生文件读写也一起交出去。
+// 只转发成员对话真正用到的几个方法，其余一律不暴露。
+const MEMBER_BRIDGE_METHODS = [
+  'naibaSaveFileAs',        // 图片/附件「另存为」
+  'naibaOpenFile',          // 文件 chip「打开」
+  'naibaRevealInFolder',    // 文件 chip「打开所在文件夹」
+  'naibaOpenFolder',        // 产物目录定位
+  'copy_image_to_clipboard',
+  'naibaClipboardPayload',  // 右键「粘贴」图片/文件
+  'naibaUploadLocalPaths',  // 拖入/粘贴文件的 spool 上传
+  'naibaFolderDrop',        // 拖入文件夹的路径回传
+  'naibaWindowHidden',      // 完成提醒前判断窗口是否隐藏
+  'naibaNotifyTaskDone',
+];
+
+function memberNativeBridge(parent) {
+  const source = parent?.api;
+  if (!source) return null;
+  const api = {};
+  for (const name of MEMBER_BRIDGE_METHODS) {
+    const method = source[name];
+    if (typeof method === 'function') api[name] = (...args) => method.apply(source, args);
+  }
+  return { api };
+}
+
+function adoptMemberNativeBridge() {
+  if (window.pywebview) return;
+  const bridge = memberNativeBridge(window.parent?.pywebview);
+  if (bridge) window.pywebview = bridge;
+}
+
 export async function initialize() {
   // 尽早应用本地偏好，避免首屏闪烁；bootstrap 返回后再以服务端配置同步。
+  if (state.memberConversationId) {
+    document.documentElement.classList.add('member-chat-document');
+    // Desktop file actions and clipboard use the same native bridge as the host.
+    adoptMemberNativeBridge();
+    // 宿主的桥可能晚于 iframe 就绪（pywebviewready 在顶层文档触发）。
+    try { window.parent?.addEventListener?.('pywebviewready', adoptMemberNativeBridge); } catch (_) { /* 跨源保护 */ }
+  }
   setAppView('chat');
   initializeAppearance();
   restoreSidebarWidth();
@@ -61,6 +102,7 @@ export async function initialize() {
   try {
     state.bootstrap = await api('/api/bootstrap');
   } catch (error) {
+    if (state.memberConversationId) throw error;
     state.token = '';
     localStorage.removeItem('naibaChatToken');
     localStorage.removeItem('lanSkillToken');
@@ -89,7 +131,7 @@ export async function initialize() {
   renderAgents();
   renderAgentManager();
   // 老版本把工具集存在 localStorage（冻结版每次退出都会清空）：这里做一次性搬迁，不阻塞启动。
-  void migrateLegacyToolTemplates();
+  if (!state.memberConversationId) void migrateLegacyToolTemplates();
   // 恢复模式 Tab 状态
   $$('.mode-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.mode === state.mode));
   populateRuntimeSettings();
@@ -101,6 +143,15 @@ export async function initialize() {
   renderMcp();
   renderUpdateStatus(state.bootstrap.update || {});
   await loadConversationPromptPresets();
+  if (state.memberConversationId) {
+    if (!await openConversation(state.memberConversationId)) throw new Error('成员对话未打开');
+    window.frameElement?.addEventListener('member-inbox-refresh', () => { void syncCurrentConversation(); });
+    window.frameElement?.dispatchEvent(new Event('member-chat-ready'));
+    await loadTasks();
+    startTaskSync();
+    startConversationSync();
+    return;
+  }
   await loadConversations();
   // 上次停在哪个视图（对话 / 工作台）由服务端偏好恢复：放在会话加载之后，
   // 侧栏与各功能页才有数据可渲染；早于会话说不上「回到原处」。

@@ -6,6 +6,13 @@ const url = new URL('../public/js/03-media.js', import.meta.url);
 const source = readFileSync(url, 'utf8')
   .replace(/^import .*$/gm, '')
   .replace(/^export /gm, '');
+// 交接卡的识别/视图模型在 02c-handoff.js（零依赖）；这里按同一方式装进桩环境，
+// 让 03-media 的渲染分支是真执行而不是源码级 grep。
+const handoffSource = readFileSync(new URL('../public/js/02c-handoff.js', import.meta.url), 'utf8')
+  .replace(/^export /gm, '');
+const { parseHandoff, handoffView } = new Function(
+  `${handoffSource}\n;return { parseHandoff, handoffView };`,
+)();
 
 const state = {
   token: 'TOKEN',
@@ -35,6 +42,8 @@ const stub = {
   localFileUrl: (source) => `/api/file?token=${encodeURIComponent(state.token)}&path=${encodeURIComponent(String(source || ''))}`,
   toast: () => {},
   markdown: (text) => String(text || ''),
+  parseHandoff,
+  handoffView,
   selectedProvider: () => null,
   renderPendingFiles: () => {},
   document: { addEventListener() {}, querySelector: () => null, createElement: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, append() {} }) },
@@ -51,7 +60,7 @@ const stub = {
 
 const factory = new Function(
   ...Object.keys(stub),
-  `${source}\n;return { toolRunMarkup, toolMediaMarkup, mediaTruncatedNotice, mediaMarkup, mediaKind, fileUrl, inlineMediaSources, remainingAttachments, uploadedFileMarkup, activityMarkup, mediaProducts, mediaProductsMarkup };`,
+  `${source}\n;return { toolRunMarkup, toolMediaMarkup, mediaTruncatedNotice, mediaMarkup, mediaKind, fileUrl, inlineMediaSources, remainingAttachments, uploadedFileMarkup, activityMarkup, mediaProducts, mediaProductsMarkup, handoffMarkup };`,
 );
 const media = factory(...Object.values(stub));
 
@@ -219,6 +228,38 @@ check('产出清单不含媒体卡样式', !productsHtml.includes('media-grid') 
 check('无媒体时清单为空', media.mediaProductsMarkup({}) === ''
   && media.mediaProducts({ attachments: [{ kind: 'other', name: 'd.pdf', source: 'C:\\d.pdf' }] }).length === 0,
   media.mediaProductsMarkup({}));
+
+// 12. 协作交接卡：prose / tool result 里是 crew_action JSON 时结构化渲染；其余原样回退。
+const assignJson = JSON.stringify({
+  crew_action: 'assign', member_id: 'prompter',
+  content: '【任务：反推】\n\n图片：\nD:\\work\\ref.png\n\n产出：写到这个路径：\nD:\\work\\out.md\n\n1.第一步\n2.第二步',
+});
+const handoffHtml = media.toolRunMarkup(
+  { tool: 'job_status', success: false, arguments: { job_id: 'x' }, result: `说明一句。\n\n${assignJson}` },
+  '', { authorName: '导演' },
+);
+check('交接卡：失败态保留红色失败条', handoffHtml.includes('class="handoff is-fail"') && handoffHtml.includes('执行失败'), handoffHtml.slice(0, 200));
+check('交接卡：动作/目标/作者', handoffHtml.includes('派活') && handoffHtml.includes('prompter') && handoffHtml.includes('导演'), handoffHtml.slice(0, 300));
+check('交接卡：JSON 前的说明保留为首段', handoffHtml.includes('说明一句。'), handoffHtml.slice(0, 400));
+check('交接卡：路径进键值表', handoffHtml.includes('输入图片') && handoffHtml.includes('产出路径') && handoffHtml.includes('ho-path'), handoffHtml);
+check('交接卡：编号列表还原', handoffHtml.includes('<ol>') && handoffHtml.includes('第一步'), handoffHtml);
+check('交接卡：原始数据折叠保留', handoffHtml.includes('查看原始数据') && handoffHtml.includes('job_status'), handoffHtml);
+check('交接卡：非派单工具仍走原工具块', media.toolRunMarkup({ tool: 'read_file', success: true, result: '普通结果' }).includes('<details class="tool-run'), '');
+const proseHandoff = media.activityMarkup([{ type: 'prose', text: assignJson, ts: 0 }], { authorName: '导演' });
+check('交接卡：activity.prose 命中不再输出 stream-prose',
+  proseHandoff.includes('class="handoff') && !proseHandoff.includes('stream-prose'), proseHandoff.slice(0, 200));
+check('交接卡：未知动作/坏 JSON 回退正文',
+  media.activityMarkup([{ type: 'prose', text: '说明\n\n{"crew_action":"delete"}' }]).includes('stream-prose'), '');
+const bottomCard = media.handoffMarkup(assignJson, { authorName: '导演', ts: 0 });
+check('交接卡：无 activity 的正文兜底（后台任务中间回复）',
+  bottomCard.includes('class="handoff') && bottomCard.includes('派活'), bottomCard.slice(0, 200));
+check('交接卡：正文兜底遇到普通文本返回空串', media.handoffMarkup('普通回复') === '', '');
+const emptyHistory = media.handoffMarkup(JSON.stringify({
+  crew_action: 'history', query: '', after_seq: 0, offset: 0,
+}), { authorName: '导演' });
+check('交接卡：空历史查询明确标注',
+  emptyHistory.includes('关键词') && emptyHistory.includes('（空）') && emptyHistory.includes('全部历史'),
+  emptyHistory.slice(0, 300));
 
 console.log();
 console.log(`媒体渲染校验：${failures.length ? `${failures.length} 项失败 -> ${failures}` : '全部通过'}`);

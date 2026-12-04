@@ -90,7 +90,8 @@ async function refreshAuxChats() {
   const result = await api('/api/aux-chats');
   const rows = Array.isArray(result?.conversations) ? result.conversations : [];
   const known = new Map(auxChatState.tabs.map((tab) => [tab.id, tab]));
-  auxChatState.tabs = rows.map((row) => tabFromRow(row, known.get(String(row.id)))).filter((tab) => tab.id);
+  const scopedRows = state.memberConversationId ? rows.filter(row => row.parent_id === state.memberConversationId) : rows;
+  auxChatState.tabs = scopedRows.map((row) => tabFromRow(row, known.get(String(row.id)))).filter((tab) => tab.id);
   syncAuxToConversation({ render: false });
   // 只有在没有「当前主对话」可跟随时才退到第一个标签；否则保持 sync 的空态决定
   // （当前主对话没有辅助窗 → 空态 + 「＋」，而不是随便挂一个别的对话的辅助窗）。

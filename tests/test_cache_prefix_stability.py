@@ -77,12 +77,12 @@ class RequestPrefixStabilityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def _capture(self, message: str, allowed: list[str]) -> dict:
+    def _capture(self, message: str, allowed: list[str], history: list[dict] | None = None) -> dict:
         model = _CapturingModel()
         worker = SkillAgent(_EmptyCatalog(), self.executor, model, None)
         worker.run(
             message,
-            [],
+            history or [],
             PROFILE,
             {"stream": False, "max_tokens": 64, "max_steps": 1},
             {"mode": "auto", "skill_ids": []},
@@ -134,6 +134,43 @@ class RequestPrefixStabilityTests(unittest.TestCase):
             names_unauthorized,
             "新增工具只能追加，不得改变既有工具顺序",
         )
+
+    def test_http_lookup_preserves_request_prefix_and_description_scope(self) -> None:
+        history = [
+            {"role": "user", "content": "阿波罗 11 号是哪一天登月的？"},
+            {"role": "assistant", "content": "我们可以核实登月日期。"},
+        ]
+        description = (
+            "发起 HTTP 请求，可读取公开网页。用户要求上网查询或核实信息，且当前没有 web_search 工具时，"
+            "可用本工具请求公开搜索结果页或相关网页，根据实际返回的内容回答。"
+        )
+
+        def as_bytes(value) -> bytes:
+            # 保留工具、消息以及对象字段的原始顺序。
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+        for http in (False, True):
+            for search in (False, True):
+                allowed = ["read_file"] + (["http_request"] if http else []) + (["web_search"] if search else [])
+                baseline = self._capture("给我讲讲", allowed, history)
+                with self.subTest(http=http, search=search):
+                    self.assertEqual(baseline["messages"][0]["role"], "system")
+                    self.assertEqual(baseline["messages"][1:-1], history)
+                    schemas = {tool["name"]: tool for tool in baseline["tools"]}
+                    self.assertEqual(set(schemas), set(allowed))
+                    if http:
+                        self.assertEqual(schemas["http_request"]["description"], description)
+                    # 系统提示已有按授权生成的清单，和函数声明共用注册说明。
+                    guide_line = f"- http_request：{description}"
+                    self.assertEqual(guide_line in baseline["messages"][0]["content"].splitlines(), http)
+                    self.assertEqual(as_bytes(baseline).count(description.encode("utf-8")), 2 if http else 0)
+                    for wording in ("给我讲讲", "你上网查查", "用 HTTP 查"):
+                        actual = self._capture(wording, allowed, history)
+                        expected = {
+                            **baseline,
+                            "messages": [*baseline["messages"][:-1], {"role": "user", "content": wording}],
+                        }
+                        self.assertEqual(as_bytes(actual), as_bytes(expected), wording)
 
     def test_repeated_assembly_is_byte_identical(self) -> None:
         allowed = _standard_tools(with_exact=True)

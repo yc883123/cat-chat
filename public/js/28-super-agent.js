@@ -25,6 +25,7 @@ const actionRequests = new Map();
 const actionInFlight = new Set();
 const confirmationNotices = new Map();
 let refreshTimer = null;
+let taskEpoch = 0;
 const TERMINAL_STATUSES = new Set(["completed", "cancelled", "failed", "archived"]);
 const TERMINAL_DETAIL_REFRESH_MS = 30000;
 const renderedHtml = new WeakMap();
@@ -58,14 +59,22 @@ function renderThreadRows(element, html) {
 function refreshDelay() {
   return viewState.error || viewState.threads.some((thread) => !TERMINAL_STATUSES.has(thread.status) && thread.status !== "paused") ? 4000 : TERMINAL_DETAIL_REFRESH_MS;
 }
+function taskVisible() { return state.appView === "super-agent" && state.taskManagerTab !== "crew"; }
+function stopTaskRefresh() {
+  taskEpoch++;
+  clearTimeout(refreshTimer); refreshTimer = null;
+  viewState.listRequest++; viewState.detailRequest++; viewState.resultRequest++; viewState.loading = false;
+}
 function scheduleRefresh() {
+  if (!taskVisible()) return;
   if (refreshTimer) clearTimeout(refreshTimer);
+  const generation = taskEpoch;
   refreshTimer = setTimeout(async () => {
     refreshTimer = null;
-    if (state.appView !== "super-agent") return;
+    if (!taskVisible()) return;
     try { if (!viewState.loading && !createModelState.submitting && document.visibilityState !== "hidden") await loadThreads({ background: true }); }
-    catch (error) { viewState.error = error.message || "刷新任务失败"; renderSyncStatus(); }
-    finally { if (state.appView === "super-agent") scheduleRefresh(); }
+    catch (error) { if (generation === taskEpoch && taskVisible()) { viewState.error = error.message || "刷新任务失败"; renderSyncStatus(); } }
+    finally { if (generation === taskEpoch && taskVisible()) scheduleRefresh(); }
   }, refreshDelay());
 }
 const CHAINS = { writer: ["setup", "outline", "chapter_plan", "chapter_content"], novel: ["import", "elements", "outline", "screenplay", "review"] };
@@ -167,10 +176,11 @@ async function deleteSelectedThreads() {
   toast(failed.length ? `已删除 ${ids.length - failed.length} 个任务；${failed.length} 个失败：${failed.join("；")}` : `已删除 ${ids.length} 个任务`);
 }
 async function loadThreads({ background = false } = {}) {
+  if (!taskVisible()) return;
   const requestId = ++viewState.listRequest;
   // 含归档一次拉回：删除 / 恢复都在列表层完成（§5.1），各筛选前端分流。
   const result = await api("/api/super-agent/threads?include_archived=1");
-  if (requestId !== viewState.listRequest || state.appView !== "super-agent") return;
+  if (requestId !== viewState.listRequest || !taskVisible()) return;
   const previous = viewState.threads.find((thread) => thread.thread_id === viewState.selectedId);
   viewState.threads = Array.isArray(result.threads) ? result.threads : [];
   const threads = filteredThreads();
@@ -189,7 +199,7 @@ async function loadThreads({ background = false } = {}) {
 }
 
 async function loadDetail(threadId, { background = false } = {}) {
-  if (!threadId) return;
+  if (!threadId || !taskVisible()) return;
   const requestId = ++viewState.detailRequest;
   viewState.loading = true; if (!background) renderSyncStatus();
   try {
@@ -201,7 +211,7 @@ async function loadDetail(threadId, { background = false } = {}) {
       api(`/api/super-agent/threads/${encoded}`), api(`/api/super-agent/threads/${encoded}/nodes`), eventRequest,
       api(`/api/super-agent/threads/${encoded}/artifacts`), api(`/api/super-agent/threads/${encoded}/approvals`),
     ]);
-    if (viewState.selectedId !== threadId || requestId !== viewState.detailRequest || state.appView !== "super-agent") return;
+    if (viewState.selectedId !== threadId || requestId !== viewState.detailRequest || !taskVisible()) return;
     viewState.detail = thread.thread || null;
     viewState.nodes = Array.isArray(nodes.nodes) ? nodes.nodes : [];
     const incomingEvents = Array.isArray(events.events) ? events.events : [];
@@ -212,7 +222,7 @@ async function loadDetail(threadId, { background = false } = {}) {
     viewState.approvals = Array.isArray(approvals.approvals) ? approvals.approvals : [];
     viewState.error = ""; viewState.actionMessage = ""; viewState.syncedAt = Date.now(); viewState.syncedThreadId = threadId; renderDetail();
   } catch (error) {
-    if (requestId === viewState.detailRequest && viewState.selectedId === threadId && state.appView === "super-agent") { viewState.error = error.message || "读取任务失败"; renderSyncStatus(); }
+    if (requestId === viewState.detailRequest && viewState.selectedId === threadId && taskVisible()) { viewState.error = error.message || "读取任务失败"; renderSyncStatus(); }
   } finally { if (requestId === viewState.detailRequest) { viewState.loading = false; renderSyncStatus(); } }
 }
 
@@ -699,9 +709,10 @@ function setTaskInfoOpen(open) {
   $("#superAgentToggleInfo")?.setAttribute("aria-expanded", String(Boolean(open)));
 }
 async function wakeSuperAgent() {
-  if (state.appView !== "super-agent" || document.visibilityState === "hidden" || viewState.loading) return;
-  try { await loadThreads(); } catch (error) { viewState.error = error.message || "刷新任务失败"; renderSyncStatus(); }
-  scheduleRefresh();
+  if (!taskVisible() || document.visibilityState === "hidden" || viewState.loading) return;
+  const generation = taskEpoch;
+  try { await loadThreads(); } catch (error) { if (generation === taskEpoch && taskVisible()) { viewState.error = error.message || "刷新任务失败"; renderSyncStatus(); } }
+  if (generation === taskEpoch) scheduleRefresh();
 }
 
 export async function openSuperAgentView() {
@@ -710,7 +721,10 @@ export async function openSuperAgentView() {
     closeStudioView();
   }
   setView("super-agent");
-  try { await loadThreads(); } catch (error) { viewState.error = error.message || "读取任务失败"; renderSyncStatus(); }
+  if (!taskVisible()) return;
+  const openingRequest = viewState.listRequest + 1;
+  try { await loadThreads(); } catch (error) { if (taskVisible() && openingRequest === viewState.listRequest) { viewState.error = error.message || "读取任务失败"; renderSyncStatus(); } }
+  if (!taskVisible() || openingRequest !== viewState.listRequest) return;
   if (!sidebarDesktop()) { if (viewState.selectedId) closeSidebar(); else openSidebar(); }
   scheduleRefresh();
 }
@@ -1266,6 +1280,8 @@ async function resolveApproval(status, approvalId) {
 }
 
 export function bindSuperAgentEvents() {
+  document.addEventListener("naiba:task-tab", () => { stopTaskRefresh(); if (taskVisible()) void wakeSuperAgent(); });
+  document.addEventListener("naiba:app-view", (event) => { if (event.detail.previousView === "super-agent") stopTaskRefresh(); });
   unsubscribeCreateProviders?.();
   unsubscribeCreateProviders = onProvidersChanged((providerKeys) => {
     void refreshCreateProviders(providerKeys).catch((error) => {

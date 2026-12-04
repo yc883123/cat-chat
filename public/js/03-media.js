@@ -4,6 +4,7 @@
 
 import { $, api, draggedFileCache, escapeHtml, isCoarsePointer, localFileUrl, state, toast, triggerDownload } from "./01-core.js";
 import { markdown } from "./02-markdown.js";
+import { handoffView, parseHandoff } from "./02c-handoff.js";
 import { effectiveModelContextWindow, selectedProvider } from "./07-models-agents.js";
 import { renderPendingFiles } from "./10-upload.js";
 // 输入框自增高（§九.128）：placeholder 与输入区宽度都在 updateContextComposerLock 里变，
@@ -63,7 +64,7 @@ let lightboxIndex = -1;
 let lightboxDownloadBusy = false;
 
 function mediaPreviewContainer(sourceEl, includeInputs = false) {
-  return sourceEl?.closest?.('#messages, #comfyuiBatchBody, #comfyuiOutputGrid, .comfyui-output-grid')
+  return sourceEl?.closest?.('#messages, #crewLog, #crewArchive, #comfyuiBatchBody, #comfyuiOutputGrid, .comfyui-output-grid')
     || (includeInputs ? sourceEl?.closest?.('.comfyui-media-tiles') : null);
 }
 
@@ -955,7 +956,17 @@ export function mediaProductsMarkup(metadata = {}) {
   return `<div class="media-products"><div class="media-products-label">本轮媒体产物</div><div class="media-products-list">${rows}</div></div>`;
 }
 
-export function toolRunMarkup(run = {}, markerClass = '') {
+export function toolRunMarkup(run = {}, markerClass = '', options = {}) {
+  // 协作派单/退回/查记录：result 里是 crew_action JSON 时渲染成交接卡；
+  // 解析失败或动作不在白名单 → 原样回退到下面的裸 pre（一字不动）。
+  const handoff = handoffCardMarkup(parseHandoff(run.result), {
+    authorName: options.authorName,
+    when: options.ts ? handoffTime(options.ts) : '',
+    failedTool: run.success ? '' : String(run.tool || '工具'),
+    rawText: `${JSON.stringify(run.arguments || {}, null, 2)}\n\n${run.result || ''}`,
+    markerClass,
+  });
+  if (handoff) return handoff + toolMediaMarkup(run);
   // 工具块下方就地内嵌本次调用产出的媒体（P3）：媒体记录来自后端在产出点按声明
   // 采集的 run.media，流式与历史重放走同一份数据，位置天然一致。
   const state = run.success ? 'completed' : 'failed';
@@ -965,6 +976,95 @@ export function toolRunMarkup(run = {}, markerClass = '') {
     <summary><span class="tool-step-dot" aria-hidden="true"></span><span class="tool-step-status">${statusText}</span><code class="tool-step-name">${escapeHtml(run.tool)}</code>${reasonHtml}</summary>
     <pre>${escapeHtml(JSON.stringify(run.arguments || {}, null, 2))}\n\n${escapeHtml(run.result || '')}</pre>
   </details>${toolMediaMarkup(run)}`;
+}
+
+// ---- 交接卡（协作成员把 assign/return/history/tool_proposal 写进正文时） ----
+// 识别与拆解在 02c-handoff.js；这里只负责 HTML、转义和按钮。成员名按拍板只显示 ID 徽标，
+// 不新增跨文档成员表请求。
+const HANDOFF_TONES = ['var(--accent-solid)', 'var(--success)', 'var(--warning)', 'var(--danger)'];
+
+function handoffTone(name) {
+  let hash = 0;
+  for (const ch of String(name || '')) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return HANDOFF_TONES[hash % HANDOFF_TONES.length];
+}
+
+function handoffWho(name) {
+  const label = String(name || '').trim() || '成员';
+  const initial = Array.from(label)[0] || '?';
+  return `<span class="ho-who"><i style="background:${handoffTone(label)}" aria-hidden="true">${escapeHtml(initial)}</i>${escapeHtml(label)}</span>`;
+}
+
+function handoffTime(ts) {
+  const date = new Date(Number(ts) || 0);
+  if (!date.getTime()) return '';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function handoffFieldsMarkup(fields = []) {
+  const rows = fields.filter(([, value]) => String(value ?? '').trim() !== '');
+  if (!rows.length) return '';
+  return `<dl class="ho-kv">${rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd>`).join('')}</dl>`;
+}
+
+function handoffPathsMarkup(paths = []) {
+  if (!paths.length) return '';
+  return `<dl class="ho-kv">${paths.map(({ label, path }) => `<dt>${escapeHtml(label)}</dt><dd class="ho-path">${escapeHtml(path)}</dd>`).join('')}</dl>`;
+}
+
+function handoffBodyMarkup(view) {
+  const parts = [];
+  if (view.lead) parts.push(`<p>${escapeHtml(view.lead).replace(/\n/g, '<br>')}</p>`);
+  if (view.title) parts.push(`<p class="ho-title"><b>${escapeHtml(view.title)}</b></p>`);
+  if (view.note) parts.push(`<p class="ho-note">${escapeHtml(view.note)}</p>`);
+  for (const paragraph of view.paragraphs) {
+    parts.push(`<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`);
+  }
+  parts.push(handoffFieldsMarkup(view.fields));
+  parts.push(handoffPathsMarkup(view.paths));
+  if (view.steps.length) parts.push(`<ol>${view.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`);
+  return `<div class="ho-body">${parts.join('')}</div>`;
+}
+
+// 正文兜底：没有 activity / 没有工具块的助手消息（例如成员后台任务写回的中间回复）
+// 也可能整段就是动作 JSON，渲染点与 activity.prose 共用同一张卡。
+export function handoffMarkup(text, options = {}) {
+  return handoffCardMarkup(parseHandoff(text), {
+    authorName: options.authorName,
+    when: options.ts ? handoffTime(options.ts) : '',
+    failedTool: options.failedTool,
+    rawText: options.rawText,
+    markerClass: options.markerClass,
+  });
+}
+
+function handoffCardMarkup(parsed, options = {}) {  if (!parsed) return '';
+  const view = handoffView(parsed.action, { authorName: options.authorName });
+  if (!view) return '';
+  // JSON 之前的自然语言是模型对这次派活的说明：提升为卡片首段，不能被当成 JSON 的一部分丢掉。
+  view.lead = String(parsed.prose || '').trim();
+  if (view.lead) view.copyText = view.copyText ? `${view.lead}\n\n${view.copyText}` : view.lead;
+  const failed = options.failedTool
+    ? `<div class="ho-fail"><b>执行失败</b><span>工具 <code>${escapeHtml(options.failedTool)}</code> 未成功返回，下面是它带回的内容。</span></div>`
+    : '';
+  const route = view.to
+    ? `${handoffWho(view.from)}<span class="ho-arrow" aria-hidden="true">→</span>${handoffWho(view.to)}`
+    : handoffWho(view.from);
+  const when = options.when ? `<time class="ho-when">${escapeHtml(options.when)}</time>` : '';
+  const copyBody = view.copyText
+    ? `<button type="button" class="ho-btn" data-copy-handoff="${escapeHtml(view.copyText)}">复制正文</button>`
+    : '';
+  const copyPaths = view.paths.length
+    ? `<button type="button" class="ho-btn" data-copy-handoff-paths="${escapeHtml(view.paths.map((item) => item.path).join('\n'))}">复制路径</button>`
+    : '';
+  const classes = ['handoff', view.action === 'return' ? 'is-return' : '', options.failedTool ? 'is-fail' : '']
+    .filter(Boolean).join(' ');
+  return `<section class="${classes}${options.markerClass || ''}" data-crew-action="${escapeHtml(view.action)}">
+    <div class="ho-top"><span class="ho-verb">${escapeHtml(view.verb)}</span><span class="ho-route">${route}</span>${when}</div>
+    ${failed}${handoffBodyMarkup(view)}
+    <details class="raw"><summary>查看原始数据</summary><pre>${escapeHtml(options.rawText || view.raw)}</pre></details>
+    ${copyBody || copyPaths ? `<div class="ho-foot">${copyBody}${copyPaths}</div>` : ''}
+  </section>`;
 }
 
 // 分桶截断的自述信息（后端 attachments_truncated / media_truncated 同构）：
@@ -1031,13 +1131,14 @@ export function remainingAttachments(metadata = {}) {
   return list.filter((attachment) => !inline.has(String((attachment && (attachment.source || attachment.path)) || '')));
 }
 
-export function toolMarkup(runs = []) {
+export function toolMarkup(runs = [], options = {}) {
   if (!runs.length) return '';
-  return `<div class="tool-stack">${runs.map((run) => toolRunMarkup(run)).join('')}</div>`;
+  return `<div class="tool-stack">${runs.map((run) => toolRunMarkup(run, '', options)).join('')}</div>`;
 }
 
 export function activityMarkup(activity = [], markdownOptions = null) {
   if (!Array.isArray(activity) || !activity.length) return '';
+  const options = markdownOptions || {};
   // 只渲染**最后一段正文**（prose）：更早的每一段都跟在某次工具调用前面，是模型"调用工具前的
   // 过程播报"（"我已定位根因 / 继续验证 / 现在补测试"），一轮能攒十来段近义废话，摞满一条回复
   // （见维护说明 §九.97）。后端出参已按同口径过滤（naiba/run/stream._build_activity_timeline），
@@ -1057,8 +1158,15 @@ export function activityMarkup(activity = [], markdownOptions = null) {
       const markerClass = requestStart ? ' request-start' : '';
       if (requestStart) prevRequestIndex = Number(item.request_index || 0);
       if (item.type === 'reasoning') html += reasoningMarkup([item.text], markerClass);
-      else if (item.type === 'tool' && item.run) html += toolRunMarkup(item.run, markerClass);
-      else if (item.type === 'prose') html += `<div class="stream-prose${markerClass}">${markdown(item.text, true, markdownOptions)}</div>`;
+      else if (item.type === 'tool' && item.run) html += toolRunMarkup(item.run, markerClass, { ...options, ts: item.ts });
+      else if (item.type === 'prose') {
+        const handoff = handoffCardMarkup(parseHandoff(item.text), {
+          authorName: options.authorName,
+          when: item.ts ? handoffTime(item.ts) : '',
+          markerClass,
+        });
+        html += handoff || `<div class="stream-prose${markerClass}">${markdown(item.text, true, options)}</div>`;
+      }
     } catch (_) { /* 单个条目异常不影响整体 */ }
   });
   return html;
@@ -1415,7 +1523,8 @@ export function updateContextComposerLock(busy = false) {
             ? '编辑消息，点右侧按钮重新发送'
             : '编辑消息，Enter 重新发送，Shift+Enter 换行，Esc 取消')
           : (busy
-            ? (isCoarsePointer() ? '回复进行中…（输入后点插话键加入队列）' : '回复进行中…（输入后 Enter 加入插话队列）')
+            ? (state.memberConversationId ? '回复进行中…（发送新命令，当前步后优先处理）'
+              : (isCoarsePointer() ? '回复进行中…（输入后点插话键加入队列）' : '回复进行中…（输入后 Enter 加入插话队列）'))
             : (goalDraft ? '写下目标…' : '输入消息'));
   }
   const attachButton = $('#attachButton');
@@ -1450,6 +1559,8 @@ export function updateSendButtonState() {
   const sendBtn = $('#sendButton');
   if (!sendBtn) return;
   const busy = Boolean(state.chatBusy);
+  const memberSend = busy && state.memberConversationId && state.memberConversationId === state.conversationId
+    && (String($('#messageInput')?.value || '').trim() || state.pendingFiles.some(file => file.path));
   const cancelRequested = Boolean(state.cancelRequested);
   let disabled = false;
   let title = '发送';
@@ -1466,7 +1577,7 @@ export function updateSendButtonState() {
     title = '正在确认目标状态';
   } else if (busy && !goalActive) {
     disabled = cancelRequested;
-    title = cancelRequested ? '正在停止' : '停止当前任务';
+    title = cancelRequested ? '正在停止' : memberSend ? '加入成员队列' : '停止当前任务';
   } else if (state.messageEditPendingIds?.has(String(state.conversationId || ''))) {
     disabled = true;
     title = '正在应用编辑';
@@ -1492,7 +1603,7 @@ export function updateSendButtonState() {
   }
   // 输入框旁的红色停止键只属于「当前有活动 Run 的普通任务」；GOAL 的暂停/继续/取消
   // 固定在胶囊浮层的标题行，没有活动 Run 时绝不显示一个点不动的停止键。
-  const stop = busy && !goalActive && !goalDraft && !goalHold && !goalUnknown;
+  const stop = busy && !memberSend && !goalActive && !goalDraft && !goalHold && !goalUnknown;
   const icon = !stop && cancelRequested ? 'wait' : (stop ? 'stop' : 'send');
   if (sendBtn.dataset.actionIcon !== icon) {
     sendBtn.dataset.actionIcon = icon;
@@ -1503,6 +1614,9 @@ export function updateSendButtonState() {
         : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>');
   }
   sendBtn.classList.toggle('is-stop', stop);
+  // 显式模式判据（不要用 title 文案当控制流：文案一改或多语言就静默失效，
+  // 而且 title 由本函数异步维护，读点可能拿到上一帧的值）。
+  sendBtn.dataset.sendMode = busy && !goalActive && memberSend ? 'member-queue' : (stop ? 'stop' : 'send');
   sendBtn.disabled = disabled;
   sendBtn.title = title;
   sendBtn.setAttribute('aria-label', title);
@@ -1527,7 +1641,7 @@ function updateInterjectButtonState(busy) {
   button.disabled = Boolean(uploading) || (!hasText && !hasAttachment);
   const title = uploading
     ? `请等待「${uploading.name}」上传完成`
-    : '加入插话队列';
+    : state.memberConversationId ? '发送新命令' : '加入插话队列';
   button.title = title;
   button.setAttribute('aria-label', title);
 }

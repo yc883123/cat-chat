@@ -51,6 +51,19 @@ class PermissionMatrixTests(unittest.TestCase):
         self.assertTrue(ok, out)
         self.assertNotIn("NEED_CONFIRM", out)
 
+    def test_crew_full_mode_does_not_add_confirmation(self):
+        ctx = {**run_context_for(self.root), 'crew_ask_before_execute': True}
+        for mode in ('confirm', 'auto', 'full', 'deny'):
+            with self.subTest(mode=mode):
+                target = self.root / f'crew-{mode}.txt'
+                executor = self._executor(mode)
+                reason = executor._confirmation_reason('pwsh', {'command': 'dir'}, [], ctx)
+                self.assertEqual(bool(reason), mode != 'full')
+                ok, out = executor.execute('write_file', {'path': str(target), 'content': 'crew'}, [], ctx)
+                self.assertEqual(ok, mode == 'full', out)
+                self.assertEqual(target.exists(), mode == 'full')
+                self.assertEqual(out.startswith('NEED_CONFIRM:'), mode in ('confirm', 'auto'), out)
+
     def test_read_inside_workspace_no_confirm(self):
         ok, out = self._executor("confirm").execute("read_file", {"path": str(self.root / "b.txt")}, [])
         self.assertTrue(ok)

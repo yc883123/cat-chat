@@ -182,6 +182,13 @@ def all_tool_names(app: AppContext) -> list[str]:
     ]
 
 
+def new_session_tool_ids(app: AppContext, agent: dict[str, Any]) -> list[str]:
+    scope = [str(item) for item in (agent.get('tool_scope') or []) if str(item).strip()]
+    baked = [name for name in (scope or all_tool_names(app)) if name not in _OPT_IN_TOOLS_SET]
+    baked.extend(str(item) for item in (agent.get('tool_opt_ins') or []) if str(item) in _OPT_IN_TOOLS_SET)
+    return list(dict.fromkeys(normalize_tool_mutex(baked)))
+
+
 def resolve_session_tool_ids(
     app: AppContext, conversation: dict[str, Any], agent: dict[str, Any]
 ) -> list[str]:
@@ -197,17 +204,7 @@ def resolve_session_tool_ids(
     if app.storage.message_count(str(conversation.get("id") or "")) > 0:
         baked = all_tool_names(app)
     else:
-        scope = [str(item) for item in (agent.get("tool_scope") or []) if str(item).strip()]
-        baked = [
-            name for name in (scope or all_tool_names(app))
-            if name not in _OPT_IN_TOOLS_SET
-        ]
-        # 新会话才并入 Agent 的单独授权：授权是"这台 Agent 被明确许过"，与工具范围独立。
-        # 旧会话不追溯（已固化的快照就是当时的授权事实，配置变更不改变历史会话能力）。
-        baked.extend(
-            str(item) for item in (agent.get("tool_opt_ins") or [])
-            if str(item) in _OPT_IN_TOOLS_SET
-        )
+        baked = new_session_tool_ids(app, agent)
     # 落库的就必须是归一后的集合：前端显示与实际放行同源，不给"互斥的两个都开了"留洞。
     baked = normalize_tool_mutex(baked)
     baked = list(dict.fromkeys(str(item) for item in baked if item))

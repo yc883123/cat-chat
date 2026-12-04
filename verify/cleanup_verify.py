@@ -40,6 +40,7 @@ KEEP = {
     "super_agent_runtime_smoke.cjs",
     # 浏览器冒烟
     "_serve_workbench_content.py",
+    "crew_native_media_fixture.py",
     "browser_smoke.cjs", "topbar_smoke.cjs", "pending_files_smoke.cjs",
     "_serve_labeler_retry.py", "labeler_retry_smoke.cjs",
     "chat_composer_layout_smoke.cjs",

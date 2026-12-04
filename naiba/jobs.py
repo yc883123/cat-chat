@@ -1331,6 +1331,8 @@ class JobRegistry:
         # 每个镜头「丢失后重提交」的次数，持久化在 checkpoint，重启不会把预算清零。
         max_resubmit = max(0, int(spec.params.get("max_resubmit", 1) or 0))
         deadline = time.monotonic() + float(spec.params.get("wait_timeout", 7200) or 7200)
+        from naiba.crew.artifacts import lookup as crew_output_scope
+        scope = crew_output_scope(self.app.storage,spec.parent_job_id,spec.conversation_id)
         while len(done_indexes) < total:
             if cancel.is_set():
                 self._finish(job_id, "cancelled", error="用户取消",
@@ -1346,6 +1348,11 @@ class JobRegistry:
                 if index in done_indexes:
                     continue
                 ok, files, reason = self._comfyui_history_once(comfy_url, prompt_id)
+                if ok and scope:
+                    try:
+                        files = [scope.fetch_comfy(comfy_url,url) for url in files]
+                    except (OSError,ValueError,KeyError) as exc:
+                        ok, reason = False, f'ERROR:协作产物下载失败：{exc}'
                 if ok:
                     completed.append({"index": index, "prompt_id": prompt_id, "files": files})
                     done_indexes.add(index)

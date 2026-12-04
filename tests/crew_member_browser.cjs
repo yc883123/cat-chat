@@ -1,0 +1,112 @@
+// Run against the isolated two-member CrewWireTests fixture, with its loopback model.
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+(async () => {
+  const [base, output] = process.argv.slice(2);
+  if (!base || !output) throw Error('Pass the isolated fixture base URL and screenshot directory');
+  fs.mkdirSync(output,{recursive:true});
+  const browser = await chromium.launch({channel:'msedge',headless:true});
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    await page.addInitScript(() => localStorage.setItem('naibaOnboardingDismissed','1'));
+    const errors=[];page.on('pageerror', e=>errors.push(e.message));
+    await page.goto(base);
+    await page.locator('#openSuperAgent').click();
+    await page.locator('#crewTab').click();
+    await page.locator('[data-edit]').click();
+    const permission = page.getByRole('combobox',{name:'导演 权限'});
+    const effort = page.getByRole('combobox',{name:'导演 思考强度'});
+    await permission.selectOption('full'); await effort.selectOption('high');
+    const writerPermission = page.getByRole('combobox',{name:'提示词师 权限'});
+    const writerEffort = page.getByRole('combobox',{name:'提示词师 思考强度'});
+    await writerPermission.selectOption('auto'); await writerEffort.selectOption('low');
+    for (const width of [1440,375]) {
+      await page.setViewportSize({width,height:900});
+      for (const field of [permission,effort]) {
+        await field.scrollIntoViewIfNeeded(); const box = await field.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width + 1);
+      }
+      await page.screenshot({path:path.join(output,`member-policy-${width}.png`)});
+    }
+    const saved = page.waitForResponse(r=>r.request().method()==='PATCH' && r.url().includes('/api/crews/'));
+    await page.locator('[data-save]').click(); const response = await saved;
+    assert.equal(response.status(),200,await response.text()); await page.locator('[data-edit]').click();
+    await permission.waitFor(); assert.equal(await permission.inputValue(),'full'); assert.equal(await effort.inputValue(),'high');
+    assert.equal(await writerPermission.inputValue(),'auto'); assert.equal(await writerEffort.inputValue(),'low');
+    await page.locator('[data-cancel]').click(); await page.setViewportSize({width:1440,height:900});
+    await page.locator('#crewInput').fill('导演，请记下灯塔分镜的拍摄要求。');
+    await page.locator('#crewBody [data-send]').click();
+    await page.locator('#crewLog .message-row.user').waitFor();
+    await page.locator('#crewLog .message-row.assistant .answer-content').first().waitFor();
+    const image=page.locator('#crewLog img[data-large-url]').first();
+    await image.waitFor({timeout:20000});
+    await page.locator('#crewArtifacts a').filter({hasText:'灯塔分镜.png'}).first().waitFor();
+    await image.click();await page.locator('#imageLightbox:not([hidden])').waitFor();
+    await page.locator('#imageLightboxClose').click();
+    await page.screenshot({path:path.join(output,'group-chat.png')});
+    await page.locator('[data-filter="director"]').click();
+    const frame=page.frameLocator('iframe[title="导演的对话"]');
+    await page.locator('iframe[title="导演的对话"][data-ready]').waitFor({timeout:15000});
+    assert.equal(await frame.locator('#agentSelect').isEnabled(),false);
+    for (const id of ['#permissionModeButton','#deepReasoningButton']) assert.equal(await frame.locator(id).isVisible(),false);
+    await frame.locator('#attachButton').click();
+    assert.equal(await frame.locator('[data-attach-kind="goal"]').count(),0);
+    await frame.locator('#messageInput').click();
+    const posted=page.waitForRequest(req=>req.url().endsWith('/api/chat') && req.method()==='POST');
+    await frame.locator('#messageInput').fill('确认一下这一版镜头要求。');
+    await frame.locator('#sendButton').click();
+    const payload=(await posted).postDataJSON();
+    assert.equal(payload.conversation_id,await page.locator('iframe[title="导演的对话"]').getAttribute('data-member-conversation'));
+    assert.equal(payload.model_key,'online:director');
+    await frame.locator('#messages .message-row.assistant .answer-content').filter({hasText:'收到'}).first().waitFor({timeout:15000});
+    await frame.locator('#messages .message-row.assistant[data-message-id]:not([data-message-id=""])').nth(1).waitFor();
+    await page.screenshot({path:path.join(output,'member-chat.png')});
+    await page.setViewportSize({width:375,height:812});
+    const composer = await frame.locator('#messageInput').boundingBox();
+    assert.ok(composer && composer.x >= 0 && composer.x + composer.width <= 376 && composer.y + composer.height <= 813);
+    await page.screenshot({path:path.join(output,'member-chat-mobile.png')});
+    await page.locator('[data-filter=""]').click();
+    await page.locator('#crewActions [data-side]').click();
+    await page.locator('#crewSide #crewArtifacts a').first().waitFor();
+    await page.locator('#crewSide [data-side]').click();
+    await page.screenshot({path:path.join(output,'group-chat-mobile.png')});
+    await page.locator('[data-filter="director"]').click();
+    await page.setViewportSize({width:1440,height:900});
+    await frame.locator('#messageInput').fill('导演草稿');
+    await page.locator('[data-filter="writer"]').click();
+    const writer=page.frameLocator('iframe[title="提示词师的对话"]');
+    await page.locator('iframe[title="提示词师的对话"][data-ready]').waitFor();assert.equal(await writer.locator('#messageInput').inputValue(),'');
+    await page.locator('[data-filter="director"]').click();assert.equal(await frame.locator('#messageInput').inputValue(),'导演草稿');
+    await page.locator('[data-filter=""]').click();assert.equal(await page.locator('#crewInput').isVisible(),true);
+    await page.locator('[data-filter="director"]').click();
+    await frame.locator('#messageInput').fill('');
+    await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+    for (const [role, expected] of [['user','确认一下这一版镜头要求。'],['assistant',null]]) {
+      const row=frame.locator(`#messages .message-row.${role}`).last();
+      assert.deepEqual(await row.locator('.message-actions button').allTextContents(),['复制']);
+      const text=expected ?? (await row.locator('.answer-content').textContent()).trim();
+      await row.locator('[data-copy-message]').click();
+      assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),text);
+    }
+    await frame.locator('#messageInput').fill('queue-browser-hold');
+    await frame.locator('#sendButton').click();
+    await frame.locator('#sendButton.is-stop').waitFor();
+    await frame.locator('#messageInput').fill('刷新后仍在队列');
+    const admitted = page.waitForResponse(r=>r.url().endsWith('/api/chat') && r.status()===202);
+    await frame.locator('#sendButton[title="加入成员队列"]').click();
+    assert.ok((await (await admitted).json()).member_queue_id);
+    await page.locator('#crewQueueDetails summary').click();
+    await page.locator('#crewQueueDetails li').filter({hasText:'刷新后仍在队列'}).waitFor();
+    await page.reload();
+    if (!await page.locator('#crewTab').isVisible()) await page.locator('#openSuperAgent').click();
+    await page.locator('#crewTab').click();
+    await page.locator('#crewQueueDetails summary').click();
+    await page.locator('#crewQueueDetails li').filter({hasText:'刷新后仍在队列'}).waitFor();
+    await page.locator('[data-filter="director"]').click();
+    await frame.locator('#sendButton.is-stop').click();
+    await page.locator('#crewQueueDetails').waitFor({state:'hidden'});
+    assert.deepEqual(errors,[]); console.log('PASS queued send, reload and drain; group and member chat, bound ordinary send, hidden GOAL, draft isolation, copy-only message actions');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

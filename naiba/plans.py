@@ -200,7 +200,8 @@ class CraftToolExecutor:
         active_skills: list[dict[str, Any]],
         run_context: dict[str, Any] | None = None,
     ) -> tuple[bool, str]:
-        if tool in {"write_file", "edit_file"} and getattr(self._inner, "permission_mode", "confirm") != "deny":
+        if (tool in {"write_file", "edit_file"} and not (run_context or {}).get('crew_ask_before_execute')
+                and getattr(self._inner, "permission_mode", "confirm") != "deny"):
             # 与引擎判定同源：工作区取当前 Run（run_context.workspace_dir → executor.workspace），
             # 包装层不得自行使用装配期工作区，否则同一路径在两层会得到不同结论。
             workspace = self._inner.workspace_for_run(run_context)

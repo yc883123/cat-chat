@@ -78,13 +78,15 @@ class JobMediaWriter:
             if message is None:
                 logger.info("Job 产物无处挂载（未找到对应助手消息）：job=%s run=%s", job_id, parent_id)
                 return None
+            from naiba.crew.artifacts import lookup as crew_output_scope
+            scope = crew_output_scope(self._storage,parent_id,conversation_id)
             collected = self._collector.collect(
                 {
                     "tool": f"job:{kind}",
                     "result": json.dumps(result, ensure_ascii=False),
                     "success": True,
                 },
-                declaration,
+                declaration, **({'crew_artifacts':scope} if scope else {}),
             )
             media = collected.get("media") or []
             if not media:

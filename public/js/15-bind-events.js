@@ -2,7 +2,7 @@
 // 15-bind-events.js —— 拆分自 public/app.js 第 6658-7653 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, $$, api, applyModelSkinFor, applyChatBackground, CHAT_BACKGROUND_FORMATS, CHAT_BACKGROUND_MIN_CROP, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundFillCrop, clampChatBackgroundCrop, clampChatBackgroundOpacity, clearChatBackgroundSetting, contextMenuPreviousFocus, copyText, draggedFileCache, editableElement, ensureContextMenu, escapeHtml, hideTextContextMenu, isCoarsePointer, onChatBackgroundMissingChange, setAppView, triggerDownload, previewAppearancePatch, probeChatBackgroundImageAspect, refreshChatBackgroundGeometry, restoreTopbarCompact, runTextContextAction, saveAppearance, saveChatBackground, setClipboardPasteDriver, setAppViewLeaveChat, setTopbarCompact, showTextContextMenu, state, toast, topLayerContainer, watchTopbarWidth } from "./01-core.js";
+import { $, $$, api, setMemberRevisionDraft, applyModelSkinFor, applyChatBackground, CHAT_BACKGROUND_FORMATS, CHAT_BACKGROUND_MIN_CROP, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundFillCrop, clampChatBackgroundCrop, clampChatBackgroundOpacity, clearChatBackgroundSetting, contextMenuPreviousFocus, copyText, draggedFileCache, editableElement, ensureContextMenu, escapeHtml, hideTextContextMenu, isCoarsePointer, onChatBackgroundMissingChange, setAppView, triggerDownload, previewAppearancePatch, probeChatBackgroundImageAspect, refreshChatBackgroundGeometry, restoreTopbarCompact, runTextContextAction, saveAppearance, saveChatBackground, setClipboardPasteDriver, setAppViewLeaveChat, setTopbarCompact, showTextContextMenu, state, toast, topLayerContainer, watchTopbarWidth } from "./01-core.js";
 import { closeContextUsagePopover, closeImageLightbox, continueAfterContextWarning, ensureImageContextMenu, fileUrl, handleImageLightboxKey, hideFileActionMenu, hideImageContextMenu, initImageLightboxInteractions, isPywebview, openImageLightbox, positionContextUsagePopover, renderContextUsage, resetContextWarningResume, runImageContextAction, saveLocalFile, showFileActionMenu, showImageContextMenu, stepImageLightbox, toggleContextUsagePopover, updateContextComposerLock, updateSendButtonState } from "./03-media.js";
 import { branchMessage, cancelActiveEdit, cancelCompaction, cancelSessionStart, confirmActiveEdit, deleteMessageFlow, fillContextResetSeed, initTurnRail, isNearBottom, jobWaitAction, regenerateMessage, setStickToBottom, startEditMessage, startNewSession, undoLastDelete } from "./04-messages.js";
 import { authenticate, enableLanAccess, initialize } from "./05-bootstrap.js";
@@ -38,6 +38,7 @@ import { bindSuperAgentEvents, closeSuperAgentView, openSuperAgentView } from ".
 import { bindOnebotSettingsEvents, openOnebotSettings, closeOnebotSettings } from "./30-onebot-settings.js";
 import { bindChatStatusEvents, closeChatStatusPopover } from "./32-chat-status.js";
 import { bindGenuiObserver } from "./33-genui.js";
+import { bindCrewChat } from "./35-crew-chat.js";
 // 工作台（Studio）import 同样追加在末尾（_studio_plan_v2.md P4.1）。
 // ---- 聊天背景图（外观页） ----
 // 上传走同一个 /api/uploads（落盘 data/uploads/<日期>/，返回绝对路径），但**不进入
@@ -899,7 +900,7 @@ function showAttachMenu(trigger) {
   menu.innerHTML = (isCoarsePointer()
     ? '<button type="button" role="menuitem" data-attach-kind="media">照片 / 视频</button><button type="button" role="menuitem" data-attach-kind="file">文件（PDF / Word / 文本…）</button>'
     : '<button type="button" role="menuitem" data-attach-kind="">附件</button>')
-    + `<button type="button" role="menuitem" data-attach-kind="goal" ${goalBlocksChat() || state.chatBusy || state.chatRunId || state.abortController || state.editingMessageId ? 'disabled' : ''}>GOAL</button>`;
+    + (state.memberConversationId ? '' : `<button type="button" role="menuitem" data-attach-kind="goal" ${goalBlocksChat() || state.chatBusy || state.chatRunId || state.abortController || state.editingMessageId ? 'disabled' : ''}>GOAL</button>`);
   menu.hidden = false;
   trigger.setAttribute('aria-expanded', 'true');
   const box = trigger.getBoundingClientRect();
@@ -984,6 +985,7 @@ export function bindEvents() {
     if (goalBlocksChat()) { hideAttachMenu(); hideSkillPopup(); hideFilePopup(); }
   });
   document.addEventListener('visibilitychange', () => { void refreshGoal(); });
+  $('#exitMemberRevision')?.addEventListener('click', () => setMemberRevisionDraft(''));
   $('#exitGoalDraft')?.addEventListener('click', () => {
     if (setGoalDraftMode(false)) $('#messageInput')?.focus();
   });
@@ -1611,6 +1613,7 @@ export function bindEvents() {
     // GOAL 活跃时输入交给目标（sendChatMessage 内按目标状态路由或给出原因）；
     // 目标状态尚未确认/写入中也不再误判成「停止目标」。
     if (!goalDraftEnabled() && (goalInputGoal() || goalBlocksChat())) { void sendMessage(); return; }
+    if (state.memberConversationId && $('#sendButton').dataset.sendMode === 'member-queue') { void sendMessage(); return; }
     if (state.chatRunId || state.abortController) cancelCurrentRun();
     else sendMessage();
   });
@@ -1676,7 +1679,8 @@ export function bindEvents() {
       if (state.chatRunId || state.abortController) {
         // 运行中回车 = 入队插话（Ctrl/Cmd+回车 = 把队列里所有待引导项一次放行）。
         // 刻意不再是「回复进行中，请等待完成」——运行中打字本来就是合法输入通道。
-        if (event.ctrlKey || event.metaKey) void guideAllInterjections();
+        if (state.memberConversationId && !event.ctrlKey && !event.metaKey) void sendMessage();
+        else if (event.ctrlKey || event.metaKey) void guideAllInterjections();
         else void sendRunInterjection();
       } else {
         sendMessage();
@@ -1949,12 +1953,34 @@ export function bindEvents() {
       }
       return;
     }
+    const handoffCopy = event.target.closest('[data-copy-handoff]');
+    if (handoffCopy) {
+      try {
+        await copyText(handoffCopy.dataset.copyHandoff || '');
+        toast('已复制正文');
+      } catch (error) {
+        toast(`复制失败：${error.message}`);
+      }
+      return;
+    }
+    const handoffPaths = event.target.closest('[data-copy-handoff-paths]');
+    if (handoffPaths) {
+      try {
+        await copyText(handoffPaths.dataset.copyHandoffPaths || '');
+        toast('已复制路径');
+      } catch (error) {
+        toast(`复制失败：${error.message}`);
+      }
+      return;
+    }
     const copyButton = event.target.closest('[data-copy-message]');
     if (copyButton) {
-      const text = copyButton.closest('.message-body').querySelector('.answer-content')?.textContent || '';
+      const row = copyButton.closest('.message-row');
+      const userText = row?.__copyText;
+      const text = userText ?? row?.querySelector('.answer-content')?.textContent ?? '';
       try {
         await copyText(text.trim());
-        toast('已复制回复');
+        toast(userText != null ? '已复制消息' : '已复制回复');
       } catch (error) {
         toast(`复制失败：${error.message}`);
       }
@@ -3531,7 +3557,9 @@ function applySettingsSearch(query) {
 }
 
 bindEvents();
-initialize();
+if (state.memberConversationId) {
+  initialize().catch(error => window.frameElement?.dispatchEvent(new CustomEvent('member-chat-error', {detail:error.message})));
+} else initialize();
 // 首屏输入框为空：发送按钮从加载起就是灰暗的不可发送态。
 updateSendButtonState();
 restoreLeftSidebarCollapse();
@@ -3548,6 +3576,7 @@ void restoreAuxChats();
 bindStudioEvents();
 // 任务总管：独立只读视图，不接管旧任务面板或工作台模块。
 bindSuperAgentEvents();
+bindCrewChat();
 // 打标器（工作台第二个功能页）：事件接线（与 Studio 同一个组合根）。
 bindLabelerEvents();
 // 造梦机（工作台第三个功能页）：事件接线（与 Studio 同一个组合根）。

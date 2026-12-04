@@ -26,6 +26,7 @@ MESSAGE_METADATA_KEYS: tuple[str, ...] = (
     "plan_step_title",
     "aborted",
     "partial",
+    "member_input_yielded",
     "error",
     # 本轮答复截断自述（{"finish_reason","truncated","continued"}）：非空即表示
     # 模型输出可能不完整，前端据此在正文末尾渲染提示行。
@@ -91,6 +92,7 @@ class MetadataKeys:
     PLAN_STEP_TITLE = "plan_step_title"
     ABORTED = "aborted"
     PARTIAL = "partial"
+    MEMBER_INPUT_YIELDED = "member_input_yielded"
     ERROR = "error"
     # 本轮答复截断自述（{"finish_reason","truncated","continued"}）：模型输出被
     # 输出上限截断、或流在没有终止原因的情况下带着"明显未说完"的正文结束时写入。

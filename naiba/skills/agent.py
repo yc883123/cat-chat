@@ -732,7 +732,9 @@ class SkillAgent:
             else None
         )
         try:
-            collected = collector.collect(run, declaration, intent=intent, scope_dirs=scope_dirs)
+            scope = (run_context or {}).get('crew_artifacts')
+            extra = {'crew_artifacts':scope} if scope else {}
+            collected = collector.collect(run, declaration, intent=intent, scope_dirs=scope_dirs, **extra)
         except Exception as exc:  # noqa: BLE001 - 采集失败必须记录且不阻断工具结果
             logger.exception("媒体采集失败（工具结果仍照常展示）：tool=%s error=%s", tool, exc)
             return
@@ -1351,6 +1353,10 @@ class SkillAgent:
                 publish_trace(run_context, messages, trace_start)
             if cancel_event and cancel_event.is_set():
                 abort_run()
+            member_pending = (run_context or {}).get('member_input_pending')
+            if callable(member_pending) and member_pending():
+                run_context['member_input_yielded'] = True
+                return '本轮已保存，先处理你刚发来的新指令。', runs, reasonings, self._summarize_usage(usages)
             if goal_cycle is not None and goal_cycle.boundary(messages, step, step_limit):
                 return "本轮已保存，目标将按当前状态继续。", runs, reasonings, self._summarize_usage(usages)
             if step_limit and step >= step_limit:
@@ -1762,6 +1768,9 @@ class SkillAgent:
                             _call_context(run_context, event, call_index),
                             call_source,
                         )
+                    scope = (run_context or {}).get('crew_artifacts')
+                    if success and scope and tool in ('write_file','edit_file','write','edit'):
+                        scope.record(arguments['path'])
                     # 宿主控制槽（按调用序号隔离、消费即清除）：工具写入的是结构化结果类型，
                     # 不从 result 正文推断，也不接受模型自报字段。
                     call_slot: dict[str, Any] = {}
@@ -2027,6 +2036,12 @@ class SkillAgent:
             return False, f"Agent 设置已禁用工具：{tool}"
         event({"type": "tool_started", "tool": tool})  # noqa: event-internal
 
+        scope = (run_context or {}).get('crew_artifacts')
+        if scope and tool in ('write_file','edit_file','write','edit'):
+            try:
+                arguments['path'] = str(scope.target(arguments.get('path')))
+            except (OSError,ValueError) as exc:
+                return False, str(exc)
         guard = (run_context or {}).get("execution_guard")
         if callable(guard):
             denial = str(guard() or "")

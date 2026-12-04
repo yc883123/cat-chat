@@ -134,7 +134,7 @@ class CustomReplyWiringTests(unittest.TestCase):
     def test_malformed_choice_recovery_is_scoped_and_keeps_draft(self):
         events = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
         messages = (ROOT / "public/js/04-messages.js").read_text(encoding="utf-8")
-        self.assertIn("row.dataset.conversationId = String(auxConversationId || state.conversationId || '')", messages)
+        self.assertIn("row.dataset.conversationId = crewAuthor ? '' : String(auxConversationId || state.conversationId || '')", messages)
         self.assertIn("conversationId !== String(state.conversationId || '')", events)
         self.assertIn("conversationId !== String(state.messagesConversationId || '')", events)
         self.assertIn("state.abortController || state.editingMessageId", events)
@@ -288,7 +288,7 @@ class ChoicePanelLockAndIsolationTests(unittest.TestCase):
     def test_choice_and_composer_locks_do_not_use_goal_blocks_chat_for_input(self):
         media = (ROOT / "public/js/03-media.js").read_text(encoding="utf-8")
         self.assertIn("const goalAccepts = Boolean(goalInputGoal()) && !goalInputLocked();", media)
-        self.assertIn("const stop = busy && !goalActive && !goalDraft && !goalHold && !goalUnknown;", media)
+        self.assertIn("const stop = busy && !memberSend && !goalActive && !goalDraft && !goalHold && !goalUnknown;", media)
         self.assertIn("input.disabled = atCeiling;", media)
         self.assertNotIn("input.disabled = atCeiling || goalLocked;", media)
 

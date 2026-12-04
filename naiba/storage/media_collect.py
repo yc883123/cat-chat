@@ -105,6 +105,7 @@ class MediaCollector:
         *,
         intent: bool = False,
         scope_dirs: list[Path] | None = None,
+        crew_artifacts: Any = None,
     ) -> dict[str, Any]:
         """从一次工具调用的原始 run 提取媒体。
 
@@ -152,16 +153,20 @@ class MediaCollector:
         kept, truncated = truncate_by_kind(deduped)
         data_dir = Path(self._config.resolve_data_dir()).resolve()
         imaging = dict((self._config.data or {}).get("imaging") or {})
+        # Read/display tools may return input images. Only producer receipts can publish new files.
+        tool = str(run.get('tool') or '')
+        produced = tool in {'pwsh','run_skill_script','vision_image_ops','pdf_render_pages','pdf_zoom_region',
+                            'extract_frames','dream_task_status','dream_task_wait'} or tool.startswith('job:')
         records = [
             record
             for candidate in kept
-            if (record := self._materialize(candidate, data_dir, imaging)) is not None
+            if (record := self._materialize(candidate, data_dir, imaging, crew_artifacts=crew_artifacts, produced=produced)) is not None
         ]
         return {"media": _dedupe_records(records), "truncated": truncated}
 
     # ---- 落盘：把候选变成"可服务、可展示"的记录 ----
     def _materialize(
-        self, candidate: dict[str, str], data_dir: Path, imaging: dict[str, Any]
+        self, candidate: dict[str, str], data_dir: Path, imaging: dict[str, Any], *, crew_artifacts: Any = None, produced: bool = False
     ) -> dict[str, Any] | None:
         source = str(candidate.get("source") or "")
         kind = media_kind_of(source) or media_kind_of(candidate.get("name"))
@@ -181,6 +186,19 @@ class MediaCollector:
             or "生成结果"
         )
         thumb_path = str(candidate.get("thumb_path") or "")
+        if crew_artifacts and is_local_file:
+            path = local_path.resolve()
+            if path.is_relative_to(crew_artifacts.directory):
+                crew_artifacts.record(path,name)
+                return {'kind':kind,'name':name,'source':str(path),'thumb_path':str(path)}
+            from naiba.crew.artifacts import ROOT
+            if path.is_relative_to(Path(crew_artifacts.workspace) / ROOT):
+                return None  # A path to another task is not evidence of ownership.
+            if produced and not path.is_relative_to(data_dir/'uploads') and (
+                    path.is_relative_to(crew_artifacts.workspace) or path.is_relative_to(data_dir)):
+                with path.open('rb') as stream:
+                    source = crew_artifacts.store_stream(stream,name)
+                return {'kind':kind,'name':name,'source':source,'thumb_path':source}
         is_local_comfy = (
             parsed.scheme in {"http", "https"}
             and parsed.hostname in {"127.0.0.1", "localhost"}

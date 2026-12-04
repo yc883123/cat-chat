@@ -3,7 +3,7 @@
 // ============================================================
 
 import { $, api, escapeHtml, saveSidebarPrefs, state, toast } from "./01-core.js";
-import { renderMessages, revealMessage } from "./04-messages.js";
+import { renderMessages, renderMemberQueue, revealMessage } from "./04-messages.js";
 import { activeTaskStatuses, loadTasks, renderPermissionModeSwitch, taskDisplayTitle, taskKindLabel, taskStatusLabel } from "./06-tasks-plans.js";
 import { applyConversationAgent, applyConversationModel, closeAgentAbilityPopover, conversationModelGeneration, mergeConversationModelSelection, pendingConversationModelSave, resolveNewConversationModel } from "./07-models-agents.js";
 import { readAsDataUrl } from "./10-upload.js";
@@ -28,6 +28,7 @@ export function isConversationOpenCurrent(generation, id = null) {
 }
 
 export async function loadConversations() {
+  if (state.memberConversationId) return; // Run completion reloads the bound detail separately.
   const generation = conversationOpenGeneration();
   const modelGenerations = new Map(state.conversations.map(item => [item.id, conversationModelGeneration(item.id)]));
   const result = await api('/api/conversations');
@@ -559,6 +560,13 @@ export function sidebarScrollForActive(rows, offsets, currentScrollTop, viewHeig
 export function renderComposerWorkspace() {
   const select = $('#composerWorkspaceSelect');
   if (!select) return;
+  if (state.memberConversationId) {
+    const dir = state.bootstrap?.resolved_workspace_dir || state.bootstrap?.settings?.workspace_dir || '';
+    select.innerHTML = '<option value="">默认工作区</option>';
+    select.disabled = true;
+    select.title = dir ? `默认工作区：${dir}` : '默认工作区';
+    return;
+  }
   const current = state.conversations.find((c) => c.id === state.conversationId);
   const currentGroup = current ? (current.workspace_group || '').trim() : '';
   const workspaces = Array.isArray(state.workspaces) ? state.workspaces : [];
@@ -1367,6 +1375,7 @@ export async function deleteWorkspace(name) {
 }
 
 export async function createConversation(workspaceGroup = '', workspaceDir = '', prefillSkills = false) {
+  if (state.memberConversationId) return false;
   const generation = beginConversationNavigation('__new__');
   detachRunSubscription();
   hideChoiceButtons();
@@ -1436,6 +1445,7 @@ export async function createConversation(workspaceGroup = '', workspaceDir = '',
 
 export async function openConversation(id, { expectedGeneration = null, recoverRun = true } = {}) {
   if (expectedGeneration !== null && !isConversationOpenCurrent(expectedGeneration)) return false;
+  if (state.memberConversationId && id !== state.memberConversationId) return false;
   const generation = beginConversationNavigation(id);
   if (id !== state.conversationId) {
     detachRunSubscription();
@@ -1463,6 +1473,12 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
       api(`/api/conversations/${id}`),
       api(`/api/conversations/${id}/first_turn`).catch(() => null),
     ]);
+    if (state.memberConversationId && (conversation.id !== id || conversation.conv_kind !== 'crew_member')) {
+      throw new Error('成员会话归属不匹配');
+    }
+    if (!state.memberConversationId && conversation.conv_kind === 'crew_member') {
+      throw new Error('请从协作对话的成员页打开');
+    }
     conversation = mergeConversationModelSelection(conversation, modelGeneration);
   } catch (error) {
     if (!isConversationOpenCurrent(generation)) return false;
@@ -1476,7 +1492,9 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
     hideChoiceButtons();
   }
   state.conversationId = id;
-  if (conversation.workspace_dir) {
+  if (state.memberConversationId) {
+    state.workspaceDir = state.bootstrap?.resolved_workspace_dir || '';
+  } else if (conversation.workspace_dir) {
     state.workspaceDir = conversation.workspace_dir;
   }
   const index = state.conversations.findIndex((item) => item.id === id);
@@ -1505,6 +1523,7 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
   applyConversationModel(conversation);
   applyConversationAgent(conversation);
   renderMessages(conversation.messages || []);
+  if (state.memberConversationId) renderMemberQueue(conversation.member_queue || []);
   renderPermissionModeSwitch();
   // 联网搜索开关由对话数据库字段恢复，不依赖当前浏览器。
   state.webSearchEnabled = Boolean(Number(conversation.web_search_enabled || 0));
@@ -1523,18 +1542,21 @@ export function conversationSnapshot(conversation) {
   const last = messages.at(-1);
   const todos = Array.isArray(conversation?.todos) ? conversation.todos : [];
   const todoKey = todos.map((item) => `${item?.status || ''}:${item?.content || ''}`).join(',');
-  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey].join('|');
+  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey, JSON.stringify(conversation?.member_queue || [])].join('|');
 }
 
 export async function syncCurrentConversation() {
-  if (state.syncInFlight || !state.conversationId || state.abortController) return;
-  if (document.visibilityState === 'hidden') return;
+  if (state.syncInFlight || !state.conversationId || (state.abortController && !state.memberConversationId)) return;
+  if (document.visibilityState === 'hidden' || window.frameElement?.hidden) return;
   state.syncInFlight = true;
   const id = state.conversationId;
   const generation = conversationOpenGeneration();
   try {
-    const conversation = await api(`/api/conversations/${id}`);
-    if (!isConversationOpenCurrent(generation, id) || state.abortController) return;
+    const inboxOnly = Boolean(state.memberConversationId && state.abortController);
+    const conversation = await api(`/api/conversations/${id}${inboxOnly ? '?member_queue_only=1' : ''}`);
+    if (!isConversationOpenCurrent(generation, id)) return;
+    if (inboxOnly) { renderMemberQueue(conversation.member_queue || []); return; }
+    if (state.abortController) return;
     const snapshot = conversationSnapshot(conversation);
     if (snapshot === state.conversationSnapshot) return;
     const index = state.conversations.findIndex((item) => item.id === id);
@@ -1544,6 +1566,7 @@ export async function syncCurrentConversation() {
     state.conversationTodos[id] = Array.isArray(conversation.todos) ? conversation.todos : [];
     renderSidebar();
     renderMessages(conversation.messages || []);
+    if (state.memberConversationId) renderMemberQueue(conversation.member_queue || []);
     renderPermissionModeSwitch();
     state.webSearchEnabled = Boolean(Number(conversation.web_search_enabled || 0));
     state.deepReasoningEnabled = Boolean(Number(conversation.deep_reasoning_enabled || 0));

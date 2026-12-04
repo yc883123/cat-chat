@@ -94,8 +94,9 @@ def _conv_touched_files(conversation: dict[str, Any] | None) -> list[str]:
 
 
 def _conv_workspace_root(conversation: dict[str, Any] | None, config: Any) -> Path | None:
-    """会话生效的工作区根：优先会话 workspace_dir，否则配置默认工作区。"""
-    raw = str((conversation or {}).get("workspace_dir") or "").strip()
+    """成员会话使用配置默认工作区；其他会话优先使用自己绑定的目录。"""
+    conv = conversation or {}
+    raw = '' if conv.get('conv_kind') == 'crew_member' else str(conv.get('workspace_dir') or '').strip()
     try:
         return config.resolve_workspace_dir(raw or None).resolve()
     except (OSError, ValueError):

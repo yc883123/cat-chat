@@ -1778,6 +1778,10 @@ export function applyConversationModel(conversation) {
     select.prepend(missing);
   }
   select.value = target;
+  if (state.memberConversationId) {
+    select.disabled = true;
+    $('#composerModelSelect').disabled = true;
+  }
   select.title = target && !profiles.some(p => p.model_key === target) ? '历史 API 已失效，请重新选择' : '当前会话的 API';
   updateUnloadModelButton();
   renderKvmemControl();
@@ -1812,7 +1816,7 @@ export function applyConversationAgent(conversation) {
   const agents = state.bootstrap?.agents || [];
   const agentId = String(conversation?.agent_id || '');
   let agent = agents.find((a) => String(a.id) === agentId);
-  const locked = Boolean(conversation?.enabled_tool_ids && conversation.enabled_tool_ids.length);
+  const locked = Boolean(state.memberConversationId) || Boolean(conversation?.enabled_tool_ids && conversation.enabled_tool_ids.length);
   if (agent && [...select.options].some((o) => o.value === agent.id)) {
     select.value = agent.id;
   } else {
@@ -1825,7 +1829,7 @@ export function applyConversationAgent(conversation) {
     agent = agents.find((a) => String(a.id) === fallback) || agents[0] || null;
   }
   select.disabled = locked;
-  select.title = locked
+  select.title = state.memberConversationId ? 'Agent 由协作对话的成员设置绑定' : locked
     ? `当前会话已绑定 Agent「${agent?.name || ''}」并固化工具集，会话内不可切换。如需切换，请让 AI 总结当前对话，复制总结后新开对话。`
     : '选择该会话使用的 Agent（发送首条消息后固化，之后不可切换）。';
   renderSkills($('#skillSearch')?.value || '');

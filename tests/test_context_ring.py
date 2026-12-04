@@ -184,10 +184,11 @@ class ContextWarningTests(unittest.TestCase):
         self.assertIn("pendingContextWarning()", body, "发送前必须做阈值判定")
         self.assertIn("skipContextWarning", body, "「继续发送」要能跳过判定")
         self.assertIn("showContextWarning(", body)
-        # 判定必须在清空草稿之前，否则被拦下时输入框会被清空
+        # 判定必须在清空草稿之前，否则被拦下时输入框会被清空。
+        # 成员直聊分支（成员队列回执）在提醒之前就清自己的输入框；这里看主发送路径的最后一次清理。
         self.assertLess(
             body.index("pendingContextWarning()"),
-            body.index("input.value = ''"),
+            body.rindex("input.value = ''"),
             "判定要在清空输入框之前",
         )
         pending = _function_body(_read("03-media.js"), "export function pendingContextWarning")

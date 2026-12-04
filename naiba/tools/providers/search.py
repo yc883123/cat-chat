@@ -218,11 +218,20 @@ class SearchRecallProvider:
     """search/history 域：web_search + find_conversations / recall_history / read_conversation。"""
 
     def __init__(self, web_search: Any, storage: Any) -> None:
+        def history(name, handler, args, skills, ctx):
+            from naiba.storage.store import ChatStorage
+            if isinstance(storage, ChatStorage):
+                from naiba.crew.sessions import history_tool
+                result = history_tool(storage,name,args,ctx)
+                if result is not None:
+                    return result
+            return handler(storage,args,skills,ctx)
+
         self._handlers = {
             "web_search": lambda args, skills, ctx: _web_search_handler(web_search, args, skills, ctx),
-            "find_conversations": lambda args, skills, ctx: _find_conversations_handler(storage, args, skills, ctx),
-            "recall_history": lambda args, skills, ctx: _recall_history_handler(storage, args, skills, ctx),
-            "read_conversation": lambda args, skills, ctx: _read_conversation_handler(storage, args, skills, ctx),
+            "find_conversations": lambda a,s,c: history('find_conversations',_find_conversations_handler,a,s,c),
+            "recall_history": lambda a,s,c: history('recall_history',_recall_history_handler,a,s,c),
+            "read_conversation": lambda a,s,c: history('read_conversation',_read_conversation_handler,a,s,c),
         }
 
     def tools(self) -> list[ToolSpec]:

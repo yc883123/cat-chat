@@ -18,6 +18,120 @@ from typing import Any, Callable, Literal, NotRequired, Protocol, TypedDict, run
 
 import threading  # noqa: F401  (供 run_context 键类型引用；协议成员注解用)
 
+# Crew sessions retain full messages independently of finite SuperAgent threads.
+CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False}
+CREW_MEMBER_POLICY_DEFAULTS = {"permission_mode": "confirm", "reasoning_effort": "auto"}
+CREW_MEMBER_FIELDS = frozenset({"agent_id", "reports_to", "provider_id", "model_key", "model_name", *CREW_MEMBER_POLICY_DEFAULTS})
+
+
+CREW_MEMBER_QUEUE = "member_queue"
+CREW_HUMAN_EPOCH = "crew_human_epoch"
+CREW_INPUT_BASELINE = "crew_input_baseline"
+CREW_QUEUE_ID = "member_queue_id"
+CREW_HANDOFF_ACTIONS = frozenset({"assign", "deliver"})
+CREW_REVIEW_ACTIONS = frozenset({"accept", "return"})
+
+
+class CrewCallUsage(TypedDict):
+    calls: int
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class CrewRuntimeStatus(TypedDict):
+    status: str
+    active_member_ids: list[str]
+    queued_count: int
+    usage: CrewCallUsage
+    paused: NotRequired[bool]
+    active_root_id: NotRequired[str]
+    active_run_id: NotRequired[str]
+    run_confirmations: NotRequired[list[RunConfirmationSnapshot]]
+
+
+class CrewApproval(TypedDict):
+    id: str
+    card_message_id: str
+    root_message_id: str
+    member_id: str
+    tool_name: str
+    choice: NotRequired[str]
+    decided_at: NotRequired[int]
+    decided_by: NotRequired[str]
+    expires_at: int
+    job_id: NotRequired[str]
+    submitted_count: NotRequired[int]
+    source_message_id: str
+    status: str
+    summary: str
+    detail: str
+    choices: list[Literal['allow', 'trial', 'reject']]
+
+
+class CrewActivityIdentity(TypedDict, total=False):
+    name: str
+    avatar: str
+    reports_to: str
+    reports_to_name: str
+    recipient_names: dict[str, str]
+    provider_name: str
+    model_name: str
+
+
+class CrewActivityItem(TypedDict):
+    id: str
+    order: int
+    type: Literal['message', 'call']
+    revision: int
+    source_message_id: str
+    run_id: str
+    status: str
+    message_id: NotRequired[str]
+    created_at: NotRequired[int]
+    member_snapshot: NotRequired[CrewActivityIdentity]
+    tool_detail: NotRequired[str | None]
+    seq: NotRequired[int]
+    kind: NotRequired[str]
+    sender_id: NotRequired[str]
+    recipient_ids: NotRequired[list[str]]
+    content: NotRequired[str]
+    root_message_id: NotRequired[str]
+    snapshot_known: NotRequired[bool]
+    messages: NotRequired[list[dict[str, str]] | None]
+    attachments: list[dict[str, str]] | None
+    output: NotRequired[str | None]
+    error: NotRequired[str | None]
+    usage: NotRequired[dict[str, int | None]]
+    action: NotRequired[dict | None]
+    history_result: NotRequired[dict | None]
+
+
+class CrewActivityPage(TypedDict):
+    crew_id: str
+    member_id: str
+    items: list[CrewActivityItem]
+    next_cursor: str
+    has_more: bool
+
+
+class CrewMessage(TypedDict):
+    native_message: NotRequired[dict[str, Any]]
+    id: str
+    crew_id: str
+    seq: int
+    revision: int
+    kind: str
+    sender_id: str
+    recipient_ids: list[str]
+    content: str
+    attachments: list[dict[str, Any]]
+    member_snapshot: dict[str, Any]
+    metadata: dict[str, Any]
+    source_message_id: str
+    run_id: str
+    created_at: int
+
+
 # 提词库 module 枚举；prose 为小说写作，区别于影视剧本 script 与工作台 writer 任务域。
 STUDIO_CATALOG_MODULES = frozenset({"vs", "h3", "vi", "ec", "global", "script", "prose", "game", "style"})
 
@@ -614,7 +728,8 @@ RUN_CONTEXT_KEYS: tuple[str, ...] = (
     "run_id", "job_id", "conversation_id", "owner_session_id", "parent_job_id",
     "depth", "allowed_tools", "skill_policy", "job_registry", "executor",
     "cancel_event", "vision_budget", "interaction_mode", "routing_message",
-    "execution_guard", "execution_outcome",
+    "execution_guard", "execution_outcome", "crew_ask_before_execute", "crew_artifacts",
+    "member_input_pending", "member_input_yielded",
     "pull_interjections", "mark_interjections_consumed",
     "mcp_active", "trace_messages", "plan_exit_content", "plan_step_title",
     "model_has_vision", "tool_defs", "workspace_dir", "media_intent",
@@ -686,6 +801,8 @@ def default_run_context() -> dict[str, Any]:
         "trace_checkpoint": None,
         "tool_loop_complete": None,
         "model_view_transform": None,
+        "member_input_pending": None,
+        "member_input_yielded": False,
         "goal_cycle": None,
         "goal_id": "",
         "context_estimate_pending": False,
@@ -698,6 +815,8 @@ def default_run_context() -> dict[str, Any]:
         "plan_step_title": "",
         "model_has_vision": False,
         "tool_defs": None,
+        "crew_ask_before_execute": False,
+        "crew_artifacts": None,
         "execution_guard": None,
         "execution_outcome": None,
         "workspace_dir": "",
@@ -855,6 +974,10 @@ class RunContext(TypedDict, total=False):
     job_registry: Any                # JobRegistry（后台 Job 工具用）
     executor: Any                    # ToolExecutor（工具执行与权限确认）
     cancel_event: Any                # threading.Event（取消信号）
+    crew_artifacts: Any  # Host-bound output scope. Never accepted from a tool or HTTP caller.
+    crew_ask_before_execute: bool
+    member_input_pending: Callable[[], bool] | None
+    member_input_yielded: bool
     execution_guard: Callable[[], str] | None
     execution_outcome: dict[str, Any] | None
     vision_budget: Any               # VisionBudget（本轮视觉预算）

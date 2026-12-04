@@ -21,6 +21,16 @@
   "test_conversation_inflight",
   "test_conversation_payload",
   "test_core_fsutil",
+  "test_crew_p1",
+  "test_crew_context",
+  "test_crew_member_activity",
+  "test_crew_member_runs",
+  "test_crew_member_revisions",
+  "test_crew_native_media_e2e",
+  "test_crew_runtime",
+  "test_crew_e2e",
+  "test_crew_approvals",
+  "test_crew_control",
   "test_file_action_bridge",
   "test_folder_index",
   "test_genui",
@@ -33,7 +43,9 @@
   "test_long_run_compaction_pressure",
   "test_gslh_presets",
   "test_moss_presets",
-  "test_creative_presets",
+  "test_creative_presets"
+ ],
+ [
   "test_http_disconnect",
   "test_interject_direct_send",
   "test_interjection_edit_actions",
@@ -61,9 +73,10 @@
   "test_studio_artifacts",
   "test_studio_result_tools",
   "test_studio_progress",
+  "test_crew_chat_frontend",
+  "test_crew_handoffs",
   "test_super_agent_frontend_guard",
   "test_super_agent_http",
-  "test_supervised_chat_recovery",
   "test_supervised_chat_source",
   "test_tool_design_fixes",
   "test_topbar",
@@ -292,5 +305,8 @@
   "test_writer_feedback_round3",
   "test_writer_outline_parts",
   "test_writer_pipeline_races"
+ ],
+ [
+  "test_supervised_chat_recovery"
  ]
 ]

@@ -155,11 +155,16 @@ async function runViewport(browser, viewport) {
     await assertComposer(page, { label: '工作台返回聊天' });
     await page.evaluate(async () => { await (await import('/js/28-super-agent.js')).openSuperAgentView(); });
     assert.equal(await page.locator('#superAgentView').isVisible(), true);
-    await page.locator('#superAgentCreate').click();
-    await page.locator('#superAgentLaunchDialog').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('#superAgentLaunchDialog').isVisible(), true);
-    assert.equal(await page.locator('#superAgentLaunchDialog [data-launch-domain]').count(), 5);
-    await page.locator('#superAgentLaunchDialog [data-launch-close]').first().click();
+    // 5.0.0 起任务总管临时只显示协作对话（CREW_ONLY），任务页的「新建任务」不可见；
+    // 启动台不属于输入区验收，隐藏时跳过；恢复任务页后这段会自动继续覆盖。
+    const crewOnly = await page.locator('#taskTab').evaluate((el) => el.hidden).catch(() => false);
+    if (!crewOnly) {
+      await page.locator('#superAgentCreate').click();
+      await page.locator('#superAgentLaunchDialog').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#superAgentLaunchDialog').isVisible(), true);
+      assert.equal(await page.locator('#superAgentLaunchDialog [data-launch-domain]').count(), 5);
+      await page.locator('#superAgentLaunchDialog [data-launch-close]').first().click();
+    }
     await page.evaluate(async () => { (await import('/js/28-super-agent.js')).closeSuperAgentView(); });
     await assertComposer(page, { label: '任务总管返回聊天' });
     await checkErrors();

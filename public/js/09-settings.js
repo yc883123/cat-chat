@@ -5687,7 +5687,9 @@ export function scheduleMcpPoll(delay = null) {
 // 替代原生 <select> 弹出框；底层仍以隐藏 <select> 作为唯一状态源。
 // ============================================================
 let modelPickerSession = null;
-let modelPickerBound = false;
+// var 而不是 let：15-bind-events 的顶层会在循环导入期间调用 bindModelPickerDialog，
+// 此时 09 还没执行到本行；var 已提升（undefined 可读），并在本行保留已绑定状态，避免 TDZ/重复绑定。
+var modelPickerBound = modelPickerBound === true;
 
 function modelSelectCatalog(select) {
   if (!select) return [];

@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw
 from naiba.app import NaibaChatApp
 from naiba.config import ConfigStore
 from naiba.core.history import encode_image_for_model
+from naiba.core.paths import resolved_path_key
 from naiba.http import AppHTTPServer, RequestHandler
 from naiba.paths import PathContext
 
@@ -257,8 +258,10 @@ class CrewNativeMediaTests(unittest.TestCase):
         listing = self.request(f'/api/crews/{self.cid}/artifacts')['items']
         artifact, = listing
         product = Path(media['source'])
-        self.assertEqual(product.parent, self.ref.parent/'work'/'协作产物'/self.cid/artifact['task_id'])
-        self.assertEqual((artifact['path'],artifact['name']), (str(product),OUTPUT))
+        self.assertEqual(resolved_path_key(product.parent),
+                         resolved_path_key(self.ref.parent/'work'/'协作产物'/self.cid/artifact['task_id']))
+        self.assertEqual((resolved_path_key(artifact['path']),artifact['name']),
+                         (resolved_path_key(product),OUTPUT))
         self.assertNotIn(str(self.ref),str(listing))
         self.assertEqual(self.request(f'/api/crews/{self.cid}/messages')['artifacts']['items'],listing)
         with urlopen(self.base+'/api/file?'+urlencode({'path':str(product)}), timeout=5) as r:

@@ -2,6 +2,7 @@
 import concurrent.futures
 import json
 from pathlib import Path
+import re
 import sys
 import unittest
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from naiba.crew.approvals import CrewApprovals
 from naiba.crew.runtime_member import MemberError
 from naiba.crew.service import CrewService
 from naiba.crew.store import CrewConflict
+from naiba.core.paths import resolved_path_key
 from naiba.jobs import JobRegistry
 from naiba.storage.crew_approvals import invalidate_approvals, job_owner
 from naiba.tools.executor import ToolExecutor
@@ -143,7 +145,10 @@ class ApprovalTests(unittest.TestCase):
             self.service.execute(cid,card['id'])
             dest = self.workspace/'协作产物'/cid/card['root_message_id']/'note.txt'
             self.assertEqual(dest.read_text(),'hello')
-            self.assertIn(str(dest), card['summary'])
+            # CI 临时目录可能是 8.3 短名（RUNNER~1），summary 里是长名；按同一路径键比较。
+            match = re.search(r'[A-Za-z]:\\[^\n（]+', card['summary'])
+            self.assertIsNotNone(match, card['summary'])
+            self.assertEqual(resolved_path_key(match.group(0)), resolved_path_key(dest))
         second = self.service.propose(*self.proposal(cid,'write_file',args))['approval']
         self.assertEqual(self.service.execute(cid,second['id'])['approval']['status'],'completed')
         self.assertEqual(file.read_text('utf8'),'旧稿')
@@ -207,7 +212,8 @@ class ApprovalTests(unittest.TestCase):
         artifact, = self.http('GET',f'/{cid}/artifacts')[1]['items']
         output = Path(artifact['path'])
         self.assertEqual((artifact['name'],artifact['task_id']),(OUTPUT,card['root_message_id']))
-        self.assertEqual(output.parent,self.workspace/'协作产物'/cid/card['root_message_id'])
+        self.assertEqual(resolved_path_key(output.parent),
+                         resolved_path_key(self.workspace/'协作产物'/cid/card['root_message_id']))
         self.assertEqual(output.read_bytes(),renderer.output)
         self.assertEqual(self.app.storage.list_conversations(),[])
 

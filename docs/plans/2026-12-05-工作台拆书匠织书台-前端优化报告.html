@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台 · 拆书匠与织书台 前端优化报告 · 2026-12-05</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --surface:#ffffff; --inset:#f1f3f6; --line:#e3e6ec; --line-strong:#cfd4dd;
+    --text:#1c2026; --muted:#5b6472; --faint:#8b93a1;
+    --accent:#2f6fd0; --accent-soft:#e8f0fd;
+    --danger:#c0392b; --danger-soft:#fdeceb;
+    --warn:#a8690b; --warn-soft:#fdf3e2;
+    --ok:#2d7a4f; --ok-soft:#e7f5ec;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+  header{border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:32px}
+  h1{font-size:26px;line-height:1.35;margin:0 0 10px}
+  .sub{color:var(--muted);font-size:13.5px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{background:var(--inset);border:1px solid var(--line);border-radius:30px;padding:3px 11px;font-size:12px;color:var(--muted)}
+  h2{font-size:19px;margin:44px 0 14px;padding-top:8px}
+  h3{font-size:15.5px;margin:26px 0 8px}
+  p{margin:10px 0}
+  code{font-family:var(--mono);font-size:12.5px;background:var(--inset);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0}
+  .card.sev1{border-left:4px solid var(--danger)}
+  .card.sev2{border-left:4px solid var(--warn)}
+  .card.sev3{border-left:4px solid var(--line-strong)}
+  .tag{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:2px 7px;margin-right:8px;vertical-align:2px}
+  .t1{background:var(--danger-soft);color:var(--danger)}
+  .t2{background:var(--warn-soft);color:var(--warn)}
+  .t3{background:var(--inset);color:var(--muted)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px;background:var(--surface)}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:var(--inset);font-weight:650;font-size:12.5px;color:var(--muted);white-space:nowrap}
+  td code{white-space:nowrap}
+  .num{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+  .fix{background:var(--ok-soft);border:1px solid #c5e3d1;border-radius:8px;padding:12px 14px;margin-top:12px;font-size:13.5px}
+  .fix b{color:var(--ok)}
+  .note{background:var(--accent-soft);border:1px solid #cfe0fa;border-radius:8px;padding:12px 14px;margin:14px 0;font-size:13.5px}
+  .evid{background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0;font-size:13px;color:#39424e}
+  .evid b{color:var(--text)}
+  ol,ul{padding-left:22px}
+  li{margin:5px 0}
+  .toc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+  .toc ol{margin:6px 0 0}
+  .toc a{color:var(--accent);text-decoration:none}
+  .toc a:hover{text-decoration:underline}
+  .quote{font-family:var(--mono);font-size:12.5px;background:var(--inset);border-left:3px solid var(--line-strong);padding:8px 12px;margin:8px 0;white-space:pre-wrap;word-break:break-all}
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:12.5px}
+  .checklist{list-style:none;padding-left:0}
+  .checklist li{padding-left:24px;position:relative}
+  .checklist li:before{content:"";position:absolute;left:0;top:6px;width:14px;height:14px;border:1.5px solid var(--line-strong);border-radius:3px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>工作台 · 拆书匠与织书台 前端优化报告</h1>
+  <div class="sub">针对「工作台 → 拆书匠 / 织书台」两个功能页（导航页）的界面、信息架构与一致性走查。只指出问题与改进方向，<b>未改动任何代码</b>。</div>
+  <div class="meta">
+    <span class="chip">核查环境：源码版（start.bat → .venv\python.exe server.py · 127.0.0.1:8794）</span>
+    <span class="chip">视口 1280×720（DPR 1.25 · 浅色 · skin 17_qwen）</span>
+    <span class="chip">截图：2 张右栏竖向裁剪（621×1106 / 620×1086）</span>
+    <span class="chip">结论：3 项优先改 · 8 项建议改 · 7 项细节</span>
+    <span class="chip">未覆盖：窄/中屏实机渲染、暗色主题、冻结版与隔离实例</span>
+  </div>
+</header>
+
+<div class="toc card">
+  <b>目录</b>
+  <ol>
+    <li><a href="#method">核查方式与边界</a></li>
+    <li><a href="#now">两页现状（实测）</a></li>
+    <li><a href="#p0">优先改（3 项）</a></li>
+    <li><a href="#p1">建议改（8 项）</a></li>
+    <li><a href="#p2">细节（7 项）</a></li>
+    <li><a href="#consistency">两页一致性对照</a></li>
+    <li><a href="#responsive">响应式与断点</a></li>
+    <li><a href="#order">建议落地顺序</a></li>
+    <li><a href="#accept">验收清单</a></li>
+    <li><a href="#appendix">附录：实测数据与源码索引</a></li>
+  </ol>
+</div>
+
+<h2 id="method">一、核查方式与边界</h2>
+
+<p>本次核查用<b>源码版</b>实机渲染 + DOM/计算样式测量 + 源码行号三方对照，不看截图猜结论：</p>
+
+<ul>
+  <li><b>实机</b>：按要求通过 <code>D:\naiba-chat\start.bat</code> 启动源码版（进程链：<code>cmd.exe /c start.bat</code> → <code>.venv\Scripts\python.exe server.py</code>，监听 127.0.0.1:8794），在内置浏览器里走真实导航：侧栏「工作台」→ 拆书匠 / 织书台 → 各阶段页签。</li>
+  <li><b>测量</b>：对关键容器取 <code>getBoundingClientRect()</code>、<code>getComputedStyle()</code>、<code>scrollHeight/clientHeight</code>、<code>elementFromPoint()</code> 命中测试，数字均为 1280×720 下的实测值。</li>
+  <li><b>截图</b>：两张附件是右栏「说明」面板的竖向裁剪（621×1106、620×1086，宽度约等于 280px 逻辑列宽 × 2.25 缩放），文案与源码版逐字一致；用视觉模型做了逐字转写与空白区定位。</li>
+  <li><b>源码</b>：所有结论都对应到 <code>public/index.html</code>、<code>public/styles.css</code>、<code>public/js/25-novel.js</code>、<code>public/js/27-writer.js</code>、<code>public/js/22a-workbench-ui.js</code> 的具体行号（见附录 B）。</li>
+</ul>
+
+<p>覆盖了<b>空态</b>（未打开作品）与<b>工作态</b>（拆书匠：157 章 / 39.1 万字作品；织书台：30 章作品）两种状态，以及拆书匠 5 个阶段、织书台 4 个阶段的表单与右栏。全部操作只读（打开作品、切换阶段、展开菜单、滚动），未触发任何生成、保存、删除、导入。</p>
+
+<div class="note">
+<b>未覆盖（不要当作已验证）</b>：medium / narrow 断点下的实机渲染（本报告只读了 CSS 规则，见第七节）、暗色主题与其它皮肤、冻结版与隔离实例的界面差异；控制台/网络诊断未采集到有效样本（查询落到空白页），因此本报告不对「有无报错」下结论。
+</div>
+
+<h2 id="now">二、两页现状（实测）</h2>
+
+<p>两页共用同一套骨架：左侧 272px 侧栏（工作台态只显示 5 个分页胶囊）+ 1008px 页面区，页面区自上而下是页头（标题 / 状态 / 「⋯」/ 阶段条 / 资源监控）与三栏主体。差异全部出现在三栏内部。</p>
+
+<table>
+  <tr><th>项（1280×720 实测）</th><th>拆书匠</th><th>织书台</th></tr>
+  <tr><td>页头高</td><td class="num">99px</td><td class="num">100px</td></tr>
+  <tr><td>阶段条</td><td>5 个页签，条高 38px，页签 46×32</td><td>4 个页签，条高 40px，页签 46×32</td></tr>
+  <tr><td>三栏宽</td><td class="num">224 / 504 / 280</td><td class="num">224 / 504 / 280</td></tr>
+  <tr><td>各栏内容宽</td><td class="num">191 / 471 / 248（出现滚动条时 238）</td><td class="num">191 / 471 / 248</td></tr>
+  <tr><td>右栏可视高</td><td class="num">541px</td><td class="num">540px</td></tr>
+  <tr><td>右栏内容高 · 空态</td><td class="num">639px（溢出 98px）</td><td class="num">540px（无溢出）</td></tr>
+  <tr><td>右栏内容高 · 工作态</td><td class="num">754 / 781 / 829 / 958 / 1016（拆章/要素/大纲/剧本/分镜）</td><td class="num">617 / 617 / 540 / 540（设定/大纲/章节/正文）</td></tr>
+  <tr><td>页头唯一可见操作</td><td>「⋯」39×32（<code>aria-label="更多作品操作"</code>）</td><td>「⋯」39×32</td></tr>
+  <tr><td>「⋯」菜单</td><td>7 项 · 180×254 · 每项 162×32</td><td>10 项（多「新建作品 / 导入存档 / 从已有小说续写」）</td></tr>
+  <tr><td>左栏空态</td><td>书摘要 + 筛选框 + <b>398px 完全空白</b>的章节列表（<code>innerHTML</code> 为空）</td><td>「作品」头 + 「设定版本」头 + 「还没有保存过设定版本。」</td></tr>
+  <tr><td>中栏空态占位</td><td>340×119，垂直居中（<code>margin-top:211px</code>）</td><td>471×101，贴顶左对齐</td></tr>
+</table>
+
+<h3>工作态：拆书匠</h3>
+<ul>
+  <li>左栏章节列表 <b>157 行全部渲染</b>（滚动高 5493px / 可视 398px），每行 181×32，两行文字塞进 32px：<span class="quote">第1章 恐怖副本：冷静离婚 | 2487 字 · 2 份稿件 | 01</span>；列表容器 191px 宽，行宽只有 181px（滚动条吃掉约 10px）。</li>
+  <li>拆章阶段：章节信息组 180px + 稿件与任务组 671px；原文正文放在 <code>pre.novel-manuscript-body</code>（441×317，<code>scrollHeight 3893</code>），外层 <code>#novelEditorFields</code> 自身也滚动（863 / 541）→ <b>两层嵌套滚动</b>；正文 14px / 23.8px 行高、约 31 字/行。</li>
+  <li>要素 / 大纲 / 剧本三个阶段的表单结构完全相同（生成参数 + 生成设置），内容底边分别到 y=1231 / 838 / 1100，而阶段主体可视窗口只有 y=163–624（461px）。</li>
+  <li>右栏「本次生成说明」在工作态变成 4–5 小节文字墙（拆章 407px、要素 356px），加上保存状态与路径块，总高 754–1016px。</li>
+</ul>
+
+<h3>工作态：织书台</h3>
+<ul>
+  <li>设定阶段 8 个分组、内容底边 y=3269（可视窗口到 623）→ <b>约 2646px 在折叠线以下</b>；带供应商/模型的「生成整套设定」组在 y=2707–3269，即主操作的参数在 2.5k px 之外。</li>
+  <li>章节阶段「章节简述」组 <b>3430px</b>：30 行 × 约 113px，每行 = 1 个章节按钮（46–54×32）+ 1 个标题输入（约 385×32）+ 1 个简述文本域（438×53），全部一次性渲染进 DOM。</li>
+  <li>大纲阶段含「逐章大纲（旧版）」<b>只读块 1625px</b>；「下一步：拆章」的跳转按钮在 y=2802。</li>
+  <li>正文阶段未选章节时，仍渲染整套表单（供应商/模型 + 458×349 空正文框 + 三个禁用按钮），并在两个分组标题里重复「点左侧目录选一章」。</li>
+  <li>左栏随阶段切换含义（作品 / 设定汇总 / 大纲汇总 / 目录），但「设定汇总」「大纲汇总」把 5000+ 字塞进 191px 列（约 14 字/行）。</li>
+</ul>
+
+<h2 id="p0">三、优先改（3 项）</h2>
+
+<div class="card sev1">
+  <h3><span class="tag t1">P0-1</span>空态没有主行动入口：导入 / 新建作品藏在「⋯」第 2 项，而三栏里最显眼的是「复制路径」</h3>
+  <p>两页在「未打开作品」时，页头只有标题、状态文字、资源监控胶囊和一个 39×32 的「⋯」。用户要开始使用，必须先猜到「⋯」里第 2 项是「导入 TXT 新建作品」（拆书匠）或「新建作品 / 导入存档」（织书台）。占位文案自己也在教用户找菜单：</p>
+  <div class="evid">
+    <b>实测文案（空态）</b><br>
+    拆书匠中栏：<span class="quote">还没有打开章节 / 导入一本 TXT 小说，自动拆章后勾选要保留的章节，保存为作品；之后在左侧点任意一章即可查看和修改。</span>
+    织书台中栏：<span class="quote">还没有打开作品 / 点击右上角「⋯」新建作品或打开已保存的作品。设定、大纲和正文的旧版本都会保留。</span>
+    拆书匠左栏：<span class="quote">还没有打开作品 / 导入一本 TXT 即可开始</span>（旁边没有任何按钮）<br>
+    <b>菜单实测</b>：拆书匠「⋯」= 切换作品… / 导入 TXT 新建作品 / 资源监控 / 刷新工作台 / 作品系统提示词 / 管理记录 / 导出（禁用）；织书台「⋯」= 切换作品… / 新建作品 / 导入存档 / 从已有小说续写 / 资源监控 / 刷新工作台 / 作品系统提示词 / 管理记录 / 导出。
+  </div>
+  <p>与此同时，右栏把最大的版面给了与主任务无关的信息：拆书匠「作品保存在哪里」块高 256px（占右栏可视区 47%），含一段 96px 的说明文字、一个 53px 的路径框和一个「复制路径」按钮；空态下这个按钮还落在视口之外（y=755，视口底 720）。</p>
+  <div class="fix">
+    <b>建议方向</b>
+    <ol>
+      <li>空态时把「导入 TXT 新建作品」「切换作品」提升为页头主按钮（织书台同理提升「新建作品」），「⋯」只保留低频项（资源监控 / 刷新 / 系统提示词 / 管理记录 / 导出）。</li>
+      <li>左栏与中栏的空态卡各自带一个按钮，形成「页头 + 左栏 + 中栏」三处可达，而不是三处都只有文字。</li>
+      <li>右栏空态改为「三步上手」引导（导入 → 拆章/设定 → 生成），路径块降级为一行可复制文本或移入「⋯」。</li>
+    </ol>
+    <b>验收</b>：空态首屏不打开任何菜单即可完成「导入 / 新建 / 切换作品」；右栏路径块高度 ≤ 44px 或默认折叠；空态首屏至少 1 个主按钮可见。
+  </div>
+</div>
+
+<div class="card sev1">
+  <h3><span class="tag t1">P0-2</span>右栏信息价值倒挂，且两页处理方式不一致——这正是图1 与图2 的差别来源</h3>
+  <p>两张截图裁的是同一个位置（右栏说明面板），但版式完全不同：图1（拆书匠）「保存状态」与「作品保存在哪里」之间有约 320–350px 空洞、路径块被顶到面板底部；图2（织书台）所有区块挤在顶部，按钮下方约 455px 全空。源码里能直接找到原因：</p>
+  <div class="evid">
+    <b>源码</b>：<code>public/styles.css:6670</code> <code>#novelLocationBlock { margin-top: auto; }</code>（上一行注释写明意图「本地保存路径沉到右栏底部：上面是『这次会做什么』，最下面是『东西存在哪』」）；<code>#writerLocationBlock</code> 在 <code>index.html:2114</code> 存在，但 <b>styles.css 里没有任何对应规则</b>。两页的滚动容器规则本身逐字相同（<code>.novel-preview-body</code> 6664 / <code>.writer-scroll</code> 7248）。
+  </div>
+  <p>同一套规则下，一个把路径块推到底、一个不推，于是同一屏位置出现两种空洞。同时拆书匠右栏在 720p 高度下还会溢出：空态内容 639px / 可视 541px，「复制路径」落在视口外；工作态内容 754–1016px，路径块整块在折叠线以下（y≥661）。全文件<b>没有任何按高度的媒体查询</b>，矮窗口只会溢出、不会重排。</p>
+  <div class="fix">
+    <b>建议方向</b>
+    <ol>
+      <li>先统一两页右栏的区块顺序与底部处理（要么都固定在底部，要么都不固定），把「作品保存在哪里」改成可折叠的一行（标题 + 复制按钮），展开才显示完整路径与说明。</li>
+      <li>右栏每个区块设信息密度上限（例如正文 ≤ 5 行，超出折叠为「展开」），避免工作态 1016px 的文字墙。</li>
+      <li>右栏内容超出一屏时，把「保存状态」这类状态信息改为吸顶的一行徽标，而不是参与滚动的区块。</li>
+    </ol>
+    <b>验收</b>：两页右栏区块顺序、命名、底部处理一致；1280×720 下右栏首屏不出现 > 120px 的纯装饰空洞；路径块占右栏可视高度 ≤ 25%；工作态右栏内容高 ≤ 可视高的 1.2 倍。
+  </div>
+</div>
+
+<div class="card sev1">
+  <h3><span class="tag t1">P0-3</span>阶段表单的关键控制项与「禁用原因」都落在折叠线以下</h3>
+  <p>1280×720 下阶段主体可视窗口只有 461px（<code>styles.css:8846-8851</code>：<code>#novelEditorBody</code> / <code>#writerEditorBody</code> 固定 <code>overflow:hidden</code>，真正滚动的是 <code>.wb-book-stage-body</code>，操作栏是它的兄弟节点、占固定 71px）。于是：</p>
+  <table>
+    <tr><th>位置</th><th>实测</th><th>后果</th></tr>
+    <tr><td>拆书匠 · 要素/大纲/剧本</td><td>表单内容底边 y=1231 / 838 / 1100；<b>供应商与模型下拉在 y=670–710</b>（可视窗口底 624）；「在左侧勾选至少一章作为素材。」在 y=740</td><td>默认滚动位置看不到模型选择；主按钮「生成要素」已禁用，但紧挨着的提示是通用的「按当前素材与模型生成，结果确认后保存」，真正原因在 116px 之外</td></tr>
+    <tr><td>拆书匠 · 分镜</td><td>「保存分镜设置」在 y=686–718；「还没有可用模型，请到设置里检查模型。」在 y=1026；主按钮「生成分镜提示词」<b>可点</b></td><td>提示说没有可用模型、按钮却可点，而提示本身在 400px 之外看不见</td></tr>
+    <tr><td>织书台 · 设定</td><td>供应商/模型在「生成整套设定」组内（y=2707–3269）</td><td>主操作的参数在 2.5k px 之外，必须长距离滚动才能选模型</td></tr>
+    <tr><td>织书台 · 正文（未选章节）</td><td>渲染供应商/模型 + 458×349 空正文框 + 三个禁用按钮（写这一章 / 保存为新版本 / 放弃修改）</td><td>「未选章节」不是空态，而是整套不可用表单；禁用原因只在分组标题里重复两次</td></tr>
+  </table>
+  <div class="fix">
+    <b>建议方向</b>
+    <ol>
+      <li>把「生成前必填项」（模型、素材章节/剧本版本）提到表单顶部，或收进底部操作栏的「缺失项清单」，让首屏就能补齐。</li>
+      <li>主按钮禁用时，在按钮旁（≤ 40px）显示具体原因（例如「先在左侧勾选至少一章」「先选一个模型」），不再用通用提示语。</li>
+      <li>没有可用模型时禁用主按钮；「未选章节 / 未选素材」用空态卡替代整表单（空态卡里只放引导与一个跳转按钮）。</li>
+    </ol>
+    <b>验收</b>：任一阶段在 1280×720 首屏可见「主按钮 + 主按钮状态原因」；被禁用的主按钮 40px 内有原因文案；无模型时主按钮不可点。
+  </div>
+</div>
+
+<h2 id="p1">四、建议改（8 项）</h2>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-1</span>同一个阶段在同一屏有两个名字</h3>
+  <p>拆书匠页签写「大纲 / 分镜」（<code>index.html:1192</code>、<code>1194</code>），页头状态与右栏标签却写「改编大纲 / 分镜生图」（<code>25-novel.js:225</code>、<code>237</code> → <code>stageLabel()</code> 315-318 → 写入 <code>1746</code>、<code>1758</code>）。织书台同理：页签「大纲」对应面板头「全书大纲」。实测页头状态为「《恐怖副本…》已保存 · 改编大纲」、右栏标签「改编大纲」、页签「大纲」三处并存。</p>
+  <div class="fix"><b>建议</b>：建一份单一阶段名映射，供页签、页头、右栏、按钮、任务标题共用；页签用短名时，页头与右栏也用短名。<b>验收</b>：同一屏内同一阶段只出现一个名字。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-2</span>阶段页签没有进度与前置语义，空态点进去是整套不可用表单</h3>
+  <p>页签是纯文字胶囊（46×32，<code>styles.css:8829</code>），没有序号、锁定态、完成态；用 <code>aria-pressed</code> 而非 tab 语义（<code>index.html:1190-1194</code>、<code>1610-1613</code>）。未打开作品时点「要素」，会渲染出 40 个可见节点的完整生成表单（供应商 17 项、模型「正在读取模型目录…」、滑条、补充要求、主按钮）。</p>
+  <div class="fix"><b>建议</b>：页签加步骤序号与状态（未开始 / 进行中 / 已完成 / 不可用），不可用阶段禁用或显示前置条件；空态下非首个阶段显示引导卡而不是表单。<b>验收</b>：阶段条能看出进度与前置条件；不可用阶段点击后不出现可提交表单。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-3</span>书名被套成双书名号</h3>
+  <p>右栏与最近任务行实测渲染为 <span class="quote">作品《《恐怖副本：大BOSS是恋爱脑》作者：姜乐你》已保存。</span> 与 <span class="quote">《《恐怖副本：大BOSS是恋爱脑》作者：姜乐你》· 要素</span>。原因是 <code>25-novel.js:1778</code> 直接拼 <code>作品《${title}》</code>，绕过了 <code>bookTitleLabel()</code>（<code>25-novel.js:70-73</code>，该函数专门处理「自带《》的标题」）。同一屏左栏标题走的是 <code>bookTitleLabel()</code>，所以是正确的。</p>
+  <div class="fix"><b>建议</b>：所有拼书名的位置统一走 <code>bookTitleLabel()</code>（含 <code>1778</code>、任务标题、删除确认 <code>3807</code>）。<b>验收</b>：全库搜索 <code>《${</code> 拼接点不再出现；界面不再出现「《《」。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-4</span>右栏出现与事实矛盾的过期文案</h3>
+  <p>织书台「章节」阶段右栏同时出现两句互相矛盾的话：<span class="quote">输入来源：还没打开作品。拆章前会先在这里列出实际带上的大纲与设定。</span> 与 <span class="quote">保存状态：已打开 / 《大boss》已打开（第 15 版）。</span>。这四句是写死的兜底文案（<code>27-writer.js:1749-1754</code> 的 <code>PLAN_EMPTY_TEXT</code>），不区分「没打开作品 / 没选章节 / 没有大纲」。「正文」阶段的「先打开作品并选一章。」把两件事混成一句。拆书匠右栏还有一句 <span class="quote">保存状态只是状态信息，不是按钮。</span>（<code>25-novel.js:1889</code>）——用文案解释界面。</p>
+  <div class="fix"><b>建议</b>：兜底文案按「缺什么」分档（缺作品 / 缺大纲 / 缺章节 / 缺模型 / 缺素材）；删掉「这不是按钮」类解释，改成把状态区做得不像按钮（无边框、无底色、小字号）。<b>验收</b>：任一状态下右栏不出现与事实矛盾的句子；不再需要解释性文案。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-5</span>「打开保存位置」两页判定条件不一致</h3>
+  <p>拆书匠要求 <code>can_open_folder && window.pywebview?.api</code>（<code>25-novel.js:1916-1920</code>），织书台只看 <code>can_open_folder</code>（<code>27-writer.js:2991</code>）；后端两处 <code>can_open_folder</code> 取值相同（<code>os.name == "nt"</code>）。结果：在浏览器里织书台显示「复制路径 + 打开保存位置」两个按钮，拆书匠只有「复制路径」——图1 / 图2 的按钮差异正是这个原因。</p>
+  <div class="fix"><b>建议</b>：统一判定口径，并明确「浏览器端是否允许打开本机文件夹」这一产品决策；两页共用同一段显示逻辑。<b>验收</b>：同一环境下两页按钮数量与文案一致。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-6</span>面板命名与状态位不统一</h3>
+  <p>右栏面板头：拆书匠「本次生成说明」+ 阶段名（<code>index.html:1484-1485</code>），织书台「这次会做什么」+「—」（<code>index.html:2047-2048</code>）。左栏面板头：拆书匠「作品与章节」，织书台「作品」。空态占位：拆书匠垂直居中、340px 宽；织书台贴顶、471px 宽。操作栏：拆书匠提示在左、主按钮右对齐（<code>styles.css:6604-6605</code>），织书台按钮全部左对齐（<code>styles.css:7438</code>）。</p>
+  <div class="fix"><b>建议</b>：统一为「生成说明 + 阶段名 + 状态徽标」；统一空态占位位置与宽度；统一操作栏的按钮对齐与提示位置。<b>验收</b>：两页在同一状态下截图，除业务文案外版式一致。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-7</span>超长表单与长列表缺少分段、定位与按需渲染</h3>
+  <table>
+    <tr><th>位置</th><th>实测规模</th><th>问题</th></tr>
+    <tr><td>织书台 · 设定</td><td>8 组，内容底边 y=3269</td><td>无组导航/锚点；标签区 24+ 个平铺胶囊、题材区 20+ 个胶囊，无分组</td></tr>
+    <tr><td>织书台 · 章节简述</td><td>30 行 × 113px = 3430px</td><td>30 行 × 3 个控件一次性渲染；没有「跳到第 N 章」、没有折叠</td></tr>
+    <tr><td>织书台 · 大纲</td><td>「逐章大纲（旧版）」只读 1625px</td><td>只读历史内容占据主栏，与当前编辑区混排</td></tr>
+    <tr><td>拆书匠 · 章节列表</td><td>157 行全部渲染，5493px</td><td>无虚拟滚动；0 章时筛选框仍显示（191×34），列表区 398px 全空且无空态</td></tr>
+  </table>
+  <div class="fix"><b>建议</b>：分组折叠 + 顶部组导航；章节简述改为「每行只显示标题，点开再编辑」或虚拟列表；只读旧版内容默认折叠并移出主编辑流；0 章时隐藏筛选框并给出空态。<b>验收</b>：设定阶段首屏可见组导航；章节简述首屏 ≥ 6 行；157 章列表 DOM 节点数下降且滚动流畅。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">P1-8</span>正文阅读区过窄且存在嵌套滚动</h3>
+  <p>拆书匠拆章阶段：原文正文在 441×317 的 <code>pre</code> 内（<code>scrollHeight 3893</code>），外层 <code>#novelEditorFields</code> 也滚动（863 / 541）→ 两层嵌套滚动；14px / 23.8px 行高、约 31 字/行。织书台左栏「设定汇总」「大纲汇总」把 5000+ 字放进 191px 列（约 14 字/行）。</p>
+  <div class="fix"><b>建议</b>：稿件正文提供独立阅读态（更宽列、每行 40–70 字、单一滚动容器，可全屏/加宽）；左栏汇总改为可展开的抽屉或浮层。<b>验收</b>：正文区无嵌套滚动；每行 40–70 字。</div>
+</div>
+
+<h2 id="p2">五、细节（7 项）</h2>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-1</span>点击目标偏小</h3>
+  <p>阶段页签 46×32（<code>styles.css:8829</code>）、菜单项 162×32（<code>styles.css:8821</code>）、章节行 181×32、稿件卡按钮 48–100×32、<code>.control-button.tiny</code> 基础 <code>min-height:24px</code>（<code>styles.css:3728</code>）。窄屏已把控件抬到 40px（<code>styles.css:8866</code>、<code>8873</code>），宽屏没有。</p>
+  <div class="fix"><b>建议</b>：宽屏也把可点击控件统一到 ≥ 36px（触屏设备 ≥ 44px）。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-2</span>同一信息重复三处</h3>
+  <p>页头状态「未打开作品 · 拆章」+ 阶段条选中项「拆章」+ 右栏标签「拆章」；左栏「共 157 章」与统计块「157 章节」；章节行标题「第1章 …」与右侧序号「01」。</p>
+  <div class="fix"><b>建议</b>：页头只保留「作品名 + 保存状态」，阶段名交给阶段条；左栏只留一处章节总数；章节行去掉重复序号。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-3</span>字号层级偏小、右栏是文字墙</h3>
+  <p>实测：页头 h2 20px/700，面板头 13px/700，区块标题 13px，状态与注释 12px（行高 19.2px），正文 13px。拆书匠右栏工作态的「这次会做什么」由 4 小节组成、356–407px 纯文字；基础样式里 <code>.novel-block-title small</code> 甚至是 9.5px（<code>styles.css:6673</code>，当前被工作台覆盖规则抬到 12px）。</p>
+  <div class="fix"><b>建议</b>：右栏正文提到 13–14px、注释 12px 保持但提高对比；「这次会做什么」改成「一句结论 + 可展开明细」。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-4</span>原生下拉承载 17 / 35 个选项</h3>
+  <p>供应商下拉 17 项（mimo、TE CODEX、GG公益、OLLAMA、llama、un、llamacpp、摆烂白嫖、大肥鱼官方、tedsres、tegk、TE 国产、tegem、codecraftapi、tedschat、nbglm、KVMem 真机验收），写作风格下拉 35 项，均为原生 <code>select</code>（223–458px 宽），无搜索、无分组、无「最近使用」；未选供应商时模型下拉只有 1 个占位项。</p>
+  <div class="fix"><b>建议</b>：供应商/风格改为可搜索分组选择器（最近使用 / 类型分组），或在原生下拉里用 <code>optgroup</code> 分组。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-5</span>侧栏工作台导航下方约 426px 空白</h3>
+  <p>工作台态侧栏可用高度 611px，导航块只有 185px（5 项 × 255×35，13px 字号、17px 图标、9px 间距、胶囊圆角），下方全部留空；侧栏没有任何「当前作品 / 最近任务 / 快捷入口」上下文。</p>
+  <div class="fix"><b>建议</b>：导航下方补「当前作品」卡片或「最近任务」列表，或把导航改为紧凑样式并把省下的空间用于上下文。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-6</span>断点脆弱，且没有按高度的适配</h3>
+  <p>宽/中/窄三档由 <code>22a-workbench-ui.js:7-14</code> 按页面元素宽度判定（<code>wide ≥ 1000</code>、<code>narrow ≤ 760</code>）。1280 宽窗口下页面正好 1008px，<b>再窄 9px（窗口 ≤ 1271px）就掉到 medium</b>（两列 + 右栏变抽屉，<code>styles.css:8858-8860</code>）。同时 <code>styles.css</code> 全文件没有任何按高度的媒体查询，矮窗口只会溢出或把内容推到折叠线以下。</p>
+  <div class="fix"><b>建议</b>：把 wide 阈值下调到常见笔记本宽度之下（或按内容最小宽度判定）；为矮窗口补按高度的降级（压缩页头、隐藏资源监控、右栏改抽屉）。</div>
+</div>
+
+<div class="card sev3">
+  <h3><span class="tag t3">P2-7</span>空态下资源监控胶囊比主操作更显眼</h3>
+  <p>页头中部固定显示 RAM/VRAM 胶囊（155×36，x=698），空态时它是页头里除「⋯」以外唯一的实心元素；另有 <code>.novel-action-bar</code> 的 <code>position: sticky</code>（<code>styles.css:6601</code>）在当前布局下没有滚动祖先、实际不生效，与其注释描述的「贴住滚动容器底部」不符。</p>
+  <div class="fix"><b>建议</b>：空态隐藏资源监控或降为图标；清理失效的 sticky 声明与注释。</div>
+</div>
+
+<h2 id="consistency">六、两页一致性对照</h2>
+
+<table>
+  <tr><th>维度</th><th>拆书匠</th><th>织书台</th><th>建议统一为</th></tr>
+  <tr><td>右栏面板头</td><td>本次生成说明 + 阶段名</td><td>这次会做什么 +「—」</td><td>生成说明 + 阶段名 + 状态徽标</td></tr>
+  <tr><td>右栏区块顺序</td><td>这次会做什么 / 保存状态 / 作品保存在哪里</td><td>生成进度 / 输入来源 / 保存状态 / 作品保存在哪里</td><td>说明 / 状态 / 保存位置（进度单独吸顶）</td></tr>
+  <tr><td>路径块位置</td><td><code>margin-top:auto</code> 顶到底（6670）</td><td>无规则，随内容排列</td><td>同一处理（建议都折叠）</td></tr>
+  <tr><td>保存位置按钮</td><td>仅「复制路径」（需 pywebview 才给「打开保存位置」）</td><td>「复制路径」+「打开保存位置」</td><td>同一判定、同一组按钮</td></tr>
+  <tr><td>阶段命名</td><td>页签「大纲/分镜」vs 标签「改编大纲/分镜生图」</td><td>页签「大纲」vs 面板头「全书大纲」</td><td>单一阶段名映射</td></tr>
+  <tr><td>空态占位</td><td>垂直居中、340px</td><td>贴顶、471px</td><td>同一位置与宽度</td></tr>
+  <tr><td>操作栏</td><td>提示在左、主按钮右对齐</td><td>按钮全部左对齐</td><td>提示在左、主按钮右对齐</td></tr>
+  <tr><td>页头状态</td><td>「未打开作品 · 拆章」</td><td>「未打开作品」</td><td>同一拼接规则</td></tr>
+  <tr><td>空态主入口</td><td>「⋯」第 2 项</td><td>「⋯」第 2/3/4 项</td><td>页头主按钮</td></tr>
+  <tr><td>禁用原因</td><td>在折叠线以下的注释里</td><td>在分组标题里重复</td><td>主按钮旁的原因文案</td></tr>
+</table>
+
+<h2 id="responsive">七、响应式与断点（源码级，未实机验证）</h2>
+
+<ul>
+  <li><b>三档来源</b>：<code>22a-workbench-ui.js:7-14</code> 用 <code>ResizeObserver</code> 监听页面元素宽度，写 <code>data-wb-size</code>；阈值 <code>wide=1000</code>、<code>narrow=760</code>。</li>
+  <li><b>wide</b>：三栏 <code>minmax(190px,.8fr) minmax(0,1.8fr) minmax(220px,1fr)</code>（<code>styles.css:8832-8835</code>），面板之间用 1px 右边线分隔、无间距无圆角（<code>8836</code>）。</li>
+  <li><b>medium</b>：两栏 <code>220px minmax(0,1fr)</code>（<code>8858</code>），右栏变成绝对定位抽屉 <code>width: min(380px, 70%)</code>、带阴影（<code>8859</code>），并显示「查看说明 / 关闭」按钮（<code>8860</code>）；页头允许换行、阶段条独占一行（<code>8863-8865</code>）。</li>
+  <li><b>narrow</b>：单列（<code>8867</code>），面板内边距 12px、取消右边线（<code>8868</code>），底部出现三段式面板切换条（<code>8869-8870</code>），控件高度抬到 40px（<code>8866</code>、<code>8873</code>），供应商/模型由并排改为单列（<code>8874</code>）。</li>
+  <li><b>更早的媒体查询</b>：<code>@media (max-width: 1180px)</code>、<code>(max-width: 960px) and (orientation: landscape)</code>、<code>(max-width: 760px)</code> 各自还有一套列宽与内边距（<code>styles.css:6723-6775</code>、<code>7782-7840</code>），与 <code>data-wb-size</code> 规则叠加，实际生效结果需要实机确认。</li>
+  <li><b>风险</b>：<code>1180px</code> 与 <code>wide=1000</code> 两套阈值口径不同（一个按视口、一个按页面元素），叠加后可能出现「视口 1180 但页面 908」的中间态；本次未实机验证。</li>
+</ul>
+
+<h2 id="order">八、建议落地顺序</h2>
+
+<table>
+  <tr><th>批次</th><th>内容</th><th>为什么先做</th></tr>
+  <tr><td>第 1 批</td><td>P0-1 空态主入口、P0-2 右栏统一与路径块降级、P1-3 书名双括号、P1-4 过期文案</td><td>改动集中在文案与空态渲染，不动生成链路；直接消掉两张截图里的空洞与矛盾</td></tr>
+  <tr><td>第 2 批</td><td>P0-3 关键控制项上移 + 禁用原因、P1-1 阶段命名统一、P1-2 阶段页签状态、P1-5 按钮判定统一</td><td>影响每一次生成的操作路径；需要与按钮禁用逻辑一起改</td></tr>
+  <tr><td>第 3 批</td><td>P1-6 面板与操作栏一致性、P1-7 长表单分段/虚拟列表、P1-8 阅读区与嵌套滚动</td><td>涉及布局与渲染结构，回归面较大</td></tr>
+  <tr><td>第 4 批</td><td>P2 全部细节 + 断点与矮窗口适配（含实机验证 medium/narrow/暗色）</td><td>低风险收尾；断点部分需要补实机验证</td></tr>
+</table>
+
+<h2 id="accept">九、验收清单</h2>
+
+<ul class="checklist">
+  <li>空态首屏不打开「⋯」即可完成导入 / 新建 / 切换作品（两页）。</li>
+  <li>1280×720 下右栏首屏无 > 120px 的纯装饰空洞；路径块占右栏可视高度 ≤ 25%。</li>
+  <li>任一阶段首屏可见「主按钮 + 状态原因」；禁用主按钮 40px 内有具体原因。</li>
+  <li>无模型 / 未选素材 / 未选章节时，主按钮不可点且原因在按钮旁。</li>
+  <li>同一屏内同一阶段只出现一个名字；书名不再出现「《《」。</li>
+  <li>右栏不再出现与事实矛盾的句子；不再有「这不是按钮」类解释文案。</li>
+  <li>两页右栏区块顺序、命名、按钮组、空态占位、操作栏对齐一致。</li>
+  <li>正文区无嵌套滚动，每行 40–70 字。</li>
+  <li>medium / narrow / 暗色主题下实机复核通过（本报告未验证）。</li>
+</ul>
+
+<h2 id="appendix">附录：实测数据与源码索引</h2>
+
+<h3>A. 关键实测数据（1280×720）</h3>
+<table>
+  <tr><th>对象</th><th>数值</th></tr>
+  <tr><td>侧栏 / 页面区</td><td class="num">272px / 1008px</td></tr>
+  <tr><td>三栏（两页相同）</td><td class="num">224 / 504 / 280（内容宽 191 / 471 / 248）</td></tr>
+  <tr><td>阶段主体可视窗口</td><td class="num">y 163–624（461px）；操作栏 y 633–704（71px）</td></tr>
+  <tr><td>拆书匠阶段内容底边</td><td class="num">拆章 704（字段区滚动 863）/ 要素 1231 / 大纲 838 / 剧本 1100 / 分镜 1046</td></tr>
+  <tr><td>织书台阶段内容底边</td><td class="num">设定 3269 / 大纲 2848 / 章节 4115 / 正文 1010</td></tr>
+  <tr><td>拆书匠右栏内容高</td><td class="num">空态 639（可视 541）/ 工作态 754–1016</td></tr>
+  <tr><td>织书台右栏内容高</td><td class="num">空态 540 / 设定·大纲 617 / 章节·正文 540（可视 540）</td></tr>
+  <tr><td>章节列表</td><td class="num">157 行 × 32px = 5493px（可视 398px），行宽 181px</td></tr>
+  <tr><td>稿件正文</td><td class="num">pre 441×317，scrollHeight 3893，14px / 23.8px</td></tr>
+  <tr><td>章节简述</td><td class="num">30 行 × 113px = 3430px，每行 3 个控件</td></tr>
+  <tr><td>「⋯」按钮 / 菜单</td><td class="num">39×32 / 180×254（7 项，每项 162×32）</td></tr>
+  <tr><td>侧栏导航</td><td class="num">5 项 × 255×35，块高 185px（侧栏可用 611px）</td></tr>
+</table>
+
+<h3>B. 源码索引</h3>
+<table>
+  <tr><th>位置</th><th>说明</th></tr>
+  <tr><td><code>public/styles.css:6670</code></td><td><code>#novelLocationBlock { margin-top: auto }</code>——图1 中部空洞的成因；织书台无对应规则</td></tr>
+  <tr><td><code>public/styles.css:6664</code> / <code>7248</code></td><td><code>.novel-preview-body</code> / <code>.writer-scroll</code>：两页右栏滚动容器，规则逐字相同</td></tr>
+  <tr><td><code>public/styles.css:8832-8835</code></td><td>两页三栏网格（<code>.8fr / 1.8fr / 1fr</code>，无间距）</td></tr>
+  <tr><td><code>public/styles.css:8846-8851</code></td><td>中栏 <code>overflow:hidden</code> + <code>.wb-book-stage-body</code> 滚动 + 操作栏为兄弟节点</td></tr>
+  <tr><td><code>public/styles.css:8854-8855</code></td><td><code>.wb-book-action-dock</code>：固定 71px、<code>padding:12px 0 0</code>、上边框</td></tr>
+  <tr><td><code>public/styles.css:6597-6605</code></td><td>拆书匠操作栏 <code>position:sticky; bottom:0; z-index:3</code>（当前无滚动祖先，不生效）与主按钮右对齐</td></tr>
+  <tr><td><code>public/styles.css:7438-7439</code></td><td>织书台操作栏：普通 flex 行、按钮左对齐</td></tr>
+  <tr><td><code>public/styles.css:8829-8830</code></td><td>阶段页签尺寸与选中态</td></tr>
+  <tr><td><code>public/styles.css:8858-8874</code></td><td>medium / narrow 两档的列数、抽屉、底部面板切换条、控件高度</td></tr>
+  <tr><td><code>public/styles.css:11526-11539</code></td><td>聊天背景 / 模型皮肤开启时，两页面板与操作栏改用毛玻璃</td></tr>
+  <tr><td><code>public/index.html:1190-1194</code></td><td>拆书匠阶段页签（短名 + <code>aria-pressed</code>）</td></tr>
+  <tr><td><code>public/index.html:1481-1517</code></td><td>拆书匠右栏静态结构（面板头、三个区块、两个按钮初始 <code>hidden</code>）</td></tr>
+  <tr><td><code>public/index.html:2045-2125</code></td><td>织书台右栏静态结构（面板头、生成进度、输入来源、保存状态、路径块）</td></tr>
+  <tr><td><code>public/js/25-novel.js:70-73</code></td><td><code>bookTitleLabel()</code>：处理自带《》的书名</td></tr>
+  <tr><td><code>public/js/25-novel.js:1778</code></td><td><code>作品《${title}》已保存。</code>——双书名号来源</td></tr>
+  <tr><td><code>public/js/25-novel.js:1885-1890</code></td><td>「保存后会怎样」与「保存状态只是状态信息，不是按钮。」</td></tr>
+  <tr><td><code>public/js/25-novel.js:1916-1920</code></td><td>拆书匠「打开保存位置」需 <code>can_open_folder && pywebview</code></td></tr>
+  <tr><td><code>public/js/25-novel.js:217-242</code>、<code>315-318</code></td><td><code>STAGE_COPY</code>（长名）与 <code>stageLabel()</code></td></tr>
+  <tr><td><code>public/js/27-writer.js:1749-1754</code></td><td><code>PLAN_EMPTY_TEXT</code>：四句写死的兜底文案</td></tr>
+  <tr><td><code>public/js/27-writer.js:2974-2991</code></td><td>织书台保存位置两个按钮的显示条件（只看 <code>can_open_folder</code>）</td></tr>
+  <tr><td><code>public/js/22a-workbench-ui.js:7-14</code></td><td><code>watchWorkbenchSize</code>：<code>wide=1000</code> / <code>narrow=760</code> 判定</td></tr>
+</table>
+
+<footer>
+  核查时间：2026-12-05 · 环境：源码版（start.bat，127.0.0.1:8794）· 视口 1280×720 · 浅色主题 / skin 17_qwen。<br>
+  本报告只做走查与建议，未修改任何代码；所有「实测」数字来自该环境，medium / narrow / 暗色 / 冻结版未实机验证。
+</footer>
+
+</div>
+</body>
+</html>

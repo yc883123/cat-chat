@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cat Chat · 任务总管 · 协作对话 UI 预览</title>
+<!--
+  只读设计预览：不连后端、不调模型、不读真实数据，视频缩略图是 CSS 占位。
+  范围：用户提需求，多个自建 Agent（设置页里的「提示词 + 工具集」Agent）在一条对话里协作。
+  不含：任务总管介入 / 自动编排。
+  例子全稿统一：小说《雨夜便利店》前三章 → 8 段竖屏视频。
+  成员：导演 Agent（组长）→ 提示词师、编程助手（组员，向导演汇报）。
+-->
+<style>
+:root{
+  --brand-100:#EDECFF;--brand-400:#9B82FF;--brand-500:#7C5CFF;--brand-600:#6D5AE6;--brand-700:#5A47C4;
+  --n0:#FFFFFF;--n50:#F8F9FC;--n100:#F1F2F7;--n200:#E6E8F0;--n300:#D2D6E3;--n400:#A9AFC2;--n500:#7A8099;--n800:#2A2E40;--n900:#1E2138;
+  --bg:var(--n50);--surface:var(--n0);--surface-2:var(--n100);--inset:var(--n50);
+  --line:var(--n200);--line-strong:var(--n300);--text:var(--n800);--muted:var(--n500);
+  --accent:var(--brand-500);--accent-solid:var(--brand-600);--accent-soft:var(--brand-100);--violet-line:#C9BCF5;--violet-deep:var(--brand-700);
+  --sidebar:var(--n900);--sidebar-line:rgba(255,255,255,.10);--sidebar-muted:#989FC0;
+  --success:#12A594;--success-soft:#DCF4F0;--warning:#E8930C;--warning-soft:#FCF0E0;--danger:#DC4A46;--danger-soft:#FCE8E7;--info:#3B82C4;--info-soft:#E6F1FB;
+  --c-dir:#E8930C;--c-prm:#7C5CFF;--c-cod:#3B82C4;--c-edt:#D96C94;
+  --shadow-1:0 1px 2px rgba(30,33,56,.06),0 1px 3px rgba(30,33,56,.04);
+  --shadow-3:0 12px 32px rgba(30,33,56,.12),0 4px 8px rgba(30,33,56,.06);
+  --font:"Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#E9EBF2;color:var(--text);font:13px/1.6 var(--font);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,h4,p{margin:0}
+[hidden]{display:none!important}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--n300);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+
+/* 预览工具条 */
+.pv-bar{height:52px;display:flex;align-items:center;gap:10px;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.pv-id{font-weight:700;font-size:12.5px;white-space:nowrap}
+.pv-id small{display:block;font-weight:500;color:var(--muted);font-size:10.5px;line-height:1.2}
+.seg{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}
+.seg button{border:0;border-radius:6px;padding:5px 11px;background:transparent;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.seg button.on{background:var(--surface);color:var(--accent-solid);font-weight:700;box-shadow:var(--shadow-1)}
+.pv-sp{flex:1}
+.pv-hint{font-size:10.5px;color:var(--muted);white-space:nowrap}
+.pv-stage{height:calc(100dvh - 52px);padding:14px;display:flex;justify-content:center}
+.pv-shell{width:100%;max-width:1440px;height:100%;background:var(--bg);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:var(--shadow-3);position:relative;display:flex}
+.scene{display:none;flex:1;min-width:0;min-height:0}
+.scene.on{display:flex}
+
+/* 原子 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:4px 11px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);font-size:12px;white-space:nowrap}
+.btn:hover{border-color:var(--accent);color:var(--accent-solid)}
+.btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:650}
+.btn.primary:hover{color:#fff;filter:brightness(1.05)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.tiny{min-height:24px;padding:2px 8px;font-size:11px;border-radius:7px}
+.btn.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,var(--line))}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:99px;background:var(--surface-2);color:var(--muted);font-size:10.5px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+.chip.acc{background:var(--accent-soft);color:var(--violet-deep);border-color:var(--violet-line)}
+.chip.ok{background:var(--success-soft);color:var(--success)}
+.chip.wait{background:var(--warning-soft);color:#9A6A05}
+.chip.bad{background:var(--danger-soft);color:var(--danger)}
+.chip.info{background:var(--info-soft);color:var(--info)}
+.av{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:none;color:#fff;font-weight:700;font-size:12px}
+.av.u{background:var(--brand-700)}
+.av.dir{background:var(--c-dir)}.av.prm{background:var(--c-prm)}.av.cod{background:var(--c-cod)}.av.edt{background:var(--c-edt)}
+.av.sm{width:22px;height:22px;border-radius:7px;font-size:10px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--n400);display:inline-block;flex:none}
+.dot.run{background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.dot.ok{background:var(--success)}
+.dot.wait{background:var(--warning)}
+.hint{font-size:10.8px;color:var(--muted);line-height:1.6}
+.inp{width:100%;padding:6px 9px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);font-size:12px;outline:0}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.note{padding:9px 12px;border:1px dashed var(--violet-line);border-radius:10px;background:#F6F4FF;font-size:11px;line-height:1.65}
+.note b{color:var(--violet-deep)}
+
+/* 侧栏 */
+.rail{width:236px;flex:none;background:var(--sidebar);color:#EEF0F7;display:flex;flex-direction:column}
+.rail-top{display:flex;align-items:center;gap:9px;padding:13px 12px 10px}
+.rail-mark{width:28px;height:28px;border-radius:8px;background:linear-gradient(145deg,var(--brand-400),var(--brand-600));display:grid;place-items:center;font-weight:700}
+.rail-top small{display:block;color:var(--sidebar-muted);font-size:10px}
+.mode{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:2px 10px 10px;padding:3px;border:1px solid var(--sidebar-line);border-radius:8px}
+.mode button{border:0;border-radius:6px;padding:5px 0;background:transparent;color:var(--sidebar-muted);font-size:10.5px}
+.mode button.on{background:rgba(255,255,255,.12);color:#fff;font-weight:700}
+.rail-new{margin:0 10px 10px;padding:8px;border:1px solid var(--sidebar-line);border-radius:9px;background:rgba(124,92,255,.18);color:#fff;font-size:11.5px;font-weight:650}
+.rail-lbl{padding:6px 14px;color:var(--sidebar-muted);font-size:10px;letter-spacing:.4px}
+.rail-list{padding:0 8px;display:flex;flex-direction:column;gap:2px;overflow:auto;flex:1}
+.conv{display:flex;gap:9px;align-items:flex-start;width:100%;padding:8px 9px;border:0;border-radius:8px;background:transparent;color:var(--sidebar-muted);text-align:left}
+.conv:hover{background:rgba(255,255,255,.07);color:#fff}
+.conv.on{background:rgba(255,255,255,.10);color:#fff;box-shadow:inset 2px 0 0 var(--brand-400)}
+.conv b{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv small{display:flex;align-items:center;gap:5px;font-size:10px;opacity:.8;margin-top:2px}
+.stack{display:flex;flex:none;margin-top:2px}
+.stack .av{width:18px;height:18px;border-radius:6px;font-size:9px;border:1.5px solid var(--sidebar);margin-right:-5px}
+.rail-foot{padding:10px 12px;border-top:1px solid var(--sidebar-line);color:var(--sidebar-muted);font-size:10.5px}
+
+/* 主区 */
+.main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.topbar{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+.topbar h1{font-size:14.5px;font-weight:700;white-space:nowrap}
+.ttabs{display:flex;gap:2px;height:52px;align-items:stretch}
+.ttabs button{border:0;background:transparent;padding:0 12px;color:var(--muted);font-size:12px;box-shadow:inset 0 -2px 0 transparent}
+.ttabs button.on{color:var(--accent-solid);font-weight:700;box-shadow:inset 0 -2px 0 var(--accent-solid)}
+.ttabs em{font-style:normal;font-size:9px;padding:0 5px;border-radius:99px;background:var(--accent-soft);color:var(--violet-deep);margin-left:4px}
+.topbar .sp{flex:1}
+
+/* 组队 */
+.setup{flex:1;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) 340px;min-height:0}
+.setup-main{padding:18px 22px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.setup-main h2{font-size:16px}
+.setup-main .sub{font-size:11.5px;color:var(--muted);margin-top:3px}
+.fld>label{display:block;font-size:11.5px;font-weight:650;margin-bottom:6px}
+.mtable{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.mrow{display:grid;grid-template-columns:28px minmax(150px,1.1fr) minmax(130px,.9fr) minmax(130px,.9fr) minmax(130px,.9fr);gap:10px;align-items:center;padding:10px 12px;border-top:1px solid var(--line)}
+.mrow.head{border-top:0;background:var(--inset);font-size:10.5px;color:var(--muted);font-weight:650;padding:7px 12px}
+.mrow.off .m-who,.mrow.off select{opacity:.45}
+.ck{width:18px;height:18px;border-radius:5px;border:1px solid var(--line-strong);background:var(--surface);display:grid;place-items:center;color:transparent;font-size:11px;padding:0}
+.ck[aria-checked="true"]{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+.m-who{display:flex;gap:9px;align-items:center;min-width:0}
+.m-who b{font-size:12px;display:block}
+.m-who small{display:block;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow select{padding:5px 7px;font-size:11.5px}
+.switches{display:flex;flex-direction:column;gap:8px}
+.sw{display:flex;align-items:flex-start;gap:9px;font-size:11.5px;cursor:pointer;user-select:none}
+.sw i{width:30px;height:17px;border-radius:99px;background:var(--n300);position:relative;flex:none;margin-top:1px}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:120ms}
+.sw.on i{background:var(--accent-solid)}
+.sw.on i::after{left:15px}
+.sw small{display:block;color:var(--muted);font-size:10.5px}
+.setup-side{border-left:1px solid var(--line);background:var(--inset);padding:18px 16px;display:flex;flex-direction:column;gap:12px;overflow:auto}
+.setup-side h3{font-size:12.5px}
+.org{display:flex;flex-direction:column;align-items:center;gap:0;padding:14px 8px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.onode{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface);font-size:11px;white-space:nowrap}
+.onode b{font-size:11px}
+.onode small{display:block;font-size:9.5px;color:var(--muted)}
+.onode.me{background:var(--accent-soft);border-color:var(--violet-line)}
+.olevel{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;position:relative;padding-top:16px}
+.olevel::before{content:"";position:absolute;top:0;left:50%;width:1px;height:16px;background:var(--line-strong)}
+.obranch{display:flex;flex-direction:column;align-items:center}
+.org-warn{font-size:11px;color:var(--danger);background:var(--danger-soft);border-radius:8px;padding:7px 9px}
+.setup-foot{display:flex;gap:8px;align-items:center;padding-top:4px}
+
+/* 对话布局 */
+.chat{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 300px;min-height:0}
+.chat-col{display:flex;flex-direction:column;min-width:0;min-height:0}
+.chat-head{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--surface);flex:none;flex-wrap:wrap}
+.chat-head h2{font-size:13.5px}
+.chat-head .sp{flex:1}
+.filters{display:flex;gap:4px;flex-wrap:wrap}
+.filters button{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:1px 9px;font-size:10.5px;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.filters button.on{background:var(--accent-soft);border-color:var(--violet-line);color:var(--violet-deep);font-weight:650}
+.log{flex:1;min-height:0;overflow:auto;padding:16px 22px 20px;display:flex;flex-direction:column;gap:12px}
+.log.no-internal .msg.internal{display:none}
+.msg{display:flex;gap:10px;align-items:flex-start}
+.msg.user{flex-direction:row-reverse}
+.card{max-width:min(720px,84%);min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:4px 13px 13px 13px;padding:10px 13px;box-shadow:var(--shadow-1)}
+.msg.user .card{background:#F0EDFF;border-color:var(--violet-line);border-radius:13px 4px 13px 13px}
+.msg[data-from="director"] .card{border-left:3px solid var(--c-dir)}
+.msg[data-from="prompt"] .card{border-left:3px solid var(--c-prm)}
+.msg[data-from="coder"] .card{border-left:3px solid var(--c-cod)}
+.mh{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px}
+.mh b{font-size:11.5px}
+.role{font-size:9.5px;padding:0 6px;border-radius:99px;background:var(--surface-2);color:var(--muted)}
+.role.lead{background:var(--warning-soft);color:#9A6A05;font-weight:650}
+.route{font-size:9.8px;color:var(--muted);padding:0 6px;border-radius:5px;background:var(--inset);border:1px solid var(--line);font-family:var(--mono)}
+.mt{font-size:9.5px;color:var(--muted);margin-left:auto}
+.mx{font-size:11.8px;line-height:1.75}
+.mx p{margin:0 0 6px}.mx p:last-child{margin:0}
+.mx code{font-family:var(--mono);font-size:10.5px;padding:0 4px;border-radius:4px;background:var(--surface-2)}
+.at{color:var(--violet-deep);font-weight:650}
+.ma{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.file{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--inset);font-size:10.5px}
+.file i{font-style:normal;font-size:9px;font-weight:700;padding:1px 4px;border-radius:4px;background:var(--accent-soft);color:var(--violet-deep)}
+.shots{width:100%;border-collapse:collapse;font-size:10.8px;margin-top:6px}
+.shots td,.shots th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.shots th{color:var(--muted);font-weight:600;font-size:10px}
+.shots td:first-child{white-space:nowrap;color:var(--muted)}
+.fold{margin-top:7px}
+.code{font-family:var(--mono);font-size:10.5px;line-height:1.6;background:#1E2138;color:#DDE1F0;border-radius:9px;padding:10px 12px;white-space:pre;overflow:auto}
+.code .k{color:#C3A6FF}.code .s{color:#9FE0C8}.code .c{color:#7A8099}
+
+/* Agent 之间的交接 */
+.msg.internal .card{background:var(--inset);border-style:dashed;box-shadow:none;max-width:min(640px,78%)}
+.msg.internal .av{width:24px;height:24px;border-radius:7px;font-size:10px;opacity:.9}
+.msg.internal{padding-left:20px}
+.pass{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:650}
+.pass .arrow{color:var(--n400)}
+.tag-int{font-size:9px;padding:0 6px;border-radius:99px;background:var(--info-soft);color:var(--info);font-weight:650}
+
+.sys{align-self:center;font-size:10.3px;color:var(--muted);padding:3px 11px;border-radius:99px;background:var(--surface);border:1px solid var(--line);text-align:center;max-width:86%}
+
+/* 工具确认 */
+.tool{border:1px solid var(--warning);background:var(--warning-soft);border-radius:10px;padding:10px 12px;margin-top:8px;font-size:11px;line-height:1.65}
+.tool b{color:#9A6A05}
+.tool .row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.tool.done{border-color:color-mix(in srgb,var(--success) 50%,var(--line));background:var(--success-soft)}
+.tool.done b{color:var(--success)}
+.tool.denied{border-color:color-mix(in srgb,var(--danger) 40%,var(--line));background:var(--danger-soft)}
+.tool.denied b{color:var(--danger)}
+
+/* 输入区 */
+.composer{flex:none;padding:10px 18px 13px;border-top:1px solid var(--line);background:var(--surface);position:relative}
+.cc{border:1px solid var(--line-strong);border-radius:12px;padding:8px 10px;background:var(--surface)}
+.cc:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.cc textarea{width:100%;border:0;outline:0;resize:none;background:transparent;font-size:12.5px;line-height:1.6;min-height:40px}
+.cc-bar{display:flex;align-items:center;gap:6px;margin-top:4px}
+.cc-bar .sp{flex:1}
+.to{font-size:10.5px;color:var(--muted)}
+.to b{color:var(--violet-deep)}
+.mention{position:absolute;left:28px;bottom:calc(100% - 6px);width:280px;background:var(--surface);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow-3);padding:5px;z-index:10}
+.mention button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;padding:6px 7px;border-radius:7px;text-align:left}
+.mention button:hover,.mention button.hl{background:var(--accent-soft)}
+.mention b{font-size:11.5px;display:block}
+.mention small{font-size:10px;color:var(--muted);display:block}
+
+/* 右栏 */
+.side{border-left:1px solid var(--line);background:var(--inset);overflow:auto;min-height:0}
+.side section{padding:13px 14px;border-bottom:1px solid var(--line)}
+.side h3{font-size:12px;display:flex;align-items:center;gap:6px;margin-bottom:9px}
+.side h3 small{margin-left:auto;font-weight:500;color:var(--muted);font-size:10px}
+.tree{display:flex;flex-direction:column;gap:6px}
+.tn{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.tn.child{margin-left:18px;position:relative}
+.tn.child::before{content:"";position:absolute;left:-11px;top:-7px;width:9px;height:24px;border-left:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong);border-bottom-left-radius:6px}
+.tn b{font-size:11px;display:block}
+.tn small{font-size:9.5px;color:var(--muted);display:block;font-family:var(--mono)}
+.tn .st{margin-left:auto;font-size:10px;color:var(--muted);display:flex;align-items:center;gap:5px;white-space:nowrap}
+.art{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:9px;background:var(--surface);margin-bottom:6px;font-size:10.8px}
+.art i{font-style:normal;font-size:9px;font-weight:700;padding:2px 5px;border-radius:5px;background:var(--accent-soft);color:var(--violet-deep);flex:none}
+.art span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.art small{color:var(--muted);font-size:9.5px}
+
+/* 批量出片 */
+.batch{margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--inset);padding:10px}
+.batch-h{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:8px}
+.bar{height:6px;border-radius:99px;background:var(--surface-2);overflow:hidden;flex:1}
+.bar i{display:block;height:100%;background:var(--accent-solid);border-radius:99px;transition:width .4s}
+.vgrid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px}
+.vt{position:relative;aspect-ratio:9/16;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--surface-2)}
+.vt .ph{position:absolute;inset:0}
+.vt.done .ph{background:linear-gradient(160deg,#2B3354,#4A3F78 55%,#C47408)}
+.vt.done.alt .ph{background:linear-gradient(160deg,#1F3B4D,#3B82C4 60%,#9FE0C8)}
+.vt.run .ph{background:repeating-linear-gradient(135deg,var(--surface-2) 0 8px,var(--accent-soft) 8px 16px);animation:slide 1.2s linear infinite;background-size:200% 200%}
+@keyframes slide{to{background-position:100% 0}}
+.vt.bad .ph{background:linear-gradient(160deg,#4A2B2B,#8E3B39)}
+.vt .lb{position:absolute;left:5px;top:5px;font-size:9.5px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+.vt .st{position:absolute;left:4px;right:4px;bottom:4px;font-size:9px;text-align:center;border-radius:5px;padding:1px 0;background:rgba(255,255,255,.88);color:var(--text)}
+.vt.run .lb{color:var(--violet-deep);text-shadow:none}
+.vt.wait .lb{color:var(--muted);text-shadow:none}
+.vt .play{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:rgba(255,255,255,.85);display:grid;place-items:center;font-size:9px;color:var(--text)}
+
+/* 手机 */
+.m-stage{flex:1;display:grid;place-items:center;padding:14px;gap:20px;grid-template-columns:auto 300px;justify-content:center}
+.phone{width:380px;height:min(100%,790px);border-radius:34px;border:7px solid #262A3C;background:var(--bg);box-shadow:0 22px 60px rgba(20,22,38,.32);overflow:hidden;display:flex;flex-direction:column}
+.p-top{flex:none;background:var(--surface);border-bottom:1px solid var(--line);padding:8px 12px}
+.p-top .l1{display:flex;align-items:center;gap:8px}
+.p-top b{font-size:13px}
+.p-top .sp{flex:1}
+.p-team{display:flex;gap:6px;margin-top:8px;overflow-x:auto}
+.p-team span{display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 3px;border-radius:99px;border:1px solid var(--line);font-size:10px;white-space:nowrap;background:var(--inset)}
+.p-log{flex:1;min-height:0;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:9px}
+.p-log .card{max-width:88%;padding:8px 10px}
+.p-log .mx{font-size:11px}
+.p-log .msg.internal{padding-left:10px}
+.p-comp{flex:none;padding:8px 10px 12px;background:var(--surface);border-top:1px solid var(--line);display:flex;gap:6px;align-items:center}
+.p-comp input{flex:1;border:1px solid var(--line-strong);border-radius:99px;padding:7px 12px;font-size:12px;outline:0}
+.m-notes{display:flex;flex-direction:column;gap:10px;align-self:center}
+
+.toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:99;padding:8px 14px;border-radius:10px;background:var(--n900);color:#fff;font-size:11.5px;opacity:0;transition:opacity .18s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<div class="pv-bar">
+  <div class="pv-id">任务总管 · 协作对话<small>只读预览 · 不连后端 · 不调模型</small></div>
+  <div class="seg" id="seg">
+    <button data-scene="setup">① 组队</button>
+    <button data-scene="chat" class="on">② 协作对话</button>
+    <button data-scene="batch">③ 批量出片</button>
+    <button data-scene="mobile">④ 手机</button>
+  </div>
+  <div class="pv-sp"></div>
+  <div class="pv-hint" id="pvHint">例子：《雨夜便利店》前三章 → 8 段竖屏视频</div>
+</div>
+
+<div class="pv-stage"><div class="pv-shell">
+
+<!-- 侧栏：所有桌面场景共用 -->
+<aside class="rail" id="rail">
+  <div class="rail-top"><div class="rail-mark">C</div><div><b style="font-size:12.5px">Cat Chat</b><small>任务总管</small></div></div>
+  <div class="mode"><button data-toast="切到对话模块">对话</button><button data-toast="切到工作台">工作台</button><button class="on">任务</button></div>
+  <button class="rail-new" data-goto="setup">＋ 新建协作对话</button>
+  <div class="rail-lbl">协作对话</div>
+  <div class="rail-list">
+    <button class="conv on" data-goto="chat">
+      <div class="stack"><span class="av dir">导</span><span class="av prm">提</span><span class="av cod">码</span></div>
+      <div style="min-width:0"><b>雨夜便利店 · 做成视频</b><small><span class="dot run"></span>编程助手 等你确认</small></div>
+    </button>
+    <button class="conv" data-toast="另一条协作对话（示例）">
+      <div class="stack"><span class="av prm">提</span><span class="av edt">剪</span></div>
+      <div style="min-width:0"><b>猫咖开业 15 秒广告</b><small><span class="dot ok"></span>已完成 · 昨天</small></div>
+    </button>
+    <button class="conv" data-toast="另一条协作对话（示例）">
+      <div class="stack"><span class="av dir">导</span><span class="av prm">提</span></div>
+      <div style="min-width:0"><b>短篇《潮汐》分镜试做</b><small><span class="dot"></span>已归档</small></div>
+    </button>
+  </div>
+  <div class="rail-foot">成员来自「设置 → Agent」</div>
+</aside>
+
+<!-- ================= ① 组队 ================= -->
+<section class="scene" id="scene-setup">
+  <div class="main">
+    <div class="topbar">
+      <h1>任务总管</h1>
+      <div class="ttabs"><button data-toast="原有的任务列表，不变">任务</button><button class="on">协作对话<em>新</em></button></div>
+      <div class="sp"></div>
+    </div>
+    <div class="setup">
+      <div class="setup-main">
+        <div><h2>新建协作对话</h2><p class="sub">选几个你在设置里建好的 Agent，定谁带头、谁向谁汇报、各走哪个 API。建好以后就是一条群聊。</p></div>
+
+        <div class="fld"><label>对话名称</label><input class="inp" id="teamName" value="雨夜便利店 · 做成视频" style="max-width:420px"></div>
+
+        <div class="fld">
+          <label>成员</label>
+          <div class="mtable" id="mtable">
+            <div class="mrow head"><span></span><span>Agent（设置里的提示词 + 工具集）</span><span>向谁汇报</span><span>API 供应商</span><span>模型</span></div>
+
+            <div class="mrow" data-id="director">
+              <button class="ck" role="checkbox" aria-checked="true">✓</button>
+              <div class="m-who"><span class="av dir">导</span><div><b>导演 Agent</b><small>拆镜头、派活、审稿 · 工具 3</small></div></div>
+              <select class="inp m-lead"></select>
+              <select class="inp m-prov"><option>DeepSeek API</option><option>TE 中转</option><option>摆烂中转</option></select>
+              <select class="inp m-model"><option>DeepSeek Chat</option><option>DeepSeek Reasoner</option></select>
+            </div>
+            <div class="mrow" data-id="prompt" data-default-lead="director">
+              <button class="ck" role="checkbox" aria-checked="true">✓</button>
+              <div class="m-who"><span class="av prm">提</span><div><b>提示词师</b><small>写 H3 视频提示词 · Skill 2</small></div></div>
+              <select class="inp m-lead"></select>
+              <select class="inp m-prov"><option>Gemini API</option><option>TE 中转</option><option>摆烂中转</option></select>
+              <select class="inp m-model"><option>Gemini Pro</option><option>Gemini Flash</option></select>
+            </div>
+            <div class="mrow" data-id="coder" data-default-lead="director">
+              <button class="ck" role="checkbox" aria-checked="true">✓</button>
+              <div class="m-who"><span class="av cod">码</span><div><b>编程助手</b><small>写脚本、跑命令 · 工具 6</small></div></div>
+              <select class="inp m-lead"></select>
+              <select class="inp m-prov"><option>OpenAI API</option><option>TE 中转</option><option>摆烂中转</option></select>
+              <select class="inp m-model"><option>GPT</option><option>GPT Mini</option></select>
+            </div>
+            <div class="mrow off" data-id="editor" data-default-lead="director">
+              <button class="ck" role="checkbox" aria-checked="false">✓</button>
+              <div class="m-who"><span class="av edt">剪</span><div><b>剪辑师</b><small>拼接成片、配字幕 · 工具 2</small></div></div>
+              <select class="inp m-lead"></select>
+              <select class="inp m-prov"><option>TE 中转</option><option>Gemini API</option><option>OpenAI API</option></select>
+              <select class="inp m-model"><option>Gemini Pro</option><option>GPT</option></select>
+            </div>
+          </div>
+          <p class="hint" style="margin-top:6px">「向谁汇报」选「直接对你」的就是组长。组员交上来的东西先过组长，组长认了才往下走。API 供应商来自「设置 → API 供应商」，换供应商后模型列表跟着换。</p>
+        </div>
+
+        <div class="fld">
+          <label>对话规则</label>
+          <div class="switches">
+            <label class="sw on" data-sw><i></i><span>Agent 之间的交接我也能看到<small>关掉后只看各 Agent 对你说的话，交接收进折叠</small></span></label>
+            <label class="sw on" data-sw><i></i><span>运行命令、写文件、提交 ComfyUI 前先问我<small>成员只能用自己 Agent 工具集里有的工具，这里不额外放权</small></span></label>
+            <label class="sw" data-sw><i></i><span>组长审完一轮停下等我看<small>默认组长自己审完就往下派</small></span></label>
+          </div>
+        </div>
+      </div>
+
+      <aside class="setup-side">
+        <h3>这样组出来的上下级</h3>
+        <div class="org" id="org"></div>
+        <div class="org-warn" id="orgWarn" hidden></div>
+        <div class="note"><b>你可以 @ 任何人。</b>不 @ 的话，消息默认给组长。组员之间不互相派活，派活和退回都经组长，所以对话里能看出是谁让谁改的。</div>
+        <div class="note"><b>Agent 本身不改。</b>这里只记「用了哪个 Agent、走哪个 API、哪个模型」。设置页里改了 Agent 提示词，已经跑完的对话不受影响。</div>
+        <div class="setup-foot"><button class="btn" data-toast="预览稿：不保存">取消</button><div style="flex:1"></div><button class="btn primary" data-goto="chat">建好，开始对话</button></div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ② 协作对话 ================= -->
+<section class="scene on" id="scene-chat">
+  <div class="main">
+    <div class="topbar">
+      <h1>任务总管</h1>
+      <div class="ttabs"><button data-toast="原有的任务列表，不变">任务</button><button class="on">协作对话<em>新</em></button></div>
+      <div class="sp"></div>
+      <button class="btn tiny" data-goto="setup">成员与 API</button>
+      <button class="btn tiny" data-toast="暂停后所有成员停在当前一步">暂停</button>
+    </div>
+    <div class="chat">
+      <div class="chat-col">
+        <div class="chat-head">
+          <h2>雨夜便利店 · 做成视频</h2><span class="chip wait"><span class="dot wait"></span>等你确认</span>
+          <div class="sp"></div>
+          <div class="filters" id="filters">
+            <button class="on" data-filter="all">全部</button>
+            <button data-filter="director"><span class="dot" style="background:var(--c-dir)"></span>导演</button>
+            <button data-filter="prompt"><span class="dot" style="background:var(--c-prm)"></span>提示词师</button>
+            <button data-filter="coder"><span class="dot" style="background:var(--c-cod)"></span>编程助手</button>
+          </div>
+          <label class="sw on" id="swInternal" style="font-size:10.5px;align-items:center"><i></i>显示交接</label>
+        </div>
+
+        <div class="log" id="log">
+          <div class="msg user" data-from="user">
+            <span class="av u">你</span>
+            <div class="card">
+              <div class="mh"><b>你</b><span class="mt">10:20</span></div>
+              <div class="mx"><p>帮我把这本小说前三章做成视频，竖屏，每段 15 秒左右，人物前后要一致。</p></div>
+              <div class="ma"><span class="file"><i>TXT</i>雨夜便利店.txt · 前 3 章 · 2.1 万字</span></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><b>导演 Agent</b><span class="role lead">组长</span><span class="route">DeepSeek API · DeepSeek Chat</span><span class="mt">10:22</span></div>
+              <div class="mx">
+                <p>三章读完了。主线是夜班店员林夏和每晚十一点来买关东煮的男人，第三章停电那场是高潮。我拆成 8 个镜头，每段 15 秒，合起来两分钟。</p>
+                <p>分工：<span class="at">@提示词师</span> 按镜头表写 8 段视频提示词，人物外观用同一份设定；<span class="at">@编程助手</span> 先把批量提交 ComfyUI 的脚本写好，提示词定稿后再跑。</p>
+                <button class="btn tiny" data-expand>看镜头表（8）</button>
+                <div class="fold" hidden>
+                  <table class="shots">
+                    <tr><th>镜</th><th>画面</th><th>出处</th></tr>
+                    <tr><td>1</td><td>雨夜街角，便利店灯牌亮着，镜头慢推到玻璃门</td><td>第 1 章开头</td></tr>
+                    <tr><td>2</td><td>林夏在收银台后叠关东煮纸杯，抬头看钟：22:58</td><td>第 1 章</td></tr>
+                    <tr><td>3</td><td>男人推门进来，雨伞滴水，风铃响</td><td>第 1 章</td></tr>
+                    <tr><td>4</td><td>两人隔着柜台，他只说「老样子」</td><td>第 1 章</td></tr>
+                    <tr><td>5</td><td>第二天他没来，林夏多煮了一份</td><td>第 2 章</td></tr>
+                    <tr><td>6</td><td>停电，店里只剩应急灯</td><td>第 3 章</td></tr>
+                    <tr><td>7</td><td>男人举着手机电筒出现在门口</td><td>第 3 章</td></tr>
+                    <tr><td>8</td><td>来电，灯牌重新亮起，两人都没说话</td><td>第 3 章结尾</td></tr>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg internal" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><span class="pass">导演 Agent <span class="arrow">→</span> 提示词师</span><span class="tag-int">交接</span><span class="mt">10:22</span></div>
+              <div class="mx"><p>任务单：8 镜，9:16，每段 15 秒。林夏：齐肩黑发、深绿店员背心、左腕红绳；男人：灰色风衣、黑伞。每段写清镜头运动和环境声。</p></div>
+              <div class="ma"><span class="file"><i>JSON</i>镜头表_8镜.json</span><span class="file"><i>MD</i>人物设定.md</span></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="prompt">
+            <span class="av prm">提</span>
+            <div class="card">
+              <div class="mh"><b>提示词师</b><span class="role">组员 · 向导演汇报</span><span class="route">Gemini API · Gemini Pro</span><span class="mt">10:25</span></div>
+              <div class="mx">
+                <p>8 段写好了，交给导演过目。第 1 段这样写的：</p>
+                <p style="padding:7px 9px;border-radius:8px;background:var(--inset);font-size:11px">Vertical 9:16, night, heavy rain on an empty street corner. A small convenience store glows, its sign reflected in puddles. The camera slowly dollies toward the glass door… Ambient: rain on awning, distant traffic.</p>
+              </div>
+              <div class="ma"><span class="file"><i>MD</i>提示词_8镜_v1.md</span><span class="chip">交给 导演 Agent</span></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><b>导演 Agent</b><span class="role lead">组长</span><span class="route">DeepSeek API · DeepSeek Chat</span><span class="mt">10:26</span></div>
+              <div class="mx"><p>第 5 段林夏没戴红绳，第 7 段男人的风衣写成了黑色，跟设定对不上。退回 <span class="at">@提示词师</span> 改这两段，其余 6 段过了。</p></div>
+              <div class="ma"><span class="chip bad">退回 2 段</span><span class="chip ok">通过 6 段</span></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="prompt">
+            <span class="av prm">提</span>
+            <div class="card">
+              <div class="mh"><b>提示词师</b><span class="role">组员 · 向导演汇报</span><span class="route">Gemini API · Gemini Pro</span><span class="mt">10:27</span></div>
+              <div class="mx"><p>第 5、7 段改了，红绳和灰风衣都补上。</p></div>
+              <div class="ma"><span class="file"><i>MD</i>提示词_8镜_v2.md</span><span class="chip ok">导演已通过</span></div>
+            </div>
+          </div>
+
+          <div class="msg internal" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><span class="pass">导演 Agent <span class="arrow">→</span> 编程助手</span><span class="tag-int">交接</span><span class="mt">10:27</span></div>
+              <div class="mx"><p>提示词定稿 v2，可以跑了。工作流用造梦机里的「H3 图生视频 15s」，每段种子固定，方便单段重跑。</p></div>
+              <div class="ma"><span class="file"><i>MD</i>提示词_8镜_v2.md</span></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="coder">
+            <span class="av cod">码</span>
+            <div class="card">
+              <div class="mh"><b>编程助手</b><span class="role">组员 · 向导演汇报</span><span class="route">OpenAI API · GPT</span><span class="mt">10:29</span></div>
+              <div class="mx">
+                <p>脚本写好了：读提示词文件，每段填进工作流，排队提交到本机 ComfyUI，出来的视频按镜号命名。</p>
+                <button class="btn tiny" data-expand>看脚本</button>
+                <div class="fold" hidden><div class="code"><span class="k">for</span> shot <span class="k">in</span> load_prompts(<span class="s">"提示词_8镜_v2.md"</span>):
+    wf = load_workflow(<span class="s">"H3_图生视频_15s.json"</span>)
+    wf[<span class="s">"6"</span>][<span class="s">"inputs"</span>][<span class="s">"text"</span>] = shot.prompt
+    wf[<span class="s">"3"</span>][<span class="s">"inputs"</span>][<span class="s">"seed"</span>] = shot.seed
+    queue(wf)   <span class="c"># POST 127.0.0.1:8188/prompt</span>
+wait_all(save_as=<span class="s">"out/雨夜便利店/镜{n:02d}.mp4"</span>)</div></div>
+              </div>
+              <div class="tool" id="toolCard">
+                <b>编程助手要运行命令，等你点头</b><br>
+                <code>python batch_comfy.py --shots 1-8</code><br>
+                会往本机 ComfyUI 提交 8 个任务，按现在的显卡大约要 40 分钟。这个命令在编程助手的工具集里，只对这一次有效。
+                <div class="row"><button class="btn tiny primary" data-tool="allow">允许这次</button><button class="btn tiny" data-tool="first">先只跑第 1 段试试</button><button class="btn tiny danger" data-tool="deny">不行</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="composer">
+          <div class="mention" id="mention" hidden>
+            <button data-name="导演 Agent"><span class="av dir sm">导</span><div><b>导演 Agent</b><small>组长 · DeepSeek API</small></div></button>
+            <button data-name="提示词师"><span class="av prm sm">提</span><div><b>提示词师</b><small>组员 · Gemini API</small></div></button>
+            <button data-name="编程助手"><span class="av cod sm">码</span><div><b>编程助手</b><small>组员 · OpenAI API</small></div></button>
+          </div>
+          <div class="cc">
+            <textarea id="ccInput" rows="2" placeholder="说点什么，输入 @ 指定发给谁，不指定就发给组长"></textarea>
+            <div class="cc-bar">
+              <button class="btn tiny ghost" id="atBtn">@ 成员</button>
+              <button class="btn tiny ghost" data-toast="可以附小说、图片、参考视频">＋ 附件</button>
+              <span class="to" id="toLabel">发给 <b>导演 Agent</b>（组长）</span>
+              <div class="sp"></div>
+              <button class="btn tiny primary" id="sendBtn">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side">
+        <section>
+          <h3>成员 <small>3 人 · 1 个组长</small></h3>
+          <div class="tree">
+            <div class="tn" style="background:var(--accent-soft);border-color:var(--violet-line)"><span class="av u sm">你</span><div><b>你</b></div></div>
+            <div class="tn child"><span class="av dir sm">导</span><div><b>导演 Agent · 组长</b><small>DeepSeek API · DeepSeek Chat</small></div><span class="st"><span class="dot ok"></span>派完了</span></div>
+            <div class="tn child" style="margin-left:36px"><span class="av prm sm">提</span><div><b>提示词师</b><small>Gemini API · Gemini Pro</small></div><span class="st"><span class="dot ok"></span>交了 v2</span></div>
+            <div class="tn child" style="margin-left:36px"><span class="av cod sm">码</span><div><b>编程助手</b><small>OpenAI API · GPT</small></div><span class="st"><span class="dot wait"></span>等你确认</span></div>
+          </div>
+        </section>
+        <section>
+          <h3>产物 <small>点开看内容</small></h3>
+          <div class="art"><i>TXT</i><span>雨夜便利店.txt</span><small>你</small></div>
+          <div class="art"><i>JSON</i><span>镜头表_8镜.json</span><small>导演</small></div>
+          <div class="art"><i>MD</i><span>人物设定.md</span><small>导演</small></div>
+          <div class="art"><i>MD</i><span>提示词_8镜_v2.md</span><small>提示词师</small></div>
+          <div class="art"><i>PY</i><span>batch_comfy.py</span><small>编程助手</small></div>
+        </section>
+        <section>
+          <h3>用量 <small>本对话</small></h3>
+          <div class="hint">导演 3 次调用 · 提示词师 2 次 · 编程助手 1 次<br>每次调用都记了当时用的 API 和模型，事后能查。</div>
+        </section>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ③ 批量出片 ================= -->
+<section class="scene" id="scene-batch">
+  <div class="main">
+    <div class="topbar">
+      <h1>任务总管</h1>
+      <div class="ttabs"><button data-toast="原有的任务列表，不变">任务</button><button class="on">协作对话<em>新</em></button></div>
+      <div class="sp"></div>
+      <button class="btn tiny" data-toast="打开 out/雨夜便利店/">打开输出文件夹</button>
+    </div>
+    <div class="chat">
+      <div class="chat-col">
+        <div class="chat-head"><h2>雨夜便利店 · 做成视频</h2><span class="chip acc"><span class="dot run"></span>出片中 · 6 / 8</span><div class="sp"></div><span class="hint">上面的对话省略，接着 10:29 往下</span></div>
+        <div class="log">
+          <div class="msg user" data-from="user">
+            <span class="av u">你</span>
+            <div class="card"><div class="mh"><b>你</b><span class="mt">10:31</span></div><div class="mx"><p>允许这次。</p></div></div>
+          </div>
+          <div class="sys">你允许了编程助手运行 <code>batch_comfy.py --shots 1-8</code> · 10:31</div>
+
+          <div class="msg" data-from="coder">
+            <span class="av cod">码</span>
+            <div class="card" style="max-width:min(780px,90%)">
+              <div class="mh"><b>编程助手</b><span class="role">组员 · 向导演汇报</span><span class="route">OpenAI API · GPT</span><span class="mt">10:31 起</span></div>
+              <div class="mx"><p>8 个任务都进 ComfyUI 队列了，出来一段我贴一段。</p></div>
+              <div class="batch">
+                <div class="batch-h"><b>批量出片</b><span class="bar"><i id="bbar" style="width:72%"></i></span><span id="bcount">6 / 8</span><span class="hint">已用 29 分钟</span></div>
+                <div class="vgrid" id="vgrid">
+                  <div class="vt done"><div class="ph"></div><span class="lb">镜 1</span><span class="play">▶</span><span class="st">15s</span></div>
+                  <div class="vt done alt"><div class="ph"></div><span class="lb">镜 2</span><span class="play">▶</span><span class="st">15s</span></div>
+                  <div class="vt bad"><div class="ph"></div><span class="lb">镜 3</span><span class="play">▶</span><span class="st">导演退回</span></div>
+                  <div class="vt done alt"><div class="ph"></div><span class="lb">镜 4</span><span class="play">▶</span><span class="st">15s</span></div>
+                  <div class="vt done"><div class="ph"></div><span class="lb">镜 5</span><span class="play">▶</span><span class="st">15s</span></div>
+                  <div class="vt done alt"><div class="ph"></div><span class="lb">镜 6</span><span class="play">▶</span><span class="st">15s</span></div>
+                  <div class="vt run" id="vt7"><div class="ph"></div><span class="lb">镜 7</span><span class="st">生成中 41%</span></div>
+                  <div class="vt wait" id="vt8"><div class="ph"></div><span class="lb">镜 8</span><span class="st">排队</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><b>导演 Agent</b><span class="role lead">组长</span><span class="route">DeepSeek API · DeepSeek Chat</span><span class="mt">10:52</span></div>
+              <div class="mx"><p>看了已出的 6 段。第 3 段男人推门那下手是糊的，<span class="at">@编程助手</span> 等 8 段跑完换个种子单独重跑第 3 段，提示词不动。</p></div>
+              <div class="ma"><span class="chip ok">通过 5 段</span><span class="chip bad">重跑 镜 3</span></div>
+            </div>
+          </div>
+
+          <div class="msg internal" data-from="director">
+            <span class="av dir">导</span>
+            <div class="card">
+              <div class="mh"><span class="pass">导演 Agent <span class="arrow">→</span> 编程助手</span><span class="tag-int">交接</span><span class="mt">10:52</span></div>
+              <div class="mx"><p>队列空了以后：<code>--shots 3 --seed new</code>，出来覆盖 镜03.mp4，旧的留一份 镜03_旧.mp4。</p></div>
+            </div>
+          </div>
+
+          <div class="msg" data-from="coder">
+            <span class="av cod">码</span>
+            <div class="card">
+              <div class="mh"><b>编程助手</b><span class="role">组员 · 向导演汇报</span><span class="route">OpenAI API · GPT</span><span class="mt">10:53</span></div>
+              <div class="mx"><p>收到。重跑也是提交 ComfyUI，到时候再问你一次。</p></div>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="cc"><textarea rows="2" placeholder="比如：@导演 Agent 第 6 段也不太满意，雨太小了"></textarea>
+            <div class="cc-bar"><button class="btn tiny ghost" data-toast="预览稿：这里的 @ 只在 ② 里演示">@ 成员</button><span class="to">发给 <b>导演 Agent</b>（组长）</span><div class="sp"></div><button class="btn tiny primary" data-toast="预览稿不调模型">发送</button></div>
+          </div>
+        </div>
+      </div>
+      <aside class="side">
+        <section>
+          <h3>成员</h3>
+          <div class="tree">
+            <div class="tn"><span class="av dir sm">导</span><div><b>导演 Agent · 组长</b><small>DeepSeek API · DeepSeek Chat</small></div><span class="st"><span class="dot ok"></span>审片中</span></div>
+            <div class="tn child"><span class="av prm sm">提</span><div><b>提示词师</b><small>Gemini API · Gemini Pro</small></div><span class="st"><span class="dot"></span>空闲</span></div>
+            <div class="tn child"><span class="av cod sm">码</span><div><b>编程助手</b><small>OpenAI API · GPT</small></div><span class="st"><span class="dot run"></span>跑脚本</span></div>
+          </div>
+        </section>
+        <section>
+          <h3>ComfyUI 队列 <small>127.0.0.1:8188</small></h3>
+          <div class="art"><i>▶</i><span>镜 7 · H3 图生视频 15s</span><small id="q7">41%</small></div>
+          <div class="art"><i>…</i><span>镜 8 · H3 图生视频 15s</span><small>排队</small></div>
+          <div class="art"><i>⟲</i><span>镜 3 重跑</span><small>待确认</small></div>
+          <div class="hint">队列由编程助手的脚本提交，造梦机的历史里也看得到这些任务。</div>
+        </section>
+        <section>
+          <h3>产物 <small>out/雨夜便利店/</small></h3>
+          <div class="art"><i>MP4</i><span>镜01 ～ 镜06.mp4</span><small>6 个</small></div>
+          <div class="art"><i>MD</i><span>提示词_8镜_v2.md</span><small>提示词师</small></div>
+          <div class="art"><i>PY</i><span>batch_comfy.py</span><small>编程助手</small></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ================= ④ 手机 ================= -->
+<section class="scene" id="scene-mobile">
+  <div class="m-stage">
+    <div class="phone">
+      <div class="p-top">
+        <div class="l1"><button class="btn tiny ghost" data-toast="返回协作对话列表">‹</button><b>雨夜便利店 · 做成视频</b><div class="sp"></div><span class="chip wait">等你确认</span></div>
+        <div class="p-team">
+          <span><span class="av dir sm">导</span>导演 · 组长</span>
+          <span><span class="av prm sm">提</span>提示词师</span>
+          <span><span class="av cod sm">码</span>编程助手</span>
+        </div>
+      </div>
+      <div class="p-log">
+        <div class="msg user"><span class="av u sm">你</span><div class="card"><div class="mx">前三章做成视频，竖屏，每段 15 秒。</div><div class="ma"><span class="file"><i>TXT</i>雨夜便利店.txt</span></div></div></div>
+        <div class="msg" data-from="director"><span class="av dir sm">导</span><div class="card"><div class="mh"><b>导演</b><span class="role lead">组长</span><span class="route">DeepSeek</span></div><div class="mx">拆成 8 镜。<span class="at">@提示词师</span> 写提示词，<span class="at">@编程助手</span> 写批量脚本。</div></div></div>
+        <div class="msg internal"><span class="av dir sm">导</span><div class="card"><div class="mh"><span class="pass">导演 → 提示词师</span><span class="tag-int">交接</span></div><div class="mx">任务单 + 人物设定</div></div></div>
+        <div class="msg" data-from="prompt"><span class="av prm sm">提</span><div class="card"><div class="mh"><b>提示词师</b><span class="route">Gemini</span></div><div class="mx">8 段写好，第 5、7 段被导演退回已改。</div></div></div>
+        <div class="msg" data-from="coder"><span class="av cod sm">码</span><div class="card"><div class="mh"><b>编程助手</b><span class="route">GPT</span></div><div class="mx">脚本写好了。</div>
+          <div class="tool" style="font-size:10.5px"><b>要运行命令</b><br><code>batch_comfy.py --shots 1-8</code> · 约 40 分钟<div class="row"><button class="btn tiny primary" data-toast="已允许（预览）">允许这次</button><button class="btn tiny danger" data-toast="已拒绝（预览）">不行</button></div></div>
+        </div></div>
+      </div>
+      <div class="p-comp"><button class="btn tiny ghost" data-toast="弹出成员列表">@</button><input placeholder="发给组长"><button class="btn tiny primary" data-toast="预览稿不调模型">发送</button></div>
+    </div>
+    <div class="m-notes">
+      <div class="note"><b>窄屏只留对话。</b>成员收成顶部一排，点头像看他用的 API 和状态；产物和队列从头像菜单进。</div>
+      <div class="note"><b>API 只写简称。</b>窄屏放不下「供应商 · 模型」全称，点发言人名字能看全。</div>
+      <div class="note"><b>确认卡跟着发言走。</b>要你点头的那条消息里直接有按钮，不用去右栏找。</div>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+</div></div>
+
+<script>
+(function(){
+  var toastEl = document.getElementById('toast'), tt;
+  function toast(m){ toastEl.textContent = m; toastEl.classList.add('show'); clearTimeout(tt); tt = setTimeout(function(){ toastEl.classList.remove('show'); }, 1800); }
+
+  // 场景切换
+  var hints = { setup:'选成员、定上下级、给每人指定 API', chat:'用户提需求，几个 Agent 在一条对话里分工', batch:'编程助手的脚本批量提交 ComfyUI 出视频', mobile:'手机上看同一条协作对话' };
+  var seg = document.getElementById('seg'), rail = document.getElementById('rail');
+  function go(k){
+    seg.querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.scene === k); });
+    document.querySelectorAll('.scene').forEach(function(s){ s.classList.toggle('on', s.id === 'scene-' + k); });
+    document.getElementById('pvHint').textContent = hints[k];
+    rail.hidden = (k === 'mobile');
+  }
+  seg.addEventListener('click', function(e){ var b = e.target.closest('button[data-scene]'); if(b) go(b.dataset.scene); });
+  document.addEventListener('click', function(e){
+    var g = e.target.closest('[data-goto]'); if(g){ go(g.dataset.goto); return; }
+    var t = e.target.closest('[data-toast]'); if(t){ toast(t.dataset.toast); }
+  });
+
+  // ---------- ① 组队 ----------
+  var catalog = {
+    'DeepSeek API':['DeepSeek Chat','DeepSeek Reasoner'],
+    'Gemini API':['Gemini Pro','Gemini Flash'],
+    'OpenAI API':['GPT','GPT Mini'],
+    'TE 中转':['Gemini Pro','GPT','DeepSeek Chat'],
+    '摆烂中转':['Gemini Pro','GPT','DeepSeek Chat']
+  };
+  var rows = Array.prototype.slice.call(document.querySelectorAll('.mrow[data-id]'));
+  function info(r){
+    return { id:r.dataset.id, on:r.querySelector('.ck').getAttribute('aria-checked') === 'true',
+      name:r.querySelector('.m-who b').textContent, av:r.querySelector('.m-who .av').outerHTML,
+      lead:r.querySelector('.m-lead').value, prov:r.querySelector('.m-prov').value, model:r.querySelector('.m-model').value };
+  }
+  function fillLeads(){
+    var on = rows.map(info).filter(function(m){ return m.on; });
+    rows.forEach(function(r){
+      var sel = r.querySelector('.m-lead'), cur = sel.value || r.dataset.defaultLead || '';
+      sel.innerHTML = '<option value="">直接对你（组长）</option>' + on.filter(function(m){ return m.id !== r.dataset.id; })
+        .map(function(m){ return '<option value="' + m.id + '">' + m.name + '</option>'; }).join('');
+      sel.value = on.some(function(m){ return m.id === cur && m.id !== r.dataset.id; }) ? cur : '';
+    });
+  }
+  function renderOrg(){
+    var ms = rows.map(info).filter(function(m){ return m.on; });
+    var byId = {}; ms.forEach(function(m){ byId[m.id] = m; });
+    var warn = document.getElementById('orgWarn');
+    var cyc = ms.some(function(m){ var seen = {}, c = m; while(c && c.lead){ if(seen[c.id]) return true; seen[c.id] = 1; c = byId[c.lead]; } return false; });
+    function node(m, depth){
+      var kids = ms.filter(function(x){ return x.lead === m.id; });
+      var tag = depth === 0 ? '组长' : '向' + byId[m.lead].name + '汇报';
+      return '<div class="obranch"><div class="onode">' + m.av.replace('class="av ', 'class="av sm ') + '<div><b>' + m.name + '</b><small>' + tag + ' · ' + m.prov + ' / ' + m.model + '</small></div></div>' +
+        (kids.length && depth < 4 ? '<div class="olevel">' + kids.map(function(k){ return node(k, depth + 1); }).join('') + '</div>' : '') + '</div>';
+    }
+    var roots = ms.filter(function(m){ return !m.lead || !byId[m.lead]; });
+    var html = '<div class="onode me"><span class="av u sm">你</span><b>你</b></div>';
+    if(cyc){ warn.hidden = false; warn.textContent = '汇报关系绕成了圈，至少要有一个人「直接对你」。'; }
+    else if(!ms.length){ warn.hidden = false; warn.textContent = '至少选一个成员。'; }
+    else if(roots.length > 1){ warn.hidden = false; warn.textContent = '现在有 ' + roots.length + ' 个组长。可以这样用，但不 @ 人时消息会同时给他们。'; }
+    else warn.hidden = true;
+    if(!cyc && roots.length) html += '<div class="olevel">' + roots.map(function(r){ return node(r, 0); }).join('') + '</div>';
+    document.getElementById('org').innerHTML = html;
+  }
+  rows.forEach(function(r){
+    r.querySelector('.ck').addEventListener('click', function(){
+      var on = this.getAttribute('aria-checked') !== 'true';
+      this.setAttribute('aria-checked', on); r.classList.toggle('off', !on);
+      fillLeads(); renderOrg();
+    });
+    r.querySelector('.m-lead').addEventListener('change', renderOrg);
+    r.querySelector('.m-prov').addEventListener('change', function(){
+      var ms = r.querySelector('.m-model'), prev = ms.value, list = catalog[this.value] || [];
+      ms.innerHTML = list.map(function(n){ return '<option>' + n + '</option>'; }).join('');
+      ms.value = list.indexOf(prev) >= 0 ? prev : list[0];
+      toast(info(r).name + '：' + this.value + ' · ' + ms.value + (list.indexOf(prev) >= 0 ? '' : '（原模型这个供应商没有，已换）'));
+      renderOrg();
+    });
+    r.querySelector('.m-model').addEventListener('change', renderOrg);
+  });
+  fillLeads(); renderOrg();
+  document.querySelectorAll('[data-sw]').forEach(function(el){ el.addEventListener('click', function(e){ e.preventDefault(); el.classList.toggle('on'); }); });
+
+  // ---------- ② 协作对话 ----------
+  var log = document.getElementById('log');
+  document.getElementById('filters').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-filter]'); if(!b) return;
+    this.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
+    var f = b.dataset.filter;
+    log.querySelectorAll('.msg').forEach(function(m){ m.style.display = (f === 'all' || m.dataset.from === 'user' || m.dataset.from === f) ? '' : 'none'; });
+    log.querySelectorAll('.sys').forEach(function(s){ s.style.display = f === 'all' ? '' : 'none'; });
+  });
+  var swI = document.getElementById('swInternal');
+  swI.addEventListener('click', function(e){ e.preventDefault(); swI.classList.toggle('on'); log.classList.toggle('no-internal', !swI.classList.contains('on')); toast(swI.classList.contains('on') ? '显示 Agent 之间的交接' : '只看对你说的话'); });
+  document.addEventListener('click', function(e){
+    var b = e.target.closest('[data-expand]'); if(!b) return;
+    var f = b.parentNode.querySelector('.fold'); if(!f) return;
+    f.hidden = !f.hidden; b.textContent = f.hidden ? b.textContent.replace('收起', '看') : b.textContent.replace(/^看/, '收起');
+  });
+
+  // 工具确认
+  document.getElementById('toolCard').addEventListener('click', function(e){
+    var b = e.target.closest('[data-tool]'); if(!b) return;
+    var card = this, k = b.dataset.tool;
+    if(k === 'deny'){ card.className = 'tool denied'; card.innerHTML = '<b>你没让跑</b><br>编程助手会把这件事报给导演 Agent，由组长决定下一步。'; }
+    else { card.className = 'tool done'; card.innerHTML = '<b>你允许了' + (k === 'first' ? '只跑第 1 段' : '这次运行') + '</b><br><code>python batch_comfy.py --shots ' + (k === 'first' ? '1' : '1-8') + '</code> · 10:31'; }
+    appendSys(k === 'deny' ? '你拒绝了编程助手运行脚本' : '你允许了编程助手运行脚本');
+    if(k !== 'deny') setTimeout(function(){ toast('切到「③ 批量出片」看后面'); }, 400);
+  });
+  function appendSys(t){ var d = document.createElement('div'); d.className = 'sys'; d.textContent = t; log.appendChild(d); log.scrollTop = log.scrollHeight; }
+
+  // @ 与发送
+  var input = document.getElementById('ccInput'), mention = document.getElementById('mention'), toLabel = document.getElementById('toLabel');
+  var names = ['导演 Agent','提示词师','编程助手'];
+  function targets(){ return names.filter(function(n){ return input.value.indexOf('@' + n) >= 0; }); }
+  function updateTo(){
+    var t = targets();
+    toLabel.innerHTML = t.length ? '发给 <b>' + t.join('、') + '</b>' : '发给 <b>导演 Agent</b>（组长）';
+  }
+  input.addEventListener('input', function(){
+    var v = input.value.slice(0, input.selectionStart);
+    mention.hidden = !/@$/.test(v);
+    updateTo();
+  });
+  document.getElementById('atBtn').addEventListener('click', function(){ mention.hidden = !mention.hidden; input.focus(); });
+  mention.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-name]'); if(!b) return;
+    var pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
+    if(!/@$/.test(before)) before += '@';
+    input.value = before + b.dataset.name + ' ' + after;
+    mention.hidden = true; input.focus(); updateTo();
+  });
+  function esc(s){ return s.replace(/[&<>]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+  function send(){
+    var v = input.value.trim(); if(!v) return;
+    var t = targets(), html = esc(v);
+    names.forEach(function(n){ html = html.split('@' + n).join('<span class="at">@' + n + '</span>'); });
+    var d = document.createElement('div'); d.className = 'msg user'; d.dataset.from = 'user';
+    d.innerHTML = '<span class="av u">你</span><div class="card"><div class="mh"><b>你</b><span class="chip acc">发给 ' + (t.length ? t.join('、') : '导演 Agent') + '</span><span class="mt">刚刚</span></div><div class="mx"><p>' + html + '</p></div></div>';
+    log.appendChild(d);
+    appendSys('预览稿不调模型，这里不会有回复');
+    input.value = ''; mention.hidden = true; updateTo();
+  }
+  document.getElementById('sendBtn').addEventListener('click', send);
+  input.addEventListener('keydown', function(e){
+    if(e.key === 'Escape'){ mention.hidden = true; }
+    if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); }
+  });
+
+  // ---------- ③ 批量出片：镜 7 进度走动 ----------
+  var p = 41, done = 6;
+  setInterval(function(){
+    if(!document.getElementById('scene-batch').classList.contains('on')) return;
+    var v7 = document.getElementById('vt7'), v8 = document.getElementById('vt8');
+    if(done >= 8) return;
+    p += 7;
+    if(p >= 100){
+      p = 0; done++;
+      var cur = done === 7 ? v7 : v8;
+      cur.className = 'vt done' + (done === 7 ? '' : ' alt');
+      cur.innerHTML = '<div class="ph"></div><span class="lb">镜 ' + done + '</span><span class="play">▶</span><span class="st">15s</span>';
+      if(done === 7){ v8.className = 'vt run'; v8.innerHTML = '<div class="ph"></div><span class="lb">镜 8</span><span class="st">生成中 0%</span>'; }
+      document.getElementById('bcount').textContent = done + ' / 8';
+      document.getElementById('bbar').style.width = (done / 8 * 100) + '%';
+    } else {
+      var r = done === 6 ? v7 : v8, st = r.querySelector('.st');
+      if(st) st.textContent = '生成中 ' + p + '%';
+      if(done === 6) document.getElementById('q7').textContent = p + '%';
+    }
+  }, 900);
+  document.getElementById('vgrid').addEventListener('click', function(e){
+    var v = e.target.closest('.vt'); if(!v) return;
+    var lb = v.querySelector('.lb').textContent;
+    toast(v.classList.contains('done') ? '播放 ' + lb + '（占位）' : v.classList.contains('bad') ? lb + '：导演退回，等重跑' : lb + '：还没出来');
+  });
+})();
+</script>
+</body>
+</html>

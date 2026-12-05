@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协作对话管理界面 · 方案预览 · 2026-12-05</title>
+<style>
+/* 产品明暗两套 token（取自 public/styles.css 的 :root 与 html[data-theme="dark"]），mockup 与真机同色 */
+:root{
+  color-scheme:light;
+  --bg:#F8F9FC; --surface:#FFFFFF; --surface-2:#F1F2F7; --surface-inset:#F8F9FC;
+  --line:#E6E8F0; --line-strong:#D2D6E3; --text:#2A2E40; --muted:#7A8099;
+  --accent:#7C5CFF; --accent-solid:#6D5AE6; --accent-soft:#EDECFF;
+  --sidebar:#1E2138; --sidebar-line:rgba(255,255,255,.10); --sidebar-text:#F1F2F7; --sidebar-muted:#989FC0; --sidebar-hover:rgba(255,255,255,.07);
+  --success:#12A594; --success-soft:#DCF4F0; --warning:#E8930C; --warning-soft:#FCF0E0; --danger:#DC4A46; --danger-soft:#FCE8E7;
+  --shadow-2:0 4px 12px rgba(30,33,56,.08), 0 2px 4px rgba(30,33,56,.04);
+  --shadow-3:0 12px 32px rgba(30,33,56,.12), 0 4px 8px rgba(30,33,56,.06);
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#111522; --surface:#171a24; --surface-2:#1d2130; --surface-inset:#121620;
+  --line:#2b3143; --line-strong:#3d455c; --text:#e3e7ef; --muted:#8d96ad;
+  --accent:#7C5CFF; --accent-solid:#6D5AE6; --accent-soft:color-mix(in srgb,var(--accent) 28%,var(--surface));
+  --sidebar:#0d1019; --sidebar-line:rgba(255,255,255,.1); --sidebar-text:#e3e7ef; --sidebar-muted:#9ca6bd; --sidebar-hover:rgba(255,255,255,.08);
+  --success-soft:#163c3b; --warning-soft:#46351a; --danger-soft:#452322;
+  --shadow-2:0 6px 20px rgba(0,0,0,.45); --shadow-3:0 12px 32px rgba(0,0,0,.55);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:14.5px/1.7 "Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+
+/* ── 文档外壳 ── */
+.wrap{max-width:1240px;margin:0 auto;padding:36px 22px 110px}
+header{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:30px}
+h1{font-size:26px;line-height:1.35;margin:0 0 10px}
+.sub{color:var(--muted);font-size:14px}
+.sub b{color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.chip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--muted)}
+h2{font-size:20px;margin:52px 0 8px;display:flex;align-items:center;gap:10px}
+h2 .num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:13px;font-weight:700;flex:none}
+h3{font-size:15px;margin:24px 0 8px}
+.lead{color:var(--muted);margin:0 0 16px}
+.lead b{color:var(--text)}
+p{margin:10px 0}
+code{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+.note{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 10px 10px 10px;background:var(--surface);padding:12px 15px;margin:16px 0;font-size:13.5px}
+.note.warn{border-left-color:var(--warning)}
+.note b{color:var(--text)}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+.caption{color:var(--muted);font-size:12.5px;margin:10px 2px 0}
+.caption b{color:var(--text)}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th,td{border-bottom:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+th{background:var(--surface-inset);font-size:12.5px;color:var(--muted);font-weight:650}
+tr:last-child td{border-bottom:0}
+.yes{color:var(--success);font-weight:650}
+.no{color:var(--danger);font-weight:650}
+.theme-btn{margin-left:auto;background:var(--surface);border:1px solid var(--line-strong);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--text)}
+
+/* ── 应用零件（复刻协作页） ── */
+.btn{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--text);padding:4px 10px;font-size:12px;white-space:nowrap}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
+.btn.danger{border-color:color-mix(in srgb,var(--danger) 60%,var(--line));color:var(--danger)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.pill{font-size:11px;border-radius:999px;padding:2px 9px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.pill.idle{background:var(--surface-2);color:var(--muted)}
+.pill.run{background:var(--success-soft);color:var(--success)}
+.pill.wait{background:var(--warning-soft);color:var(--warning)}
+.pill.fail{background:var(--danger-soft);color:var(--danger)}
+.tag{font-size:11px;border-radius:5px;padding:1px 7px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.ver{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.av{width:30px;height:30px;flex:none;border-radius:9px;background:var(--accent-solid);color:#fff;display:inline-grid;place-items:center;font-weight:700;font-size:13px}
+.crew-color-1{background:#277aae}.crew-color-2{background:#387b68}.crew-color-3{background:#92612e}.crew-color-4{background:#785080}
+.stack{display:flex;padding-right:5px}
+.stack .av{width:19px;height:20px;font-size:11px;border:1px solid var(--surface);margin-right:-5px;border-radius:6px}
+.check{width:18px;height:18px;flex:none;border-radius:5px;border:1.5px solid var(--line-strong);background:var(--surface);display:inline-grid;place-items:center;padding:0}
+.check[aria-checked="true"]{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+.check[aria-checked="mixed"]{background:var(--accent-soft);border-color:var(--accent-solid);color:var(--accent-solid)}
+.check svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.check[aria-checked="false"] svg{opacity:0}
+
+/* ── 整页骨架 ── */
+.frame{display:grid;grid-template-columns:236px minmax(0,1fr);border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg);min-height:660px}
+.rail{background:var(--sidebar);color:var(--sidebar-text);padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.rail-new{background:var(--accent-solid);border:0;border-radius:8px;color:#fff;font-weight:600;padding:7px 10px;font-size:12.5px;text-align:center}
+.rail-head{display:flex;align-items:center;gap:8px;padding:4px 4px 0}
+.rail-head strong{font-size:13px}
+.rail-manage{margin-left:auto;border:1px solid var(--sidebar-line);background:transparent;color:var(--sidebar-muted);border-radius:7px;font-size:11.5px;padding:2px 8px}
+.rail-manage[aria-pressed="true"]{background:rgba(124,92,255,.22);color:#fff;border-color:transparent}
+.rail-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.rail-item{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px}
+.rail-item[aria-current="true"]{background:var(--sidebar-hover);box-shadow:inset 2px 0 var(--accent)}
+.rail-item>span:last-child{min-width:0}
+.rail-item b{display:block;font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail-item small{display:block;font-size:11px;color:var(--sidebar-muted)}
+.rail-note{color:var(--sidebar-muted);font-size:11px;padding:0 4px}
+
+.page{display:flex;flex-direction:column;min-width:0}
+.topbar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.topbar .back{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px}
+.topbar h4{margin:0;font-size:15px}
+.topbar .count{font-size:12px;color:var(--muted)}
+.spacer{flex:1;min-width:0}
+.toolbar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.search{display:flex;align-items:center;gap:6px;flex:1;min-width:200px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:4px 9px}
+.search svg{width:14px;height:14px;flex:none;fill:none;stroke:var(--muted);stroke-width:2}
+.search input{border:0;outline:0;background:transparent;width:100%;min-width:0;font-size:12.5px}
+.segs{display:flex;gap:5px;flex-wrap:wrap}
+.seg{font-size:11.5px;border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;color:var(--muted);background:var(--surface)}
+.seg[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.toolbar select{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:4px 8px;font-size:12px}
+.batchbar{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--accent-soft);font-size:12.5px}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 340px;flex:1;min-height:0}
+.list{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.row{position:relative;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid transparent;border-radius:10px;cursor:pointer}
+.row:hover{background:var(--surface-2)}
+.row[aria-current="true"]{background:var(--surface);border-color:var(--line);box-shadow:inset 2px 0 var(--accent)}
+.row.is-archived .row-title b{color:var(--muted)}
+.row-main{min-width:0;flex:1}
+.row-title{display:flex;align-items:center;gap:7px;min-width:0}
+.row-title b{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-meta{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--muted);margin-top:3px;min-width:0}
+.row-meta .stack{flex:none}
+.row-meta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row time{font-size:11.5px;color:var(--muted);white-space:nowrap;flex:none}
+.row .more{border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:6px;flex:none}
+.row .more:hover{background:var(--surface-2);color:var(--text)}
+.menu{position:absolute;right:10px;top:calc(100% - 4px);z-index:5;width:190px;padding:5px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2);font-size:12.5px}
+.menu button{display:block;width:100%;text-align:left;padding:6px 9px;border:0;border-radius:7px;background:transparent}
+.menu button:hover:not(:disabled){background:var(--surface-2)}
+.menu button:disabled{opacity:.5;cursor:not-allowed}
+.menu button.danger{color:var(--danger)}
+.menu small{display:block;font-size:10.5px;color:var(--muted);padding:0 9px 4px}
+.menu .sep{height:1px;margin:4px;background:var(--line)}
+.empty{margin:auto;padding:40px 16px;text-align:center;color:var(--muted);font-size:13px}
+
+/* 成员编制总览 */
+.roster{border-left:1px solid var(--line);background:var(--surface-inset);padding:14px;display:flex;flex-direction:column;gap:12px;overflow:auto;min-width:0}
+.roster-head{display:flex;align-items:center;gap:8px}
+.roster-head b{font-size:13.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.roster h5{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:650}
+.org{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:8px}
+.org-you{display:inline-block;border:1px solid var(--line);border-radius:9px;padding:2px 9px;font-size:12px;background:var(--accent-soft);margin-bottom:6px}
+.org-lead{border-left:2px solid var(--line);padding-left:9px;margin-left:4px;display:flex;flex-direction:column;gap:6px}
+.org-children{margin-left:16px;padding-left:9px;border-left:2px dashed var(--line);display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.person{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.person .av{width:26px;height:26px;border-radius:8px;font-size:12px}
+.person-main{min-width:0;flex:1}
+.person-name{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.person-name b{font-size:12.5px}
+.person-name small{font-size:11px;color:var(--muted)}
+.person-route{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.person-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px}
+.mini{font-size:10.5px;border:1px solid var(--line-strong);border-radius:6px;padding:0 6px;color:var(--muted);white-space:nowrap}
+.mini.full{border-color:color-mix(in srgb,var(--danger) 45%,var(--line));color:var(--danger)}
+.rules{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12px}
+.rules li{display:flex;align-items:center;gap:7px;margin:0}
+.rules i{width:26px;height:15px;border-radius:20px;background:var(--accent-solid);position:relative;flex:none;display:inline-block}
+.rules i::after{content:"";position:absolute;top:2.5px;left:13px;width:10px;height:10px;border-radius:50%;background:#fff}
+.rules li.off i{background:var(--line-strong)}
+.rules li.off i::after{left:2.5px}
+.rules li.off{color:var(--muted)}
+.roster-foot{margin-top:auto;display:flex;gap:8px;flex-wrap:wrap}
+
+/* 弹层 */
+.modal{position:fixed;inset:0;z-index:20;background:rgba(4,6,14,.62);display:grid;place-items:center;padding:16px}
+.dialog{width:min(440px,100%);background:var(--surface);border:1px solid var(--line-strong);border-radius:14px;box-shadow:var(--shadow-3);padding:18px;display:flex;flex-direction:column;gap:12px}
+.dialog h4{margin:0;font-size:15px}
+.dialog p{margin:0;font-size:13px;color:var(--muted)}
+.dialog ul{margin:0;padding-left:20px;font-size:13px}
+.dialog input{width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:6px 9px;font-size:13px}
+.dialog .warnbox{border:1px solid color-mix(in srgb,var(--danger) 45%,var(--line));background:var(--danger-soft);border-radius:9px;padding:9px 11px;font-size:12.5px}
+.dialog .rowbtn{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:30;background:var(--sidebar);color:#fff;border-radius:10px;padding:8px 14px;font-size:12.5px;box-shadow:var(--shadow-3);max-width:min(520px,92vw)}
+
+/* 入口小样 */
+.mini-stage{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:start}
+.chathead{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:10px;position:relative}
+.chathead .title{font-weight:700;font-size:14px}
+.chathead .sw{display:flex;gap:5px;align-items:center}
+.chathead .sw .av{width:22px;height:22px;border-radius:7px;font-size:11px}
+.chathead .menu{right:10px;top:calc(100% + 4px);width:200px}
+
+/* 手机 375 */
+.phone{width:375px;border:1px solid var(--line-strong);border-radius:22px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow-2)}
+.phone .topbar{padding:9px 12px}
+.phone .toolbar{padding:8px 12px;gap:7px}
+.phone .segs{flex-wrap:nowrap;overflow:auto;max-width:100%}
+.phone .seg{flex:none}
+.phone .list{padding:6px}
+.phone .row{padding:9px 10px}
+.phone .roster-inline{margin:2px 6px 8px;border:1px solid var(--line);border-radius:11px;background:var(--surface-inset);padding:10px;display:flex;flex-direction:column;gap:9px}
+.phone .batchbar{position:sticky;bottom:0;border-top:1px solid var(--line);border-bottom:0}
+.phone-wrap{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
+@media(max-width:900px){
+  .frame{grid-template-columns:1fr}
+  .rail{display:none}
+  .body{grid-template-columns:1fr}
+  .roster{border-left:0;border-top:1px solid var(--line)}
+  .mini-stage{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>协作对话管理界面 · 方案预览</h1>
+  <div class="sub">独立整页，落在任务总管「协作对话」里（<code>#crewBody</code>，<code>mode='manage'</code>）。像对话模块那样能管：<b>搜索筛选、归档 / 取消归档、改名、删除</b>；自己的特色先做<b>成员编制总览</b>。下面是可点的原型，状态都能点出来。</div>
+  <div class="chips">
+    <span class="chip">范围：搜索筛选 + 归档 + 改名 + 删除</span>
+    <span class="chip">特色：成员编制总览</span>
+    <span class="chip">配色：产品明暗两套 token</span>
+    <span class="chip">交互：可点，含弹层与批量</span>
+    <button type="button" class="theme-btn" id="themeBtn">切到浅色</button>
+  </div>
+</header>
+
+<h2><span class="num">0</span>入口：三个地方进管理页，侧栏轻量列表不动</h2>
+<p class="lead">侧栏那列「头像栈 + 名称 + 状态」继续留着快速切换；管理页只在需要整理时打开，占主区整页。</p>
+<div class="mini-stage">
+  <div class="rail" style="border-radius:10px">
+    <button type="button" class="rail-new">＋ 新建协作对话</button>
+    <div class="rail-head"><strong>协作对话</strong><button type="button" class="rail-manage" aria-pressed="true">管理</button></div>
+    <div class="rail-list">
+      <div class="rail-item" aria-current="true"><span class="stack"><span class="av crew-color-1">导</span><span class="av crew-color-2">提</span><span class="av crew-color-3">编</span></span><span><b>雨夜便利店 · 做成视频</b><small>运行中 · 4 位成员</small></span></div>
+      <div class="rail-item"><span class="stack"><span class="av crew-color-4">拆</span><span class="av crew-color-1">审</span></span><span><b>拆书匠第三卷</b><small>待审批 · 3 位成员</small></span></div>
+    </div>
+    <small class="rail-note">成员来自设置中的 Agent</small>
+  </div>
+  <div>
+    <div class="chathead">
+      <span style="color:var(--muted)">‹</span><span class="title">雨夜便利店 · 做成视频</span><span class="pill run">运行中</span>
+      <span class="sw"><span class="pill">群聊</span><span class="av crew-color-1">导</span><span class="av crew-color-2">提</span><span class="av crew-color-3">编</span></span>
+      <span class="spacer"></span><span class="btn">暂停</span><span class="btn ghost">⋯</span>
+      <div class="menu">
+        <button type="button">成员与 API</button>
+        <button type="button">成员与产物</button>
+        <button type="button" style="color:var(--accent)">管理协作对话</button>
+        <div class="sep"></div>
+        <small>显示交接：全部 / 只看交接 / 只看回复</small>
+      </div>
+    </div>
+    <div class="caption"><b>入口 1</b> 侧栏标题行右侧「管理」（当前页按下态）。<b>入口 2</b> 群聊头部 ⋯ 菜单加「管理协作对话」。<b>入口 3</b> 空态里给一个次要入口。管理页顶部 <b>‹</b> 回到刚才那条协作对话。</div>
+  </div>
+</div>
+<div class="note">管理页<b>不是</b>成员与 API 编辑页：改成员、模型、规则仍在 ⋯ →「成员与 API」。管理页只管「有哪些协作对话、叫什么、留不留」。</div>
+
+<h2><span class="num">1</span>整页骨架：左列表，右成员编制</h2>
+<p class="lead">顶栏（返回 / 标题 / 组数 / 新建）→ 工具条（搜索 / 筛选 / 排序 / 多选）→ 批量条（只在多选时出现）→ 左列表 + 右编制面板。点一行，右边换成那一组的编制。</p>
+<div class="frame" id="stage">
+  <aside class="rail">
+    <button type="button" class="rail-new">＋ 新建协作对话</button>
+    <div class="rail-head"><strong>协作对话</strong><button type="button" class="rail-manage" aria-pressed="true">管理</button></div>
+    <div class="rail-list" id="railList"></div>
+    <small class="rail-note">成员来自设置中的 Agent</small>
+  </aside>
+  <main class="page">
+    <div class="topbar">
+      <button type="button" class="back" aria-label="返回">‹</button>
+      <h4>协作对话管理</h4>
+      <span class="count" id="count"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn primary">＋ 新建协作对话</button>
+    </div>
+    <div class="toolbar">
+      <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"></circle><path d="M10.6 10.6 14 14"></path></svg><input id="q" type="search" placeholder="搜索组名、成员或模型" aria-label="搜索协作对话"></label>
+      <div class="segs" id="filters" role="group" aria-label="筛选">
+        <button type="button" class="seg" data-filter="active" aria-pressed="true">全部</button>
+        <button type="button" class="seg" data-filter="running">进行中</button>
+        <button type="button" class="seg" data-filter="waiting">待确认</button>
+        <button type="button" class="seg" data-filter="paused">已暂停</button>
+        <button type="button" class="seg" data-filter="failed">失败</button>
+        <button type="button" class="seg" data-filter="archived">已归档</button>
+      </div>
+      <select id="sort" aria-label="排序">
+        <option value="recent">最近更新</option>
+        <option value="name">名称</option>
+        <option value="size">成员数</option>
+      </select>
+      <button type="button" class="btn" id="multi" aria-pressed="false">多选</button>
+    </div>
+    <div class="batchbar" id="batchbar" hidden>
+      <button type="button" class="check" id="all" role="checkbox" aria-checked="false" aria-label="全选"><svg viewBox="0 0 16 16"><path d="M3.5 8.4 6.6 11.5 12.5 5"></path></svg></button>
+      <span id="batchCount">已选 0 个</span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="batchArchive">归档</button>
+      <button type="button" class="btn danger" id="batchDelete">删除</button>
+      <button type="button" class="btn ghost" id="batchExit">退出多选</button>
+    </div>
+    <div class="body">
+      <div class="list" id="list"></div>
+      <aside class="roster" id="roster"></aside>
+    </div>
+  </main>
+</div>
+<div class="caption">可点：<b>搜索</b>（组名 / 成员 / 模型）、<b>筛选</b>、<b>排序</b>、<b>多选</b>（勾选框替换 ⋯，出现批量条）、行内 <b>⋯</b>（改名 / 归档 / 删除）、点行看<b>成员编制</b>。运行中或待确认的组，⋯ 里的归档和删除是灰的并写明原因。</div>
+
+<h2><span class="num">2</span>列表行：一眼看清「什么组、谁在组里、能不能动」</h2>
+<table>
+  <tr><th style="width:150px">位置</th><th>写什么</th><th style="width:250px">为什么</th></tr>
+  <tr><td>勾选框 / ⋯</td><td>平时是 ⋯ 菜单；多选时换成勾选框（同对话模块：批量模式收起 ⋯ 和拖拽）</td><td>两种模式互不干扰</td></tr>
+  <tr><td>组名 + 状态胶囊</td><td>组名；状态用现有口径：待命 / 排队中 / 运行中 / 待审批 / 等你回复 / 已暂停 / 回复失败 / 回复中断</td><td>状态是筛选和护栏的依据</td></tr>
+  <tr><td>编制摘要</td><td>头像栈（最多 3 个）+「组长 导演 · 3 组员」+「3 个模型」</td><td>协作对话的「内容」是编制，不是消息条数</td></tr>
+  <tr><td>版本 v3</td><td>当前成员版本（<code>revision</code>）</td><td>改过成员配置后好认；删除 / 改名都按版本核对</td></tr>
+  <tr><td>已归档标</td><td>归档后名字变灰并带「已归档」</td><td>与对话模块一致</td></tr>
+  <tr><td>时间</td><td>相对时间（刚刚 / 3 分钟前 / 12-04）</td><td>与对话模块一致</td></tr>
+</table>
+
+<h2><span class="num">3</span>成员编制总览：协作对话自己的那一块</h2>
+<p class="lead">右侧面板按「你 → 组长 → 组员」把这一组怎么组的摆出来：每位成员的供应商与模型、权限档位、思考强度；下面是三条对话规则。数据全部来自现有 <code>GET /api/crews</code> 的成员快照（<code>provider_name / model_name / permission_mode / reasoning_effort / rules</code>），<b>不需要新读接口</b>。</p>
+<ul>
+  <li><b>为什么放右边而不是行内展开：</b>编制是这一组最常被问的事（「这组谁在、用的哪个模型、谁有完全权限」），行内塞不下，也不想为它再点一次。</li>
+  <li><b>多组长也照实画：</b>每位组长带自己的组员，组员按汇报对象归位（预览里「官网改版文案」就是两位组长）。</li>
+  <li><b>权限档位用描边区分：</b>「完全」用警示色描边，一眼看出哪位成员不需要确认就能执行工具。</li>
+  <li><b>底部两个动作：</b>「打开对话」回到群聊；「成员与 API」去改编制（沿用现有编辑页）。</li>
+  <li><b>没纳入本次：</b>产物与用量汇总、复制为新协作、导出记录——按你选的范围先不做。</li>
+</ul>
+
+<h2><span class="num">4</span>搜索、筛选、排序：都在前端做</h2>
+<ul>
+  <li><b>搜索</b>匹配组名、成员名、模型名（不搜群聊正文）。列表数据已在内存里，输入即筛，不需要后端改动。</li>
+  <li><b>筛选</b>六档：全部（不含已归档）/ 进行中 / 待确认 / 已暂停 / 失败 / 已归档。默认「全部」把已归档收起来，归档才真的能清场。</li>
+  <li><b>排序</b>：最近更新（默认，与后端 <code>ORDER BY updated_at DESC</code> 一致）/ 名称 / 成员数。手动拖拽排序先不做。</li>
+  <li>筛不到东西时给一句「没有匹配的协作对话」+「清空筛选」。</li>
+</ul>
+
+<h2><span class="num">5</span>批量：归档 / 取消归档 / 删除，护栏写在按钮上</h2>
+<p class="lead">批量条与对话模块同构：全选三态、已选 N 个、归档（全是已归档时变「取消归档」）、删除、退出多选；分批顺序提交并显示「正在删除 3/8」，某批失败整批不算完成、可重试。</p>
+<table>
+  <tr><th style="width:170px">状态</th><th style="width:120px">归档</th><th style="width:120px">删除</th><th>不可用时按钮旁写什么</th></tr>
+  <tr><td>待命 / 回复失败 / 回复中断</td><td class="yes">可以</td><td class="yes">可以</td><td>—</td></tr>
+  <tr><td>已暂停（没有成员在跑）</td><td class="yes">可以</td><td class="yes">可以</td><td>—</td></tr>
+  <tr><td>已暂停（还有成员在收尾）</td><td class="no">不可以</td><td class="no">不可以</td><td>还有成员在跑，等这一轮收尾</td></tr>
+  <tr><td>运行中 / 排队中</td><td class="no">不可以</td><td class="no">不可以</td><td>先暂停并等当前步收尾</td></tr>
+  <tr><td>待审批 / 等你回复</td><td class="no">不可以</td><td class="no">不可以</td><td>先处理待确认项</td></tr>
+  <tr><td>已归档</td><td class="yes">取消归档</td><td class="yes">可以</td><td>—</td></tr>
+</table>
+<div class="note warn">归档<b>不</b>停任务：它只是把这组从默认列表收起来。所以运行中、待确认的组不允许归档，避免把还等着你点头的事藏起来。删除只对「没有在途 Run」的组开放。</div>
+
+<h2><span class="num">6</span>改名：只改名字，不重跑模型校验</h2>
+<div class="mini-stage" style="grid-template-columns:minmax(0,1fr)">
+  <div class="dialog" style="box-shadow:none">
+    <h4>改名</h4>
+    <input value="雨夜便利店 · 做成视频" maxlength="160" aria-label="协作对话名称">
+    <p>只改名称，成员、模型和规则不动。</p>
+    <div class="rowbtn"><button type="button" class="btn">取消</button><button type="button" class="btn primary">保存</button></div>
+  </div>
+</div>
+<div class="note">现有 <code>PATCH /api/crews/{id}</code> 改个名字也会重新拉每家供应商的模型目录并逐个校验成员模型，供应商连不上就整条失败。改名需要一条<b>只改名称</b>的接口（带 <code>expected_revision</code> + <code>request_id</code> 幂等），失败时输入框保留原样。</div>
+
+<h2><span class="num">7</span>删除：先把会一起清掉的东西摆出来</h2>
+<div class="mini-stage" style="grid-template-columns:minmax(0,1fr)">
+  <div class="dialog" style="box-shadow:none">
+    <h4>删除协作对话</h4>
+    <p>「拆书匠第三卷」及其以下内容会一并删除，无法恢复：</p>
+    <ul><li>群聊记录 86 条</li><li>成员会话 3 个（成员页里的独立对话）</li><li>产物 5 个、上传 12 个</li></ul>
+    <div class="warnbox">还有成员在跑或有待确认项时不能删；先暂停并等这一轮收尾。</div>
+    <div class="rowbtn"><button type="button" class="btn">取消</button><button type="button" class="btn danger">删除</button></div>
+  </div>
+</div>
+<ul>
+  <li>确认框里的四个数字（消息 / 成员会话 / 产物 / 上传）需要后端给一份汇总；列表接口不带这些计数。</li>
+  <li>批量删除时确认框只列可删的组数，不可删的留在勾选里并提示原因，不悄悄跳过。</li>
+</ul>
+
+<h2><span class="num">8</span>手机 375px：单列，编制就地展开</h2>
+<p class="lead">手机上不做左右分栏：筛选横向滚动，点一行就在它下面展开编制；多选时批量条吸底。</p>
+<div class="phone-wrap">
+  <div class="phone">
+    <div class="topbar"><span style="color:var(--muted)">‹</span><h4>协作对话管理</h4><span class="count">5 组</span></div>
+    <div class="toolbar">
+      <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6"></circle><path d="M10.6 10.6 14 14"></path></svg><input type="search" placeholder="搜索组名、成员或模型"></label>
+      <div class="segs"><span class="seg" aria-pressed="true">全部</span><span class="seg">进行中</span><span class="seg">待确认</span><span class="seg">已暂停</span><span class="seg">失败</span><span class="seg">已归档</span></div>
+    </div>
+    <div class="list">
+      <div class="row" aria-current="true">
+        <div class="row-main">
+          <div class="row-title"><b>雨夜便利店 · 做成视频</b><span class="pill run">运行中</span><span class="ver">v3</span></div>
+          <div class="row-meta"><span class="stack"><span class="av crew-color-1">导</span><span class="av crew-color-2">提</span><span class="av crew-color-3">编</span></span><span>组长 导演 · 3 组员</span></div>
+        </div>
+        <time>11:20</time><button type="button" class="more">⋯</button>
+      </div>
+      <div class="roster-inline">
+        <div class="org">
+          <span class="org-you">你</span>
+          <div class="org-lead">
+            <div class="person"><span class="av crew-color-1">导</span><div class="person-main"><div class="person-name"><b>导演</b><small>组长</small></div><div class="person-route">DeepSeek · deepseek-v4</div><div class="person-tags"><span class="mini">权限 审批</span><span class="mini">思考 高</span></div></div></div>
+            <div class="org-children">
+              <div class="person"><span class="av crew-color-2">提</span><div class="person-main"><div class="person-name"><b>提示词师</b><small>组员</small></div><div class="person-route">DeepSeek · deepseek-v4</div><div class="person-tags"><span class="mini">权限 自动</span><span class="mini">思考 中</span></div></div></div>
+              <div class="person"><span class="av crew-color-3">编</span><div class="person-main"><div class="person-name"><b>编程助手</b><small>组员</small></div><div class="person-route">Moonshot · kimi-k2</div><div class="person-tags"><span class="mini full">权限 完全</span><span class="mini">思考 跟随 API</span></div></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="roster-foot"><button type="button" class="btn primary">打开对话</button><button type="button" class="btn">成员与 API</button></div>
+      </div>
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title"><b>拆书匠第三卷</b><span class="pill wait">待审批</span><span class="ver">v2</span></div>
+          <div class="row-meta"><span class="stack"><span class="av crew-color-4">拆</span><span class="av crew-color-1">审</span></span><span>组长 拆书匠 · 2 组员</span></div>
+        </div>
+        <time>10:58</time><button type="button" class="more">⋯</button>
+      </div>
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title"><b>织书台设定补全</b><span class="pill idle">待命</span><span class="ver">v1</span></div>
+          <div class="row-meta"><span class="stack"><span class="av crew-color-2">织</span><span class="av crew-color-3">设</span></span><span>组长 织书台 · 1 组员</span></div>
+        </div>
+        <time>昨天</time><button type="button" class="more">⋯</button>
+      </div>
+    </div>
+    <div class="batchbar">
+      <span class="check" aria-checked="mixed"><svg viewBox="0 0 16 16"><path d="M3.5 8.4 6.6 11.5 12.5 5"></path></svg></span>
+      <span>已选 2 个</span><span class="spacer"></span>
+      <button type="button" class="btn">归档</button><button type="button" class="btn danger">删除</button><button type="button" class="btn ghost">完成</button>
+    </div>
+  </div>
+  <div style="flex:1;min-width:260px">
+    <ul>
+      <li>顶栏只留 <b>‹ / 标题 / 组数</b>，「新建」收进列表顶部或 ⋯。</li>
+      <li>筛选条横向滚动，不换行；搜索框占满一行。</li>
+      <li>编制就地展开在所点行下方，同一时间只展开一组。</li>
+      <li>批量条吸底：全选三态 + 已选 N + 归档 + 删除 + 完成。</li>
+      <li>弹层（改名 / 删除）用底部抽屉样式，按钮够大。</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="num">9</span>落地清单（确认后按这个实施）</h2>
+<h3>后端（重改动：存储 + 公共 API，按最高一级验证）</h3>
+<ul>
+  <li><b>改名：</b>新增只改名称的接口（<code>expected_revision</code> + <code>request_id</code> 幂等），不拉模型目录。</li>
+  <li><b>归档：</b><code>crews.archived</code> 已有列但没有写入口，加归档 / 取消归档（单条 + 批量）；列表默认不含已归档（<code>archived</code> 已在返回里，前端过滤即可）。</li>
+  <li><b>删除：</b>单条 + 批量。一个事务里清掉该组的全部表：<code>crews / crew_revisions / crew_messages / crew_receipts / crew_uploads / crew_run_bindings / crew_profile_bindings / crew_dispatches / crew_model_calls / crew_pauses / crew_checkpoints / crew_inputs / crew_control_receipts / crew_member_queue / crew_native_changes / crew_output_runs / crew_artifacts / crew_call_snapshots / crew_member_activity / crew_approvals</code>，以及 <code>crew_member_sessions</code> 绑定的成员会话（普通会话及其消息）；磁盘上清上传文件与 <code>协作产物/&lt;组 ID&gt;/</code>。有在途 Run 直接拒绝。</li>
+  <li><b>删除前汇总：</b>给确认框提供消息 / 成员会话 / 产物 / 上传四个计数。</li>
+</ul>
+<h3>前端</h3>
+<ul>
+  <li><code>public/js/35-crew-chat.js</code> 增加 <code>mode='manage'</code>：入口、列表、筛选、排序、批量条、编制面板、改名 / 删除弹层；<code>35a-crew-setup.js</code> 不动。</li>
+  <li>侧栏 <code>#crewSidebar</code> 标题行加「管理」；<code>public/index.html</code> + <code>public/styles.css</code> 补结构与样式（沿用现有 <code>crew-*</code> 命名与 token）。</li>
+</ul>
+<h3>守门与验收</h3>
+<ul>
+  <li><code>tests/test_crew_chat_frontend.py</code>：管理页列表 / 筛选 / 批量 / 弹层 / 迟到回包不覆盖新状态。</li>
+  <li>新增后端守门：归档、改名、删除的事务与拒绝条件（在途 Run、待确认、版本不符）。</li>
+  <li>Playwright：桌面 + 375px，明暗两套。</li>
+</ul>
+
+<h2><span class="num">10</span>待你拍板 / 没验证的假设</h2>
+<ul>
+  <li><b>归档后默认隐藏。</b>我按「全部不含已归档」设计；如果你希望归档只是打标、仍留在全部里，改一行筛选即可。</li>
+  <li><b>删除连成员会话一起删。</b>成员会话是内部绑定的独立对话，我按一起删设计；如果你想保留，改删除事务范围。</li>
+  <li><b>已暂停且无成员在跑可删。</b>如果希望暂停态一律不可删，护栏表加一行。</li>
+  <li><b>删除不可恢复。</b>没做回收站；如果要「删除前自动备份到归档」，需要额外设计。</li>
+  <li>预览里的组名、成员、计数都是假数据；真实字段以 <code>GET /api/crews</code> 为准。</li>
+</ul>
+</div>
+
+<div class="modal" id="renameModal" hidden>
+  <div class="dialog" role="dialog" aria-label="改名">
+    <h4>改名</h4>
+    <input id="renameInput" maxlength="160" aria-label="协作对话名称">
+    <p>只改名称，成员、模型和规则不动。</p>
+    <div class="rowbtn"><button type="button" class="btn" data-close>取消</button><button type="button" class="btn primary" id="renameSave">保存</button></div>
+  </div>
+</div>
+<div class="modal" id="deleteModal" hidden>
+  <div class="dialog" role="dialog" aria-label="删除协作对话">
+    <h4 id="deleteTitle">删除协作对话</h4>
+    <p id="deleteLead"></p>
+    <ul id="deleteList"></ul>
+    <div class="warnbox" id="deleteWarn" hidden></div>
+    <div class="rowbtn"><button type="button" class="btn" data-close>取消</button><button type="button" class="btn danger" id="deleteConfirm">删除</button></div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+  var STATUS = {
+    idle: ['待命', 'idle'], queued: ['排队中', 'run'], running: ['运行中', 'run'],
+    waiting_approval: ['待审批', 'wait'], waiting_user: ['等你回复', 'wait'], paused: ['已暂停', 'wait'],
+    failed: ['回复失败', 'fail'], interrupted: ['回复中断', 'fail'], archived: ['已归档', 'idle']
+  };
+  var PERM = { confirm: '审批', auto: '自动', full: '完全' };
+  var EFFORT = { auto: '跟随 API', off: '关闭', low: '低', medium: '中', high: '高' };
+  var CALM = ['idle', 'failed', 'interrupted', 'paused'];
+  var WAITING = ['waiting_approval', 'waiting_user'];
+  var BUSY = ['running', 'queued'];
+
+  var CREWS = [
+    { id: 'c1', name: '雨夜便利店 · 做成视频', status: 'running', active: 2, archived: false, revision: 3, when: '11:20', ts: 6, msgs: 128, sessions: 4, artifacts: 9, uploads: 14,
+      rules: { show_handoffs: true, ask_before_execute: true, wait_after_review: false },
+      members: [
+        { name: '导演', leader: true, provider: 'DeepSeek', model: 'deepseek-v4', perm: 'confirm', effort: 'high' },
+        { name: '提示词师', provider: 'DeepSeek', model: 'deepseek-v4', perm: 'auto', effort: 'medium' },
+        { name: '编程助手', provider: 'Moonshot', model: 'kimi-k2', perm: 'full', effort: 'auto' },
+        { name: '剪辑师', provider: 'Gemini', model: 'gemini-2.5-pro', perm: 'confirm', effort: 'low' }
+      ] },
+    { id: 'c2', name: '拆书匠第三卷', status: 'waiting_approval', active: 0, archived: false, revision: 2, when: '10:58', ts: 5, msgs: 86, sessions: 3, artifacts: 5, uploads: 12,
+      rules: { show_handoffs: true, ask_before_execute: true, wait_after_review: true },
+      members: [
+        { name: '拆书匠', leader: true, provider: 'DeepSeek', model: 'deepseek-v4', perm: 'confirm', effort: 'high' },
+        { name: '审稿人', provider: 'Claude', model: 'claude-sonnet-4', perm: 'confirm', effort: 'medium' },
+        { name: '排版员', provider: 'Moonshot', model: 'kimi-k2', perm: 'auto', effort: 'off' }
+      ] },
+    { id: 'c3', name: '官网改版文案', status: 'failed', active: 0, archived: false, revision: 5, when: '09:41', ts: 4, msgs: 41, sessions: 3, artifacts: 2, uploads: 3,
+      rules: { show_handoffs: false, ask_before_execute: true, wait_after_review: false },
+      members: [
+        { name: '文案组长', leader: true, provider: 'DeepSeek', model: 'deepseek-flash', perm: 'auto', effort: 'medium' },
+        { name: '资料员', leader: true, provider: 'Gemini', model: 'gemini-2.5-pro', perm: 'confirm', effort: 'auto' },
+        { name: '校对', parent: '资料员', provider: 'DeepSeek', model: 'deepseek-v4', perm: 'confirm', effort: 'low' }
+      ] },
+    { id: 'c4', name: '提示词压测', status: 'paused', active: 1, archived: false, revision: 4, when: '昨天', ts: 3, msgs: 210, sessions: 5, artifacts: 17, uploads: 6,
+      rules: { show_handoffs: true, ask_before_execute: false, wait_after_review: false },
+      members: [
+        { name: '压测组长', leader: true, provider: 'DeepSeek', model: 'deepseek-v4', perm: 'full', effort: 'high' },
+        { name: '出题人', provider: 'Moonshot', model: 'kimi-k2', perm: 'auto', effort: 'medium' },
+        { name: '评分员', provider: 'Claude', model: 'claude-sonnet-4', perm: 'confirm', effort: 'high' },
+        { name: '记录员', provider: 'DeepSeek', model: 'deepseek-flash', perm: 'auto', effort: 'off' },
+        { name: '复核', provider: 'Gemini', model: 'gemini-2.5-pro', perm: 'confirm', effort: 'medium' }
+      ] },
+    { id: 'c5', name: '织书台设定补全', status: 'idle', active: 0, archived: false, revision: 1, when: '昨天', ts: 2, msgs: 12, sessions: 2, artifacts: 0, uploads: 1,
+      rules: { show_handoffs: true, ask_before_execute: true, wait_after_review: false },
+      members: [
+        { name: '织书台', leader: true, provider: 'DeepSeek', model: 'deepseek-v4', perm: 'confirm', effort: 'high' },
+        { name: '设定员', provider: 'Moonshot', model: 'kimi-k2', perm: 'auto', effort: 'medium' }
+      ] },
+    { id: 'c6', name: '周报汇总', status: 'waiting_user', active: 0, archived: false, revision: 2, when: '12-03', ts: 1, msgs: 33, sessions: 2, artifacts: 1, uploads: 2,
+      rules: { show_handoffs: true, ask_before_execute: true, wait_after_review: true },
+      members: [
+        { name: '汇总组长', leader: true, provider: 'DeepSeek', model: 'deepseek-flash', perm: 'confirm', effort: 'medium' },
+        { name: '数据员', provider: 'Gemini', model: 'gemini-2.5-pro', perm: 'auto', effort: 'auto' }
+      ] },
+    { id: 'c7', name: '旧版短片组', status: 'idle', active: 0, archived: true, revision: 2, when: '11-28', ts: 0, msgs: 64, sessions: 2, artifacts: 4, uploads: 5,
+      rules: { show_handoffs: true, ask_before_execute: true, wait_after_review: false },
+      members: [
+        { name: '导演', leader: true, provider: 'DeepSeek', model: 'deepseek-v4', perm: 'confirm', effort: 'medium' },
+        { name: '剪辑师', provider: 'Gemini', model: 'gemini-2.5-pro', perm: 'confirm', effort: 'low' }
+      ] }
+  ];
+
+  var state = { q: '', filter: 'active', sort: 'recent', multi: false, picked: {}, current: 'c1', menu: '', renaming: '', deleting: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var listEl = $('list'), rosterEl = $('roster'), railEl = $('railList');
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function colorOf(name) { var n = 0; for (var i = 0; i < name.length; i++) n += name.charCodeAt(i); return n % 5; }
+  function avatar(m) { return '<span class="av crew-color-' + colorOf(m.name) + '">' + esc(Array.from(m.name)[0]) + '</span>'; }
+  function stack(c) { return '<span class="stack">' + c.members.slice(0, 3).map(avatar).join('') + '</span>'; }
+  function statusOf(c) { return c.archived ? STATUS.archived : (STATUS[c.status] || [c.status, 'idle']); }
+  function leaders(c) { return c.members.filter(function (m) { return m.leader; }); }
+  function modelCount(c) {
+    var seen = {};
+    c.members.forEach(function (m) { seen[m.provider + '/' + m.model] = 1; });
+    return Object.keys(seen).length;
+  }
+  function summary(c) {
+    var leads = leaders(c), lead = leads[0];
+    var kids = c.members.length - leads.length;
+    var who = leads.length > 1 ? leads.length + ' 位组长' : '组长 ' + (lead ? lead.name : '—');
+    return who + (kids ? ' · ' + kids + ' 组员' : '') + ' · ' + modelCount(c) + ' 个模型';
+  }
+  // 组员按汇报对象归到对应组长名下；没写汇报对象的默认跟第一位组长。
+  function childrenOf(c, lead) {
+    var first = leaders(c)[0];
+    return c.members.filter(function (m) { return !m.leader && (m.parent ? m.parent === lead.name : lead === first); });
+  }
+
+  // 护栏：能不能归档 / 删除，以及不可用时写给用户的原因。
+  function whyNotDelete(c) {
+    if (c.active > 0) return '还有成员在跑，等这一轮收尾';
+    if (!c.archived && CALM.indexOf(c.status) < 0) return WAITING.indexOf(c.status) >= 0 ? '先处理待确认项' : '先暂停并等当前步收尾';
+    return '';
+  }
+  function whyNotArchive(c) {
+    if (c.archived) return '';
+    if (c.active > 0) return '还有成员在跑，等这一轮收尾';
+    if (WAITING.indexOf(c.status) >= 0) return '先处理待确认项';
+    if (BUSY.indexOf(c.status) >= 0) return '先暂停并等当前步收尾';
+    return '';
+  }
+
+  function inFilter(c) {
+    if (state.filter === 'archived') return c.archived;
+    if (c.archived) return false;
+    if (state.filter === 'active') return true;
+    if (state.filter === 'running') return BUSY.indexOf(c.status) >= 0;
+    if (state.filter === 'waiting') return WAITING.indexOf(c.status) >= 0;
+    if (state.filter === 'paused') return c.status === 'paused';
+    if (state.filter === 'failed') return c.status === 'failed' || c.status === 'interrupted';
+    return true;
+  }
+  function inSearch(c) {
+    var q = state.q.trim().toLowerCase();
+    if (!q) return true;
+    var hay = [c.name].concat(c.members.map(function (m) { return m.name + ' ' + m.provider + ' ' + m.model; })).join(' ').toLowerCase();
+    return hay.indexOf(q) >= 0;
+  }
+  function sorter(a, b) {
+    if (state.sort === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN');
+    if (state.sort === 'size') return b.members.length - a.members.length || b.ts - a.ts;
+    return b.ts - a.ts;
+  }
+  function visible() { return CREWS.filter(function (c) { return inFilter(c) && inSearch(c); }).sort(sorter); }
+  function pickedIds() { return Object.keys(state.picked).filter(function (id) { return state.picked[id]; }); }
+  function crewById(id) { return CREWS.filter(function (c) { return c.id === id; })[0]; }
+
+  var CHECK = '<svg viewBox="0 0 16 16"><path d="M3.5 8.4 6.6 11.5 12.5 5"></path></svg>';
+  function rowMarkup(c) {
+    var st = statusOf(c);
+    var checked = !!state.picked[c.id];
+    var lead = state.multi
+      ? '<button type="button" class="check" role="checkbox" aria-checked="' + checked + '" data-act="pick" data-id="' + c.id + '" aria-label="选择 ' + esc(c.name) + '">' + CHECK + '</button>'
+      : '';
+    var more = state.multi ? '' : '<button type="button" class="more" data-act="menu" data-id="' + c.id + '" aria-label="' + esc(c.name) + ' 的更多操作">⋯</button>';
+    var noArchive = whyNotArchive(c), noDelete = whyNotDelete(c);
+    var menu = state.menu === c.id
+      ? '<div class="menu">' +
+        '<button type="button" data-act="rename" data-id="' + c.id + '">改名</button>' +
+        '<button type="button" data-act="archive" data-id="' + c.id + '"' + (noArchive ? ' disabled title="' + esc(noArchive) + '"' : '') + '>' + (c.archived ? '取消归档' : '归档') + '</button>' +
+        '<button type="button" class="danger" data-act="delete" data-id="' + c.id + '"' + (noDelete ? ' disabled title="' + esc(noDelete) + '"' : '') + '>删除</button>' +
+        (noArchive || noDelete ? '<small>' + esc(noArchive || noDelete) + '</small>' : '') +
+        '</div>'
+      : '';
+    return '<div class="row' + (c.archived ? ' is-archived' : '') + '" data-row="' + c.id + '" aria-current="' + (state.current === c.id) + '">' +
+      lead +
+      '<div class="row-main">' +
+        '<div class="row-title"><b>' + esc(c.name) + '</b><span class="pill ' + st[1] + '">' + esc(st[0]) + '</span>' +
+        (c.archived ? '<span class="tag">已归档</span>' : '') + '<span class="ver">v' + c.revision + '</span></div>' +
+        '<div class="row-meta">' + stack(c) + '<span>' + esc(summary(c)) + '</span></div>' +
+      '</div>' +
+      '<time>' + esc(c.when) + '</time>' + more + menu + '</div>';
+  }
+
+  function personMarkup(m, role) {
+    return '<div class="person">' + avatar(m) +
+      '<div class="person-main"><div class="person-name"><b>' + esc(m.name) + '</b><small>' + role + '</small></div>' +
+      '<div class="person-route">' + esc(m.provider + ' · ' + m.model) + '</div>' +
+      '<div class="person-tags"><span class="mini' + (m.perm === 'full' ? ' full' : '') + '">权限 ' + PERM[m.perm] + '</span>' +
+      '<span class="mini">思考 ' + EFFORT[m.effort] + '</span></div></div></div>';
+  }
+  function rosterMarkup(c) {
+    if (!c) return '<div class="empty">点左边任意一组，看它的成员编制。</div>';
+    var st = statusOf(c);
+    var html = '<div class="roster-head"><b>' + esc(c.name) + '</b><span class="pill ' + st[1] + '">' + esc(st[0]) + '</span><span class="ver">v' + c.revision + '</span></div>';
+    html += '<div><h5>成员编制（' + c.members.length + ' 位）</h5><div class="org"><span class="org-you">你</span><div class="org-lead">';
+    leaders(c).forEach(function (lead) {
+      html += personMarkup(lead, '组长');
+      var kids = childrenOf(c, lead);
+      if (kids.length) html += '<div class="org-children">' + kids.map(function (m) { return personMarkup(m, '组员'); }).join('') + '</div>';
+    });
+    html += '</div></div></div>';
+    var rules = [['show_handoffs', '显示成员间的交接'], ['ask_before_execute', '执行前先问我'], ['wait_after_review', '组长审完后等我确认']];
+    html += '<div><h5>对话规则</h5><ul class="rules">' + rules.map(function (r) {
+      return '<li class="' + (c.rules[r[0]] ? '' : 'off') + '"><i></i>' + r[1] + '</li>';
+    }).join('') + '</ul></div>';
+    html += '<div class="roster-foot"><button type="button" class="btn primary" data-act="open" data-id="' + c.id + '">打开对话</button>' +
+      '<button type="button" class="btn" data-act="edit" data-id="' + c.id + '">成员与 API</button></div>';
+    return html;
+  }
+
+  function renderRail() {
+    railEl.innerHTML = CREWS.filter(function (c) { return !c.archived; }).map(function (c) {
+      var st = statusOf(c);
+      return '<div class="rail-item" aria-current="' + (state.current === c.id) + '">' + stack(c) +
+        '<span><b>' + esc(c.name) + '</b><small>' + esc(st[0]) + ' · ' + c.members.length + ' 位成员</small></span></div>';
+    }).join('');
+  }
+  function renderBatchBar() {
+    $('batchbar').hidden = !state.multi;
+    $('multi').setAttribute('aria-pressed', String(state.multi));
+    $('multi').textContent = state.multi ? '完成' : '多选';
+    if (!state.multi) return;
+    var rows = visible(), picked = pickedIds();
+    var allChecked = rows.length > 0 && picked.length === rows.length;
+    $('all').setAttribute('aria-checked', allChecked ? 'true' : (picked.length ? 'mixed' : 'false'));
+    $('all').disabled = !rows.length;
+    $('batchCount').textContent = '已选 ' + picked.length + ' 个';
+    var chosen = picked.map(crewById).filter(Boolean);
+    var allArchived = chosen.length > 0 && chosen.every(function (c) { return c.archived; });
+    $('batchArchive').textContent = allArchived ? '取消归档' : '归档';
+    $('batchArchive').disabled = !chosen.length;
+    $('batchDelete').disabled = !chosen.length;
+  }
+  function render() {
+    var rows = visible();
+    listEl.innerHTML = rows.map(rowMarkup).join('') ||
+      '<div class="empty">没有匹配的协作对话。<br><button type="button" class="btn" data-act="reset" style="margin-top:10px">清空筛选</button></div>';
+    $('count').textContent = rows.length + ' 组';
+    var current = crewById(state.current);
+    if (!current || rows.indexOf(current) < 0) { current = rows[0] || null; state.current = current ? current.id : ''; }
+    rosterEl.innerHTML = rosterMarkup(current);
+    renderRail();
+    renderBatchBar();
+    for (var i = 0; i < $('filters').children.length; i++) {
+      var btn = $('filters').children[i];
+      btn.setAttribute('aria-pressed', String(btn.dataset.filter === state.filter));
+    }
+  }
+
+  var toastTimer = 0;
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 2600);
+  }
+
+  function openRename(id) {
+    var c = crewById(id);
+    if (!c) return;
+    state.renaming = id;
+    $('renameInput').value = c.name;
+    $('renameModal').hidden = false;
+    $('renameInput').focus(); $('renameInput').select();
+  }
+  function openDelete(ids) {
+    var rows = ids.map(crewById).filter(Boolean);
+    var ok = rows.filter(function (c) { return !whyNotDelete(c); });
+    var blocked = rows.filter(function (c) { return !!whyNotDelete(c); });
+    state.deleting = ok.map(function (c) { return c.id; });
+    if (!rows.length) return;
+    $('deleteTitle').textContent = rows.length > 1 ? '删除 ' + ok.length + ' 组协作对话' : '删除协作对话';
+    $('deleteLead').textContent = rows.length > 1
+      ? '选中的 ' + ok.length + ' 组及其以下内容会一并删除，无法恢复：'
+      : '「' + rows[0].name + '」及其以下内容会一并删除，无法恢复：';
+    var sum = function (key) { return ok.reduce(function (n, c) { return n + c[key]; }, 0); };
+    $('deleteList').innerHTML = '<li>群聊记录 ' + sum('msgs') + ' 条</li><li>成员会话 ' + sum('sessions') + ' 个（成员页里的独立对话）</li>' +
+      '<li>产物 ' + sum('artifacts') + ' 个、上传 ' + sum('uploads') + ' 个</li>';
+    var warn = $('deleteWarn');
+    warn.hidden = !blocked.length;
+    warn.textContent = blocked.length ? '有 ' + blocked.length + ' 组不能删：' + blocked.map(function (c) { return c.name + '（' + whyNotDelete(c) + '）'; }).join('；') : '';
+    $('deleteConfirm').disabled = !ok.length;
+    $('deleteModal').hidden = false;
+  }
+  function closeModals() { $('renameModal').hidden = true; $('deleteModal').hidden = true; }
+
+  function archiveOne(c) {
+    var why = whyNotArchive(c);
+    if (why) { toast(c.name + '：' + why); return false; }
+    c.archived = !c.archived;
+    return true;
+  }
+  function archivePicked() {
+    var ids = pickedIds(), done = 0, blocked = 0;
+    ids.forEach(function (id) { var c = crewById(id); if (c && archiveOne(c)) { done++; delete state.picked[id]; } else blocked++; });
+    render();
+    toast(blocked ? '已归档 ' + done + ' 组，' + blocked + ' 组未处理（先暂停或处理待确认项）' : '已归档 ' + done + ' 组，可在「已归档」里恢复');
+  }
+
+  listEl.addEventListener('click', function (e) {
+    var act = e.target.closest('[data-act]');
+    var row = e.target.closest('[data-row]');
+    if (act) {
+      var id = act.dataset.id, c = crewById(id), kind = act.dataset.act;
+      if (kind === 'pick') { state.picked[id] = !state.picked[id]; render(); return; }
+      if (kind === 'menu') { state.menu = state.menu === id ? '' : id; render(); return; }
+      if (kind === 'rename') { state.menu = ''; render(); openRename(id); return; }
+      if (kind === 'archive') { state.menu = ''; archiveOne(c); render(); toast(c.archived ? '已归档「' + c.name + '」' : '已取消归档「' + c.name + '」'); return; }
+      if (kind === 'delete') { state.menu = ''; render(); openDelete([id]); return; }
+      if (kind === 'reset') { state.q = ''; state.filter = 'active'; $('q').value = ''; render(); return; }
+      return;
+    }
+    if (row) {
+      if (state.multi) { state.picked[row.dataset.row] = !state.picked[row.dataset.row]; render(); return; }
+      state.current = row.dataset.row; state.menu = ''; render();
+    }
+  });
+  rosterEl.addEventListener('click', function (e) {
+    var act = e.target.closest('[data-act]');
+    if (!act) return;
+    var c = crewById(act.dataset.id);
+    if (!c) return;
+    toast(act.dataset.act === 'open' ? '打开「' + c.name + '」的群聊' : '进入「' + c.name + '」的成员与 API');
+  });
+  $('q').addEventListener('input', function (e) { state.q = e.target.value; state.menu = ''; render(); });
+  $('filters').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-filter]');
+    if (!btn) return;
+    state.filter = btn.dataset.filter; state.menu = '';
+    for (var id in state.picked) delete state.picked[id];
+    render();
+  });
+  $('sort').addEventListener('change', function (e) { state.sort = e.target.value; render(); });
+  $('multi').addEventListener('click', function () {
+    state.multi = !state.multi; state.menu = '';
+    for (var id in state.picked) delete state.picked[id];
+    render();
+  });
+  $('batchExit').addEventListener('click', function () { $('multi').click(); });
+  $('all').addEventListener('click', function () {
+    var rows = visible(), all = rows.length > 0 && pickedIds().length === rows.length;
+    rows.forEach(function (c) { state.picked[c.id] = !all; });
+    render();
+  });
+  $('batchArchive').addEventListener('click', archivePicked);
+  $('batchDelete').addEventListener('click', function () { openDelete(pickedIds()); });
+  $('renameSave').addEventListener('click', function () {
+    var c = crewById(state.renaming), name = $('renameInput').value.trim();
+    if (!c) return closeModals();
+    if (!name) { toast('名称不能为空'); return; }
+    c.name = name; closeModals(); render();
+    toast('已改名为「' + name + '」');
+  });
+  $('renameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('renameSave').click(); });
+  $('deleteConfirm').addEventListener('click', function () {
+    var gone = state.deleting.length;
+    state.deleting.forEach(function (id) {
+      var i = CREWS.indexOf(crewById(id));
+      if (i >= 0) CREWS.splice(i, 1);
+      delete state.picked[id];
+    });
+    closeModals(); render();
+    toast('已删除 ' + gone + ' 组');
+  });
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-close]')) return closeModals();
+    if (e.target.classList && e.target.classList.contains('modal')) return closeModals();
+    if (state.menu && !e.target.closest('.menu') && !e.target.closest('[data-act="menu"]')) { state.menu = ''; render(); }
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeModals(); if (state.menu) { state.menu = ''; render(); } } });
+  $('themeBtn').addEventListener('click', function () {
+    var dark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    $('themeBtn').textContent = dark ? '切到深色' : '切到浅色';
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

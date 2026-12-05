@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协作对话 UI 优化方案 · 2026-12-04</title>
+<style>
+/* 产品深色 token（取自 public/styles.css 的 html[data-theme="dark"]），mockup 与真机同色 */
+:root{
+  --bg:#111522; --surface:#171a24; --surface-2:#1d2130; --surface-inset:#121620;
+  --line:#2b3143; --line-strong:#3d455c; --text:#e3e7ef; --muted:#8d96ad;
+  --sidebar:#0d1019; --accent:#7c5cff; --accent-solid:#6d5ae6; --accent-soft:#2a2550;
+  --success:#12a594; --success-soft:#163c3b; --warning:#e8930c; --warning-soft:#46351a;
+  --danger:#dc4a46; --danger-soft:#452322; --user-bubble:#2b2848;
+  --c1:#277aae; --c2:#387b68; --c3:#92612e; --c4:#785080;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --shadow-2:0 6px 20px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0e17;color:var(--text);
+  font:14.5px/1.75 "Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:38px 22px 100px}
+header{border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:34px}
+h1{font-size:26px;line-height:1.35;margin:0 0 12px}
+.sub{color:var(--muted);font-size:14px}
+.sub b{color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--muted)}
+h2{font-size:20px;margin:54px 0 8px;display:flex;align-items:center;gap:10px}
+h2 .num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:#b9a8ff;font-size:13px;font-weight:700;flex:none}
+h2 .pri{font-size:11px;font-weight:700;border-radius:5px;padding:2px 8px;letter-spacing:.02em}
+.p0{background:var(--danger-soft);color:#ff9a96}
+.p1{background:var(--warning-soft);color:#f3b55a}
+.p2{background:var(--surface-2);color:var(--muted)}
+.p3{background:var(--surface-2);color:var(--muted)}
+h3{font-size:15px;margin:26px 0 8px}
+.lead{color:var(--muted);margin:0 0 18px}
+.lead b{color:var(--text)}
+p{margin:10px 0}
+code{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:#c9d2e6}
+.note{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 10px 10px 10px;background:var(--surface);padding:12px 15px;margin:16px 0;font-size:13.5px}
+.note.warn{border-left-color:var(--warning)}
+.note b{color:var(--text)}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+
+/* ── 现状 / 方案 并排 ── */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start;margin:18px 0 8px}
+@media(max-width:1000px){.compare{grid-template-columns:1fr}}
+.col-label{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:10px;color:var(--muted)}
+.badge{font-size:11px;border-radius:5px;padding:2px 8px}
+.b-bad{background:var(--danger-soft);color:#ff9a96}
+.b-good{background:var(--success-soft);color:#5fd3c0}
+.stage{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;overflow:hidden}
+.caption{color:var(--muted);font-size:12.5px;margin:10px 2px 0}
+.caption b{color:var(--text)}
+
+/* ── 复刻群聊界面零件 ── */
+.head{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
+.head .back{color:var(--muted);font-size:16px}
+.head .title{font-weight:700;font-size:14px}
+.pill{font-size:11px;border-radius:999px;padding:2px 9px;background:var(--accent-soft);color:#b9a8ff;white-space:nowrap}
+.pill.idle{background:var(--surface-2);color:var(--muted)}
+.pill.run{background:var(--success-soft);color:#5fd3c0}
+.pill.wait{background:var(--warning-soft);color:#f3b55a}
+.pill.fail{background:var(--danger-soft);color:#ff9a96}
+.spacer{flex:1}
+.btn{font:inherit;font-size:12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--text);padding:4px 10px;white-space:nowrap}
+.btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
+.btn.danger{border-color:color-mix(in srgb,var(--danger) 60%,var(--line));color:#ff9a96}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{font-size:11.5px;border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;color:var(--muted);background:var(--surface)}
+.tab[aria-pressed="true"]{background:var(--accent-soft);color:#b9a8ff;border-color:transparent}
+.switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.switch i{width:30px;height:18px;border-radius:20px;background:var(--accent-solid);position:relative;display:inline-block}
+.switch i::after{content:"";position:absolute;top:3px;left:15px;width:12px;height:12px;border-radius:50%;background:#fff}
+.switch.off i{background:var(--line-strong)}
+.switch.off i::after{left:3px}
+
+/* 消息 */
+.log{display:flex;flex-direction:column;gap:12px;padding:14px 4px}
+.msg{display:flex;gap:9px;align-items:flex-start}
+.msg.me{flex-direction:row-reverse}
+.av{width:30px;height:30px;flex:none;border-radius:9px;display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff}
+.card{min-width:0;max-width:min(84%,560px);border:1px solid var(--line);border-radius:4px 13px 13px 13px;background:var(--surface);padding:9px 12px;line-height:1.65}
+.msg.me .card{background:var(--user-bubble);border-radius:13px 4px 13px 13px}
+.card .who{display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:3px;flex-wrap:wrap}
+.card .who b{font-size:12.5px}
+.card .who .ctx{color:var(--muted)}
+.card .who time{margin-left:auto;color:var(--muted);font-size:11px}
+.card p{margin:2px 0}
+.card .dn{color:var(--muted);font-size:11.5px;margin-top:4px}
+
+/* 交接卡：现状 */
+.ho-old{margin-left:18px}
+.ho-old .card{border-style:dashed;background:var(--surface-inset)}
+
+/* 交接卡：方案 */
+.task{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 12px 12px 12px;background:var(--surface);overflow:hidden;max-width:min(86%,600px)}
+.task.is-deliver{border-left-color:var(--success)}
+.task.is-accept{border-left-color:var(--muted)}
+.task.is-return{border-left-color:var(--warning)}
+.task-top{display:flex;align-items:center;gap:8px;padding:7px 11px;border-bottom:1px solid var(--line);font-size:12px}
+.verb{font-size:11px;font-weight:700;border-radius:5px;padding:1px 7px;background:var(--accent-soft);color:#b9a8ff}
+.task.is-deliver .verb{background:var(--success-soft);color:#5fd3c0}
+.task.is-accept .verb{background:var(--surface-2);color:var(--muted)}
+.task.is-return .verb{background:var(--warning-soft);color:#f3b55a}
+.route{display:flex;align-items:center;gap:6px;color:var(--text)}
+.route .mini{width:19px;height:19px;border-radius:6px;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:#fff}
+.route .arrow{color:var(--muted)}
+.task-top time{margin-left:auto;color:var(--muted);font-size:11px}
+.task-body{padding:9px 12px;line-height:1.65}
+.task-foot{display:flex;align-items:center;gap:8px;padding:7px 12px;border-top:1px dashed var(--line);font-size:12px;color:var(--muted);background:var(--surface-inset)}
+.task-foot .live{color:#5fd3c0}
+
+/* 状态点 */
+.dot{width:7px;height:7px;border-radius:50%;background:var(--success);flex:none;box-shadow:0 0 0 0 rgba(18,165,148,.6);animation:pulse 1.4s infinite}
+.dot.still{animation:none;box-shadow:none}
+.dot.wait{background:var(--warning)}
+.dot.fail{background:var(--danger)}
+.dot.off{background:var(--line-strong)}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(18,165,148,0)}100%{box-shadow:0 0 0 0 rgba(18,165,148,0)}}
+.dots{display:inline-flex;gap:3px;align-items:center;flex:none}
+.dots i{width:4px;height:4px;border-radius:50%;background:var(--muted);animation:blink 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+
+/* 占位卡：单行、整卡可点 */
+.ghost-card{border:1px dashed var(--line-strong);border-radius:4px 13px 13px 13px;background:transparent;padding:8px 12px;color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:8px;min-width:0;max-width:min(84%,560px);cursor:pointer}
+.ghost-card .who{color:var(--text);font-weight:600;white-space:nowrap}
+.ghost-card .step{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghost-card .el{margin-left:auto;padding-left:10px;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ghost-card .go{display:none;font-size:11px;color:#b9a8ff;white-space:nowrap}
+.ghost-card:hover{border-style:solid;background:var(--surface)}
+.ghost-card:hover .el{display:none}
+.ghost-card:hover .go{display:inline}
+.ghost-card.fail{border-color:color-mix(in srgb,var(--danger) 60%,var(--line));color:#ff9a96}
+.ghost-card.fail .dots i{background:#ff9a96;animation:none}
+
+/* 头部：压成一行 + 页面切换器（群聊 | 头像最多 3 个 + 「+N」）+ ⋯ 菜单 */
+.head.one{flex-wrap:nowrap}
+.head.one .title{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.switcher{display:flex;align-items:center;gap:8px;flex:none}
+.switcher .sep{width:1px;height:16px;background:var(--line-strong);flex:none}
+.grp-pill{height:26px;padding:0 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);font-size:12px;font-weight:600;display:inline-grid;place-items:center;white-space:nowrap}
+.grp-pill[aria-pressed="true"]{background:var(--accent-soft);border-color:transparent;color:#b9a8ff}
+.avs{display:flex;align-items:center;gap:4px;flex:none}
+.avs .a{position:relative;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff}
+.avs .a[aria-pressed="true"]{outline:2px solid var(--accent-solid);outline-offset:1px}
+.avs .a .dot{position:absolute;right:-3px;bottom:-3px;width:8px;height:8px;border:1.5px solid var(--surface)}
+.avs .more{height:26px;margin-left:2px;padding:0 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--muted);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.avs .more .dot{width:7px;height:7px}
+.menu-wrap{display:flex;justify-content:flex-end;margin-top:6px}
+.menu{width:232px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);padding:5px;box-shadow:var(--shadow-2);font-size:12.5px}
+.menu div{padding:6px 9px;border-radius:7px;display:flex;align-items:center;gap:8px}
+.menu .danger{color:#ff9a96}
+.menu small{color:var(--muted);font-size:11px;margin-left:auto}
+.menu .sep{height:1px;padding:0;margin:4px 4px;background:var(--line)}
+.menu .seg{gap:4px;padding:4px 5px}
+.menu .seg span{font-size:11px;border:1px solid var(--line-strong);border-radius:6px;padding:2px 7px;color:var(--muted)}
+.menu .seg span[aria-pressed="true"]{background:var(--accent-soft);color:#b9a8ff;border-color:transparent}
+
+/* 审批 */
+.appr{margin-top:8px;border:1px solid color-mix(in srgb,#cf8934 55%,var(--line));border-radius:10px;background:color-mix(in srgb,#edac52 12%,var(--surface));padding:10px 12px;line-height:1.5}
+.appr strong{display:block;font-size:13px}
+.appr pre{margin:6px 0;font:inherit;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.appr .st{display:block;font-size:11px;color:var(--muted);margin-top:4px}
+.appr .choices{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.appr.new{background:color-mix(in srgb,#edac52 8%,var(--surface))}
+.appr .kv{margin:8px 0 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12.5px}
+.appr .kv div{display:grid;grid-template-columns:96px minmax(0,1fr);border-top:1px solid var(--line)}
+.appr .kv div:first-child{border-top:0}
+.appr .kv dt{padding:5px 9px;color:var(--muted);background:var(--surface-inset)}
+.appr .kv dd{margin:0;padding:5px 9px;font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere}
+.appr details{margin-top:8px}
+.appr summary{cursor:pointer;font-size:12px;color:var(--muted)}
+
+/* 输入区 */
+.compose{border-top:1px solid var(--line);background:var(--surface);padding:9px 10px;border-radius:0 0 10px 10px}
+.tobar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:7px;flex-wrap:wrap}
+.tobar .to{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:999px;padding:2px 9px 2px 3px;color:var(--text);background:var(--surface-2)}
+.tobar .to .mini{width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:#fff}
+.inputbox{border:1px solid var(--line-strong);border-radius:12px;padding:7px 9px;background:var(--surface)}
+.inputbox .ph{color:var(--muted);font-size:13.5px;padding:4px 2px 10px}
+.inputbox .acts{display:flex;align-items:center;gap:6px}
+.inputbox .acts .spacer{flex:1}
+.compose.interject .inputbox{border-color:var(--warning);background:color-mix(in srgb,var(--warning) 8%,var(--surface))}
+.compose.interject .tobar .mode{color:#f3b55a}
+
+/* 侧栏 */
+.side{background:var(--surface-inset);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px}
+.side h4{margin:0 0 7px;font-size:12px;color:var(--muted);font-weight:600}
+.person{display:flex;align-items:center;gap:8px;padding:5px 0}
+.person .mini{width:23px;height:23px;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none}
+.person b{font-size:12.5px}
+.person small{display:block;color:var(--muted);font-size:11px}
+.person .role{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}
+.person .st{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11px;color:#5fd3c0;white-space:nowrap}
+.person.child{margin-left:16px}
+.usage{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.usage div{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--surface)}
+.usage b{display:block;font-size:14px}
+.usage small{color:var(--muted);font-size:11px}
+.artifact{display:flex;align-items:center;gap:8px;padding:5px 0}
+.artifact .ic{width:22px;height:22px;border-radius:6px;background:var(--surface-2);display:grid;place-items:center;font-size:11px;color:var(--muted);flex:none}
+.artifact small{display:block;color:var(--muted);font-size:11px}
+
+/* 成员面板：点「+N」展开，行样式跟右侧栏的成员行同构 */
+.mpanel{width:304px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2);font-size:12.5px;overflow:hidden}
+.mpanel-top{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.mpanel-top b{font-size:12.5px;white-space:nowrap}
+.mpanel-top .find{flex:1;min-width:0;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-inset);color:var(--muted);font-size:11.5px;padding:3px 8px}
+.mpanel-list{max-height:206px;overflow:auto;padding:5px 12px}
+.mpanel-list .person{border-radius:7px;padding:5px 6px;margin:0 -6px}
+.mpanel-list .person.child{margin-left:10px}
+.mpanel-list .person[aria-current="true"]{background:var(--accent-soft)}
+.mpanel-list .person .mini{position:relative}
+.mpanel-list .person .mini .dot{position:absolute;right:-3px;bottom:-3px;width:8px;height:8px;border:1.5px solid var(--surface)}
+.mpanel-foot{padding:6px 12px;border-top:1px solid var(--line);color:var(--muted);font-size:11px}
+
+/* 手机 */
+.phones{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}
+.phone{width:330px;flex:none;border:1px solid var(--line-strong);border-radius:22px;background:var(--bg);overflow:hidden}
+.phone .bar{display:flex;align-items:center;gap:6px;padding:7px 9px;background:var(--surface);border-bottom:1px solid var(--line);font-size:12px;flex-wrap:nowrap}
+.phone .bar .title{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phone .bar .btn{padding:3px 6px;font-size:11px}
+.phone .bar .pill{padding:2px 7px;flex:none}
+.phone .switcher{gap:6px}
+.phone .grp-pill{height:22px;padding:0 8px;font-size:11px}
+.phone .avs{gap:3px}
+.phone .avs .a{width:22px;height:22px;font-size:10px}
+.phone .avs .more{height:22px;padding:0 6px;font-size:11px}
+.phone .ghost-card{max-width:86%;padding:7px 9px;font-size:12px;gap:6px}
+.phone .subbar{display:flex;gap:5px;padding:6px 9px;border-bottom:1px solid var(--line);overflow-x:auto}
+.phone .log{padding:10px 9px;gap:10px;min-height:230px}
+.phone .compose{padding:7px 8px}
+.phone .card{max-width:86%;padding:7px 9px;font-size:13px}
+.phone .av{width:23px;height:24px;border-radius:7px;font-size:11px}
+
+/* 表格 */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--surface);font-size:12px;color:var(--muted);font-weight:600}
+td code{font-size:12px}
+.tbl-wrap{overflow-x:auto}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+.spec{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:12px 15px}
+.spec h4{margin:0 0 6px;font-size:13.5px}
+.spec ul{margin:0;padding-left:20px;font-size:13px;color:#c8ceda}
+.flow{font-family:var(--mono);font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;line-height:1.9;color:#c8ceda;white-space:pre}
+footer{margin-top:60px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>协作对话 UI 优化方案</h1>
+  <div class="sub">你提的三件事都在里面：群聊过程里看不出谁在回复、页面大片空白、交接卡是唯一出字的东西。<b>只做方案和 mockup，没改任何代码。</b></div>
+  <div class="chips">
+    <span class="chip">依据：<code>public/js/35-crew-chat.js</code> · <code>public/styles.css</code>（协作段 11913–12106）· <code>naiba/crew/*.py</code></span>
+    <span class="chip">截图基线：<code>docs/plans/assets/2026-12-03-crew-product/</code></span>
+    <span class="chip">配色：全部用产品现有 token，零新增色</span>
+    <span class="chip">优先级：P0 先做，P3 可延后</span>
+  </div>
+</header>
+
+<h2><span class="num">0</span>先说清群聊为什么冷清</h2>
+<p class="lead">不是渲染漏了，是<b>后端只在群聊落 5 类消息</b>。成员干活的过程（模型调用、工具执行、思考、产物）全部落在成员自己的原生会话里，群聊侧看不到。</p>
+
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:150px">消息种类</th><th style="width:230px">谁写的</th><th>群聊里长什么样</th></tr>
+  <tr><td>用户消息</td><td><code>crew/service.py:155</code></td><td>右侧紫色气泡</td></tr>
+  <tr><td>成员最终回复</td><td><code>crew/runtime.py:257 / 419</code></td><td>成员卡片，正常显示</td></tr>
+  <tr><td>交接（派活 / 交付）</td><td><code>crew/runtime.py:412 / 416</code></td><td>虚线框卡片，<b>唯一在你截图里出字的东西</b></td></tr>
+  <tr><td>评审（通过 / 退回）</td><td><code>crew/runtime.py:412 / 418</code></td><td>同上，虚线框</td></tr>
+  <tr><td>工具审批卡</td><td><code>crew/approvals.py:76</code></td><td>橙色框 + 三个按钮</td></tr>
+  <tr><td>失败提示</td><td><code>crew/runtime.py:213</code></td><td>系统消息</td></tr>
+</table>
+</div>
+
+<div class="note">
+  <b>关键的一条：</b>成员回复里如果整条都是动作 JSON（<code>assign</code> / <code>return</code> / <code>tool_proposal</code> / <code>history</code>），<b>群聊一条可见回复都不会写</b>——<code>runtime.py:255-257</code> 只在「动作 + 还有剩余正文」时才补一条 <code>assistant</code>。所以一个组长连派三次活，群聊里就是三张交接卡，中间全空。
+</div>
+
+<p>而前端其实<b>已经知道谁在回复</b>：<code>crews_runtime.py:330</code> 的 <code>summary()</code> 返回 <code>active_member_ids</code>，随 <code>/messages</code> 接口一起下来（运行中 900ms 轮询一次）。<code>35-crew-chat.js:226-239</code> 拿到它以后，只拼成一句话写进标题行右侧那个 11px 的小徽标：</p>
+
+<div class="stage" style="max-width:640px">
+  <div class="head">
+    <span class="back">‹</span><span class="title">灯塔分组</span>
+    <span class="pill idle">待命</span>
+    <span class="spacer"></span>
+    <span class="tabs"><span class="tab" aria-pressed="true">全部</span><span class="tab">导演</span><span class="tab">提示词师</span></span>
+  </div>
+  <div class="caption">▲ 成员全在跑的时候，这个位置只有「待命」两个字；<code>showRuntime()</code> 拼出的「导演回复中 · 2 项排队」被挤在标题行里，字号 11px，和成员切换胶囊、显示交接开关挤在同一行。</div>
+</div>
+
+<h2><span class="num">1</span>谁在回复：把过程放回群聊 <span class="pri p0">P0</span></h2>
+<p class="lead">你点名的这一条。做法只有一层：<b>成员开口时在消息流末尾插一张占位卡</b>（谁 + 多久了），回复落库后原地换成正式卡。<b>不在输入框上方加常驻面板</b>——多个成员同时跑时它一直压在对话区上，而占位卡占的那块地方本来就是留给回复的。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>成员在跑，群聊什么都没有</div>
+    <div class="stage">
+      <div class="head">
+        <span class="back">‹</span><span class="title">灯塔分组</span>
+        <span class="pill idle">待命</span>
+        <span class="spacer"></span>
+        <span class="tabs"><span class="tab" aria-pressed="true">全部</span><span class="tab">导演</span><span class="tab">提示词师</span></span>
+      </div>
+      <div class="log">
+        <div class="msg me"><div class="av" style="background:var(--accent-solid)">我</div>
+          <div class="card"><div class="who"><b>我</b><time>21:11</time></div><p>请先提议 8 段测试生成。</p></div></div>
+        <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+          <div class="card"><div class="who"><b>提示词师</b><span class="ctx">组员 · 向 导演 汇报</span><time>21:11</time></div><p>8 段方案已写好，交给导演验收。</p></div></div>
+        <div style="height:120px;display:grid;place-items:center;color:var(--muted);font-size:12px;border:1px dashed var(--line);border-radius:10px">
+          导演在验收方案、提示词师在改镜头表——<br>这 3 分钟里群聊就是空的
+        </div>
+      </div>
+      <div class="compose">
+        <div class="inputbox"><div class="ph">发给组长，或 @ 一位成员</div>
+          <div class="acts"><span class="btn">@ 成员</span><span class="btn">＋ 附件</span><span class="spacer"></span><span class="btn primary">发送</span></div></div>
+      </div>
+    </div>
+    <div class="caption">唯一的线索是右上角那两个字。要看进度只能切到成员页，切过去就看不见群聊了。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>消息流里的占位卡</div>
+    <div class="stage">
+      <div class="head one">
+        <span class="back">‹</span><span class="title">灯塔分组</span>
+        <span class="pill run">● 2 位成员回复中</span>
+        <span class="spacer"></span>
+        <span class="btn">暂停</span><span class="btn ghost">⋯</span>
+      </div>
+      <div class="log">
+        <div class="msg me"><div class="av" style="background:var(--accent-solid)">我</div>
+          <div class="card"><div class="who"><b>我</b><time>21:11</time></div><p>请先提议 8 段测试生成。</p></div></div>
+        <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+          <div class="card"><div class="who"><b>提示词师</b><span class="ctx">组员 · 向 导演 汇报</span><time>21:11</time></div><p>8 段方案已写好，交给导演验收。</p></div></div>
+
+        <div class="msg"><div class="av" style="background:var(--c1)">导</div>
+          <div class="ghost-card"><span class="dots"><i></i><i></i><i></i></span><span class="who">导演</span><span class="step">正在回复…</span><span class="el">已 2 分 10 秒</span><span class="go">查看 ›</span></div></div>
+        <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+          <div class="ghost-card"><span class="dots"><i></i><i></i><i></i></span><span class="who">提示词师</span><span class="step">正在回复…</span><span class="el">已 40 秒</span><span class="go">查看 ›</span></div></div>
+      </div>
+      <div class="compose">
+        <div class="tobar"><span>发给</span><span class="to"><span class="mini" style="background:var(--c1)">导</span>导演（组长）</span><span>· 新任务</span><span class="spacer"></span><span class="btn ghost">改为插话</span></div>
+        <div class="inputbox"><div class="ph">输入消息…</div>
+          <div class="acts"><span class="btn ghost">@</span><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary">发送</span></div></div>
+      </div>
+    </div>
+    <div class="caption">每位成员一张卡，排在流末尾，单行约 38px。回复落库后<b>原地替换</b>成正式卡；往上翻历史时卡片跟着滚走，这时靠头部那一个状态徽标兜底。</div>
+  </div>
+</div>
+
+<div class="note">
+  <b>为什么不做输入框上方的常驻条：</b>它不随消息滚动，2 位成员就是两行、3 位三行，等回复的几分钟里一直压在输入框上面，等于把对话区永久抬高一块。占位卡不一样——它占的位置就是回复马上要出现的位置，回复落库后原地换掉，不额外吃高度。代价是往上翻历史时看不到「谁在跑」，用头部徽标补。整张卡可点（hover 变实线并出现「查看 ›」），点进该成员页看细节。
+</div>
+
+<h3>卡上写什么</h3>
+<div class="flow">基础形态（零后端）：   ● 导演  正在回复…            已 2 分 10 秒
+有活动数据时：         ● 导演  正在调用模型          已 2 分 10 秒
+                     ● 提示词师  正在执行 comfyui_batch · 第 1 段   已 40 秒
+失败时：             ● 导演  本轮失败              看原因 ›</div>
+
+<h3>数据从哪来</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:170px">要显示的</th><th style="width:300px">现成的数据</th><th>成本</th></tr>
+  <tr><td>谁在回复</td><td><code>runtime.active_member_ids</code>（<code>crews_runtime.py:330</code>）</td><td>前端零成本，接口已在返回</td></tr>
+  <tr><td>回复了多久</td><td>前端首次看到该成员 active 时记本地时间戳</td><td>前端零成本，不依赖后端时钟</td></tr>
+  <tr><td>在干什么（模型 / 工具名 / 第几段）· 可选</td><td>成员活动接口 <code>/members/&lt;id&gt;/activity</code> 的 <code>call</code> 条目（<code>crew/activity.py:_call</code>，含 <code>status</code>、<code>action</code>、<code>output</code>）</td><td>两个选择：<b>A</b> 前端只对 active 成员各拉一次（N 个成员 N 次请求，N 通常 ≤ 4）；<b>B</b> 后端在 <code>summary()</code> 里加一个 <code>active_steps</code> 数组，一次返回。推荐 B，轮询频率 900ms 下 A 的请求数会翻倍。不做这一格，卡上也成立。</td></tr>
+  <tr><td>占位卡何时消失</td><td>该成员在 <code>messages</code> 里出现新 <code>assistant</code> / <code>handoff</code> / <code>review</code> 消息，或 <code>active_member_ids</code> 里不再有它</td><td>前端零成本</td></tr>
+</table>
+</div>
+
+<div class="note warn">
+  <b>要真机确认的一条：</b>进行中的模型调用是否已经出现在 <code>activity</code> 里。<code>_call</code> 的 SQL 要求 <code>crew_model_calls.sent=1</code>，按代码推断调用发出后就有行、<code>status</code> 为 <code>running</code>；但这条我没跑起来验证。如果不成立，卡上只写「正在回复…」，「谁 + 多久」不受影响——基础形态不依赖这条。
+</div>
+
+<h3>占位卡的三个坑</h3>
+<div class="grid2">
+  <div class="spec">
+    <h4>① 别和真实消息抢位置</h4>
+    <ul>
+      <li>占位卡按 <code>member_id</code> 记，<b>一个成员同时只有一张</b>。</li>
+      <li>它不是消息，<b>不进 <code>messages</code> 数组</b>，只作为 <code>renderStream()</code> 末尾的附加节点——否则会污染 <code>after=seq</code> 游标和签名。</li>
+      <li>多成员时按<b>首次 active 的先后</b>排，别每轮轮询重排，否则卡片会来回换位。</li>
+      <li>交接卡落库时占位卡要一起消失：交接意味着这一轮模型调用已经出结果了。</li>
+    </ul>
+  </div>
+  <div class="spec">
+    <h4>② 失败要看得见</h4>
+    <ul>
+      <li>成员从 active 变成 <code>failed</code>，占位卡不能默默消失：原地变成红色一行「本轮失败 · 看原因 ›」，等后端那条 <code>system</code> 消息（<code>runtime.py:213</code>）落库后替换。</li>
+      <li>红色至少保留一轮轮询（900ms）确认，避免「闪一下就没」。</li>
+    </ul>
+  </div>
+  <div class="spec">
+    <h4>③ 计时别乱跳</h4>
+    <ul>
+      <li>卡上显示「当前时间 − 首次 active 的时间戳」，<b>不要用 <code>setInterval</code> 累加</b>——页面切走再回来会算少。</li>
+      <li>时间戳按 <code>member_id</code> 存在内存 Map 里，成员退出 active 时清掉；同一成员连着跑第二轮时重新记。</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="num">2</span>头部：还是一行，把不常用的收进 ⋯ <span class="pri p1">P1</span></h2>
+<p class="lead">不拆行。标题行现在是返回、组名、状态徽标、成员切换胶囊、显示交接开关、协作记录按钮，右上角另有三个按钮（☰ / 暂停 / 成员与 API / 成员与产物）。方案是<b>保持一行</b>，做三件事：成员胶囊换成页面切换器（「群聊」隔一道竖线接头像，头像最多 3 个、其余收进「+N」），状态徽标人多时只报人数，不常用的收进 ⋯ 菜单。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>切换语义像筛选，实际是换页</div>
+    <div class="stage">
+      <div class="head">
+        <span class="back">‹</span><span class="title">短片制作组</span>
+        <span class="pill idle">待命</span>
+        <span class="spacer"></span>
+        <span class="tabs"><span class="tab" aria-pressed="true">全部</span><span class="tab">导演</span><span class="tab">编程助手</span><span class="tab">提示词师</span></span>
+        <span class="switch"><i></i>显示交接</span>
+      </div>
+      <div class="caption" style="margin-top:10px">「全部 / 导演 / 编程助手」看上去是消息筛选，点下去其实是<b>整个群聊消失、换成那位成员的 iframe</b>。用户以为在过滤，实际导航走了。状态徽标和「暂停」按钮分在两处，状态和操作对不上。</div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>一行：组名 + 状态 + 页面切换器 + 暂停 + ⋯</div>
+    <div class="stage">
+      <div class="head one">
+        <span class="back">‹</span><span class="title">短片制作组</span>
+        <span class="pill run">● 导演回复中</span>
+        <span class="switcher">
+          <span class="grp-pill" aria-pressed="true">群聊</span>
+          <span class="sep"></span>
+          <span class="avs">
+            <span class="a" style="background:var(--c1)">导<i class="dot still"></i></span>
+            <span class="a" style="background:var(--c3)">编</span>
+            <span class="a" style="background:var(--c2)">提</span>
+          </span>
+        </span>
+        <span class="spacer"></span>
+        <span class="btn">暂停</span><span class="btn ghost">⋯</span>
+      </div>
+      <div class="menu-wrap">
+        <div class="menu">
+          <div>成员与 API</div>
+          <div>成员与产物</div>
+          <div>协作记录</div>
+          <div class="sep"></div>
+          <div class="seg"><small style="margin:0 6px 0 2px">显示交接</small><span aria-pressed="true">全部</span><span>与我相关</span><span>隐藏</span></div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:10px">「群聊」单独一个胶囊，和头像之间隔一道竖线：左边是群聊，右边是各位成员，头像之间留空隙、不再互相叠压，右下角的状态点不会被旁边的人盖住。点头像直接切到那位成员的对话。状态点：绿=正在回复、橙=有工具操作等你确认、红=本轮失败、灰=空闲。「暂停」留在右侧、紧挨 ⋯；「成员与 API」「成员与产物」「协作记录」「显示交接」进 ⋯（上图是展开态）。组名超长时省略号截断，不换行。</div>
+    </div>
+  </div>
+</div>
+
+<h3>成员多了怎么排：头像最多 3 个，其余收进「+N」</h3>
+<p>3 个以内全部直接显示，超过就收。收起来的不是「不重要的人」，是「这一刻没事的人」——谁有事谁占格子。</p>
+<div class="grid2">
+  <div>
+    <div class="stage">
+      <div class="head one">
+        <span class="back">‹</span><span class="title">短片制作组</span>
+        <span class="pill run">● 2 位回复中</span>
+        <span class="switcher">
+          <span class="grp-pill" aria-pressed="true">群聊</span>
+          <span class="sep"></span>
+          <span class="avs">
+            <span class="a" style="background:var(--c1)">导<i class="dot still"></i></span>
+            <span class="a" style="background:var(--c2)">提<i class="dot still wait"></i></span>
+            <span class="a" style="background:var(--c4)">美<i class="dot still fail"></i></span>
+            <span class="more"><i class="dot still"></i>+9</span>
+          </span>
+        </span>
+        <span class="spacer"></span>
+        <span class="btn">暂停</span><span class="btn ghost">⋯</span>
+      </div>
+      <div class="menu-wrap" style="padding-right:132px">
+        <div class="mpanel">
+          <div class="mpanel-top"><b>成员 12</b><span class="find">搜索成员…</span></div>
+          <div class="mpanel-list">
+            <div class="person"><span class="mini" style="background:var(--c1)">导<i class="dot still"></i></span><span><b>导演</b><small>组长</small></span><span class="st"><span class="dot still"></span>回复中 · 2 分</span></div>
+            <div class="person child"><span class="mini" style="background:var(--c3)">编</span><span><b>编程助手</b><small>组员 · 向导演汇报</small></span><span class="role">空闲</span></div>
+            <div class="person child"><span class="mini" style="background:var(--c2)">提<i class="dot still wait"></i></span><span><b>提示词师</b><small>组员 · 向导演汇报</small></span><span class="st" style="color:#f3b55a">工具操作等你确认</span></div>
+            <div class="person child"><span class="mini" style="background:var(--c4)">美<i class="dot still fail"></i></span><span><b>美术指导</b><small>组员 · 向导演汇报</small></span><span class="st" style="color:#ff9a96">本轮失败</span></div>
+            <div class="person child"><span class="mini" style="background:var(--c1)">剪<i class="dot still"></i></span><span><b>剪辑师</b><small>组员 · 向导演汇报</small></span><span class="st"><span class="dot still"></span>回复中 · 40 秒</span></div>
+            <div class="person child"><span class="mini" style="background:var(--c2)">审</span><span><b>审核员</b><small>组员 · 向导演汇报</small></span><span class="role">空闲</span></div>
+          </div>
+          <div class="mpanel-foot">往下滚还有 6 人</div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:10px">12 人的组，头部还是这一行，只是头像后面多一个「+9」。点「+9」展开成员面板（图中是展开态）：组长在上、组员缩进，点哪一行就切到谁的对话。</div>
+    </div>
+  </div>
+  <div class="spec">
+    <h4>谁占这 3 格</h4>
+    <ul>
+      <li><b>组长固定第一格。</b>你在群里主要跟组长说话。</li>
+      <li><b>你正在看的那位一定在。</b>不然切过去不知道自己停在谁那儿。</li>
+      <li><b>剩下的格子给有事的人</b>，按「工具操作等你确认 → 本轮失败 → 正在回复」排；同样状态的按汇报关系排。</li>
+      <li>其他人收进「+N」，N 是被收起来的人数。只在有人状态变化时换位，不会每次轮询都抖一下。</li>
+    </ul>
+    <h4>「+N」左边那个点</h4>
+    <ul>
+      <li>被收起来的人里只要有人有事就亮，颜色取最要紧的那种：橙（有工具操作等你确认）＞ 红（本轮失败）＞ 绿（正在回复）。</li>
+      <li>全空闲就不亮，这时「+9」只告诉你还有 9 个人可以点开看。</li>
+    </ul>
+    <h4>面板</h4>
+    <ul>
+      <li>限高滚动，12 人一屏放不完就往下滚；人再多就用上面的搜索框筛。</li>
+      <li>只有「+N」能展开面板。3 人以内没有「+N」，也就用不着面板。</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="num">3</span>交接卡：四种动作长一个样 <span class="pri p1">P1</span></h2>
+<p class="lead">派活、交付、通过、退回现在都是「虚线框 + 缩进 + 一行小字」。交接是协作对话的核心动作，值得单独一张卡。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>虚线框，语义全靠一行小字</div>
+    <div class="stage">
+      <div class="log">
+        <div class="msg"><div class="av" style="background:var(--c1)">导</div>
+          <div class="card"><div class="who"><b>导演</b><span class="ctx">组长 · 导演目录 · fixture-a</span><time>18:19</time></div><p>先确认场景次序，再整理每个镜头的光线要求。</p></div></div>
+        <div class="msg ho-old"><div class="av" style="background:var(--c1)">导</div>
+          <div class="card"><div class="who"><b>导演</b><span class="ctx">→ 提示词师 · 交接　组长 · 导演目录</span><time>18:19</time></div><p>请列出两个场景的镜头表。</p></div></div>
+        <div class="msg ho-old"><div class="av" style="background:var(--c2)">提</div>
+          <div class="card"><div class="who"><b>提示词师</b><span class="ctx">→ 导演 · 交接　组员 · 向 导演 汇报</span><time>18:24</time></div><p>镜头表已写好，两个场景各 6 镜。</p></div></div>
+      </div>
+      <div class="caption">两张卡都是虚线框，都是「交接」，看不出一个是派活、一个是交付。角色、模型、路由三段信息用「·」串在名字后面，读起来像面包屑。</div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>任务卡：动作徽标 + 流向 + 状态脚</div>
+    <div class="stage">
+      <div class="log">
+        <div class="task">
+          <div class="task-top">
+            <span class="verb">派活</span>
+            <span class="route"><span class="mini" style="background:var(--c1)">导</span>导演<span class="arrow">→</span><span class="mini" style="background:var(--c2)">提</span>提示词师</span>
+            <time>18:19</time>
+          </div>
+          <div class="task-body">请列出两个场景的镜头表。</div>
+          <div class="task-foot"><span class="dot"></span><span class="live">提示词师 正在处理 · 已 4 分钟</span><span class="spacer"></span><span class="btn ghost">查看</span></div>
+        </div>
+        <div class="task is-deliver">
+          <div class="task-top">
+            <span class="verb">交付</span>
+            <span class="route"><span class="mini" style="background:var(--c2)">提</span>提示词师<span class="arrow">→</span><span class="mini" style="background:var(--c1)">导</span>导演</span>
+            <time>18:24</time>
+          </div>
+          <div class="task-body">镜头表已写好，两个场景各 6 镜。<br><span style="color:var(--muted);font-size:12.5px">附件：shotlist.md</span></div>
+          <div class="task-foot"><span>已交付，等组长验收</span><span class="spacer"></span><span class="btn ghost">查看</span></div>
+        </div>
+        <div class="task is-return">
+          <div class="task-top">
+            <span class="verb">退回修改</span>
+            <span class="route"><span class="mini" style="background:var(--c1)">导</span>导演<span class="arrow">→</span><span class="mini" style="background:var(--c2)">提</span>提示词师</span>
+            <time>18:26</time>
+          </div>
+          <div class="task-body">第二场景缺夜戏光线，补上再交。</div>
+        </div>
+      </div>
+      <div class="caption">四种动作四种左边条颜色：派活=紫、交付=绿、通过=灰、退回=橙。<b>每张交接卡自带状态脚</b>，等谁、卡在哪，不用切页面看。</div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>顺手解决的一个矛盾：</b>「显示交接」开关关掉以后群聊会更空——它本来是为了「只看人话」，但现在人话本来就少。建议改成三档：<b>全部 / 只看交接 / 只看回复</b>，默认「全部」。三档比一个开关有用。
+</div>
+
+<h2><span class="num">4</span>审批卡：参数一长串，状态看不见 <span class="pri p2">P2</span></h2>
+<p class="lead">审批卡嵌在成员回复卡里，橙框 + <code>&lt;pre&gt;</code> 原文 + 三个按钮。参数指纹在手机上折成三行；「不行」和「先只跑第 1 段」权重一样；卡被滚出视野以后页面上没有任何提示。先说清谁确认：成员要动工具（写文件、跑 ComfyUI）时，这张卡是发给你的，组长无权批；组员交给组长的东西由组长验收，不走这张卡。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>pre 原文 + 三个同权重按钮</div>
+    <div class="stage">
+      <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+        <div class="card" style="max-width:92%">
+          <div class="who"><b>提示词师</b><span class="ctx">组员 · 向 导演 汇报</span><time>21:11</time></div>
+          <div class="appr">
+            <strong>ComfyUI 批量生成 · 8 段</strong>
+            <pre>提交 8 段至已配置的 ComfyUI，仅首段试跑将只提交第 1 段，余下 7 段不会提交。
+第 1 段节点：PreviewImage、EmptyImage
+参数指纹：e6857efeb1866cf26dafaed43271a6cee3eb40babb5df213a6f07eacf399b39</pre>
+            <small class="st">等待确认</small>
+            <div class="choices"><span class="btn primary">允许这次</span><span class="btn">先只跑第 1 段</span><span class="btn">不行</span></div>
+          </div>
+        </div></div>
+      <div class="caption">「不行」是破坏性选择，视觉上和「先只跑第 1 段」一样。「等待确认」夹在正文和按钮之间，等了多久不知道。</div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>参数表格化 + 危险按钮区分 + 等待时长</div>
+    <div class="stage">
+      <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+        <div class="card" style="max-width:92%">
+          <div class="who"><b>提示词师</b><span class="ctx">组员 · 向 导演 汇报</span><time>21:11</time></div>
+          <div class="appr new">
+            <strong>⚠ 需要你确认 · ComfyUI 批量生成 · 8 段</strong>
+            <p style="margin:4px 0 0;font-size:12px;color:var(--muted)">提示词师要调用工具。按你设的规则（「执行前先问我」开着，且成员权限不是「完全」），得你点头才执行。</p>
+            <p style="margin:4px 0 0;font-size:13px">提交 8 段至已配置的 ComfyUI。选「先只跑第 1 段」则只提交第 1 段，余下 7 段不提交。</p>
+            <dl class="kv">
+              <div><dt>工具</dt><dd>comfyui_batch</dd></div>
+              <div><dt>第 1 段节点</dt><dd>PreviewImage、EmptyImage</dd></div>
+              <div><dt>参数指纹</dt><dd>e6857efeb1866cf26dafaed43271a6cee3eb40babb5df213a6f07eacf399b39</dd></div>
+            </dl>
+            <div class="choices">
+              <span class="btn primary">允许这次</span>
+              <span class="btn">先只跑第 1 段</span>
+              <span class="btn danger">不行</span>
+              <span class="spacer"></span>
+              <span style="align-self:center;font-size:11.5px;color:var(--muted)">已等 2 分钟</span>
+            </div>
+          </div>
+        </div></div>
+      <div class="caption">同时在群聊顶部挂一条<b>「1 项工具操作等你确认」</b>的固定提示，点它滚到这张卡——审批卡被滚走以后仍然找得到。</div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">5</span>输入区：收件人和模式都靠猜 <span class="pri p2">P2</span></h2>
+<p class="lead">现在「发给谁」是一行 11px 灰字，夹在按钮中间；「插话」和「另发消息」两个概念靠 placeholder 和按钮文字区分，手机上按钮文字还被收掉了（<code>.crew-input-actions button span{display:none}</code>），只剩 <code>@</code> 和 <code>＋</code>。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>插话模式下三个地方各说一遍</div>
+    <div class="stage">
+      <div class="compose interject">
+        <div class="inputbox"><div class="ph">补充当前任务的要求，下步生效</div>
+          <div class="acts"><span class="btn">@</span><span class="btn">＋</span><span class="btn">另发消息</span><span style="font-size:11px;color:var(--muted)">插话 · 下步生效</span><span class="spacer"></span><span class="btn primary">插话</span></div></div>
+      </div>
+      <div class="caption" style="margin-top:10px">placeholder 说一遍、灰色小字说一遍、按钮再说一遍。手机上 <code>#crewRecipients</code> 在插话模式下直接被隐藏（<code>styles.css</code> 760 块），只剩 placeholder。</div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>收件人条 + 模式整条变色</div>
+    <div class="stage">
+      <div class="compose">
+        <div class="tobar"><span>发给</span><span class="to"><span class="mini" style="background:var(--c1)">导</span>导演（组长）</span><span>· 新任务</span><span class="spacer"></span><span class="btn ghost">改为插话</span></div>
+        <div class="inputbox"><div class="ph">输入消息…</div>
+          <div class="acts"><span class="btn ghost">@</span><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary">发送</span></div></div>
+      </div>
+      <div class="compose interject" style="margin-top:10px;border-radius:10px;border:1px solid var(--line)">
+        <div class="tobar"><span class="mode">补充给当前任务 · 下一步生效</span><span class="spacer"></span><span class="btn ghost">改为新任务</span></div>
+        <div class="inputbox"><div class="ph">补充当前任务的要求…</div>
+          <div class="acts"><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary" style="background:var(--warning);border-color:var(--warning)">插话</span></div></div>
+      </div>
+      <div class="caption" style="margin-top:10px">插话模式整条输入框变橙，<code>@</code> 按钮去掉（插话不能换收件人，后端也这么拒的）。手机上不再收掉文字。</div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">6</span>右侧栏：三段都是静态清单 <span class="pri p2">P2</span></h2>
+<p class="lead">成员列表不显示谁在跑；产物只有文件名；用量只有一行字。整栏在成员干活时给不出任何信息。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>三段静态清单</div>
+    <div class="stage">
+      <div class="side">
+        <h4>成员与汇报关系</h4>
+        <div class="person"><span class="mini" style="background:var(--c1)">导</span><span><b>导演</b><small>导演目录 · fixture-a</small></span><span class="role">组长</span></div>
+        <div class="person child"><span class="mini" style="background:var(--c3)">编</span><span><b>编程助手</b><small>导演目录 · fixture-a</small></span><span class="role">组员</span></div>
+        <div class="person child"><span class="mini" style="background:var(--c2)">提</span><span><b>提示词师</b><small>导演目录 · fixture-a</small></span><span class="role">组员</span></div>
+        <h4 style="margin-top:12px">产物</h4>
+        <div style="color:var(--muted);font-size:12px">暂无已关联产物</div>
+        <h4 style="margin-top:12px">用量</h4>
+        <div style="color:var(--muted);font-size:12px">已调用 1 次 · 输入 31 token · 输出 9 token</div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>成员带状态、产物带类型、用量三格</div>
+    <div class="stage">
+      <div class="side">
+        <h4>成员与汇报关系</h4>
+        <div class="person"><span class="mini" style="background:var(--c1)">导</span><span><b>导演</b><small>导演目录 · fixture-a</small></span><span class="st"><span class="dot"></span>回复中</span></div>
+        <div class="person child"><span class="mini" style="background:var(--c3)">编</span><span><b>编程助手</b><small>导演目录 · fixture-a</small></span><span class="role">空闲</span></div>
+        <div class="person child"><span class="mini" style="background:var(--c2)">提</span><span><b>提示词师</b><small>导演目录 · fixture-a</small></span><span class="st" style="color:#f3b55a">工具操作等你确认</span></div>
+        <h4 style="margin-top:12px">产物</h4>
+        <div class="artifact"><span class="ic">图</span><span><b>mountains-at-dusk.png</b><small>提示词师 · 18:24</small></span></div>
+        <div class="artifact"><span class="ic">文</span><span><b>shotlist.md</b><small>提示词师 · 18:24</small></span></div>
+        <h4 style="margin-top:12px">用量</h4>
+        <div class="usage">
+          <div><b>12</b><small>调用次数</small></div>
+          <div><b>48.2k</b><small>输入 token</small></div>
+          <div><b>6.1k</b><small>输出 token</small></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">7</span>成员页：显示成可改，实际锁死 <span class="pri p3">P3</span></h2>
+<p class="lead">成员页是主聊天壳的 iframe。12-04 的 CSS 已经隐藏了顶栏、侧栏、审批模式、思考强度（<code>styles.css:12015-12021</code>），但输入区底部那排<b>工作区 / API / 模型</b>下拉还留着——后端对 <code>crew_member</code> 会话是拒改的（<code>naiba/app.py:1379-1385</code>）。用户看到三个下拉，改了没反应。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>锁定的配置长得像可改</div>
+    <div class="stage">
+      <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden">
+        <div style="padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--line);font-size:13px">镜头表已写好，两个场景各 6 镜。</div>
+        <div class="compose" style="border-top:1px solid var(--line)">
+          <div class="inputbox"><div class="ph">输入消息</div>
+            <div class="acts"><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary">↑</span></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <span class="tab">未分组 ▾</span><span class="tab">API 导演目录 ▾</span><span class="tab">模型 fixture-a ▾</span><span class="tab">⚡ 快捷消息</span><span class="tab">上下文 —</span>
+          </div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:10px">工作区、API、模型三个下拉都在，点了改不动。截图里还出现过「审批 完全」「思考 关闭」，那两项 12-04 已隐藏。</div>
+    </div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>只读身份条 + 明确出口</div>
+    <div class="stage">
+      <div style="border:1px solid var(--line);border-radius:10px;overflow:hidden">
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 11px;background:var(--surface);border-bottom:1px solid var(--line);font-size:12px">
+          <span class="mini" style="width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;background:var(--c2)">提</span>
+          <b style="white-space:nowrap">提示词师</b><span style="color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">组员 · 向导演汇报 · 导演目录 / fixture-a · 权限：完全</span>
+          <span class="spacer"></span><span class="btn ghost">在「成员与 API」里修改</span>
+        </div>
+        <div style="padding:10px 12px;font-size:13px">镜头表已写好，两个场景各 6 镜。</div>
+        <div class="compose" style="border-top:1px solid var(--line)">
+          <div style="border:1px solid var(--line);border-radius:9px;background:var(--surface);padding:5px 8px;margin-bottom:7px;font-size:12px;display:flex;gap:6px;align-items:center">
+            <span class="pill">排队</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">补一张夜景的光线参考</span><span class="spacer"></span><span style="color:var(--muted)">已收到，当前步结束后优先处理</span>
+          </div>
+          <div class="inputbox"><div class="ph">给提示词师发新命令…</div>
+            <div class="acts"><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary">发送</span></div></div>
+        </div>
+      </div>
+      <div class="caption" style="margin-top:10px">配置收成一行只读文字，改的入口指向「成员与 API」。输入框上方那条是已经落地的成员队列面板（<code>#memberInbox</code>）。</div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">8</span>手机端：头部三层，输入区一行挤四个按钮 <span class="pri p2">P2</span></h2>
+<p class="lead">现在是：页签行（任务总管 / 任务 / 协作对话 + 右上四个按钮）→ 组名行（‹ + 组名 + 状态 + 显示交接）→ 成员胶囊行。成员页里 iframe 内部还有自己的一层。</p>
+
+<div class="phones">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span></div>
+    <div class="phone">
+      <div class="bar"><span style="color:var(--muted)">任务总管</span><span style="color:var(--muted)">任务</span><span style="color:#b9a8ff;font-weight:700">协作对话</span><span class="spacer"></span><span class="btn">☰</span><span class="btn">成员与 API</span></div>
+      <div class="bar" style="border-top:0"><span style="color:var(--muted)">‹</span><span class="title">灯塔分组</span><span class="pill idle">待审批</span><span class="spacer"></span><span class="switch" style="font-size:11px"><i></i>显示交接</span></div>
+      <div class="subbar"><span class="tab" aria-pressed="true">全部</span><span class="tab">导演</span><span class="tab">提示词师</span></div>
+      <div class="log">
+        <div class="msg me"><div class="av" style="background:var(--accent-solid)">我</div>
+          <div class="card"><div class="who"><b>我</b><time>21:11</time></div><p>请先提议 8 段测试生成。</p></div></div>
+      </div>
+      <div class="compose">
+        <div class="inputbox"><div class="ph">补充当前任务的要求，下步生效</div>
+          <div class="acts"><span class="btn">@</span><span class="btn">＋</span><span class="btn">另发消息</span><span class="spacer"></span><span class="btn primary">插话</span></div></div>
+      </div>
+    </div>
+    <div class="caption">三层头部约 130px。输入区四个按钮里两个是纯图标。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span></div>
+    <div class="phone">
+      <div class="bar">
+        <span style="color:var(--muted)">‹</span><span class="title">灯塔分组</span>
+        <span class="pill run">● 2 回复中</span>
+        <span class="switcher">
+          <span class="grp-pill" aria-pressed="true">群聊</span>
+          <span class="sep"></span>
+          <span class="avs">
+            <span class="a" style="background:var(--c1)">导<i class="dot still"></i></span>
+            <span class="a" style="background:var(--c2)">提<i class="dot still"></i></span>
+          </span>
+        </span>
+        <span class="btn ghost">⋯</span>
+      </div>
+      <div class="log">
+        <div class="msg me"><div class="av" style="background:var(--accent-solid)">我</div>
+          <div class="card"><div class="who"><b>我</b><time>21:11</time></div><p>请先提议 8 段测试生成。</p></div></div>
+        <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+          <div class="card"><div class="who"><b>提示词师</b><time>21:11</time></div><p>8 段方案已写好，交给导演验收。</p></div></div>
+        <div class="msg"><div class="av" style="background:var(--c1)">导</div>
+          <div class="ghost-card"><span class="dots"><i></i><i></i><i></i></span><span class="who">导演</span><span class="step">正在回复…</span><span class="el">2 分 10 秒</span></div></div>
+        <div class="msg"><div class="av" style="background:var(--c2)">提</div>
+          <div class="ghost-card"><span class="dots"><i></i><i></i><i></i></span><span class="who">提示词师</span><span class="step">正在回复…</span><span class="el">40 秒</span></div></div>
+      </div>
+      <div class="compose">
+        <div class="tobar"><span>发给</span><span class="to"><span class="mini" style="background:var(--c1)">导</span>导演</span><span class="spacer"></span><span class="btn ghost">改为插话</span></div>
+        <div class="inputbox"><div class="ph">输入消息…</div>
+          <div class="acts"><span class="btn ghost">@</span><span class="btn ghost">＋</span><span class="spacer"></span><span class="btn primary">发送</span></div></div>
+      </div>
+    </div>
+    <div class="caption">头部一行：‹ + 组名（超长省略）+ 状态 + 页面切换器 + ⋯，约 40px。成员切换不再单独占一行；手机上头像最多 2 个，其余进「+N」。暂停、成员与 API、成员与产物、协作记录、显示交接都进 ⋯，暂停排第一项。页签行在协作页里可以整条收掉（它只切「任务 / 协作」，而任务页当前是隐藏的）。等回复时流里只有占位卡，输入框上方不加东西。</div>
+  </div>
+</div>
+
+<h2><span class="num">9</span>落地清单</h2>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:56px">序</th><th style="width:230px">改什么</th><th style="width:260px">主要文件</th><th>后端</th></tr>
+  <tr><td>P0</td><td>消息流占位卡（谁、多久），一人一张，回复落库原地替换</td><td><code>35-crew-chat.js</code>（<code>showRuntime</code> / <code>renderStream</code>）+ <code>styles.css</code></td><td>不需要</td></tr>
+  <tr><td>P0</td><td>占位卡上的「在干什么」（可选增强）</td><td>同上</td><td>推荐在 <code>crews_runtime.py:summary()</code> 加 <code>active_steps</code>；不加则前端对 active 成员各拉一次 activity</td></tr>
+  <tr><td>P1</td><td>头部保持一行：成员胶囊换页面切换器（「群聊」| 头像最多 3 个 +「+N」成员面板），不常用项进 ⋯；手机端头像最多 2 个，暂停进 ⋯</td><td><code>35-crew-chat.js</code>（<code>renderChat</code> / <code>renderFilters</code> / <code>actions</code>）+ <code>styles.css</code></td><td>不需要</td></tr>
+  <tr><td>P1</td><td>交接卡改任务卡（四种动作四色 + 状态脚）</td><td><code>35-crew-chat.js</code>（<code>messageCard</code>）+ <code>styles.css</code></td><td>不需要；状态脚的文字由前端按 <code>active_member_ids</code> 推</td></tr>
+  <tr><td>P1</td><td>显示交接开关改三档</td><td><code>35-crew-chat.js</code>（<code>renderStream</code> 过滤）</td><td>不需要</td></tr>
+  <tr><td>P2</td><td>审批卡：参数表格化、危险按钮、等待时长、顶部固定提示</td><td><code>35-crew-chat.js</code>（<code>approvalCard</code>）+ <code>styles.css</code></td><td>不需要</td></tr>
+  <tr><td>P2</td><td>输入区收件人条 + 插话模式整条变色</td><td><code>35-crew-chat.js</code>（<code>renderComposer</code>）+ <code>styles.css</code> 760 块</td><td>不需要</td></tr>
+  <tr><td>P2</td><td>右侧栏：成员状态、产物类型图标、用量三格</td><td><code>35-crew-chat.js</code>（<code>sideMember</code> / <code>renderArtifacts</code>）+ <code>styles.css</code></td><td>产物时间字段要确认 <code>artifacts</code> 接口是否已返回</td></tr>
+  <tr><td>P3</td><td>成员页底部锁定下拉改只读身份条</td><td><code>styles.css</code>（<code>.member-chat-document</code> 段）+ 成员模式分支</td><td>不需要，锁已在 <code>app.py:1379-1385</code></td></tr>
+</table>
+</div>
+
+<h2><span class="num">10</span>没验证的假设</h2>
+<p class="lead">下面几条是读代码推出来的，动手前建议在真机过一遍。</p>
+<ul>
+  <li><b>进行中的调用是否已在 activity 里。</b>影响占位卡上「在干什么」那半句；不影响「谁 + 多久」，基础形态不依赖它。</li>
+  <li><b>手机一行放不放得下。</b>按「组名截断 + 头像最多 2 个 + 暂停进 ⋯」算，360px 宽时组名还剩约 110px；成员超过 3 个再多一个「+N」，组名只剩 80px 左右（四个字刚好）。真机看一眼，太窄就把头像压到 1 个。</li>
+  <li><b>12-03 截图里成员页的顶栏工具条和底部选择条，12-04 的 CSS 之后还剩多少。</b>方案里按「顶栏已隐藏、底部三个下拉还在」写的，需要真机看一眼确认。</li>
+  <li><b>成员最终回复落库的时机。</b>占位卡靠「新消息出现或成员退出 active」消失，如果回复是流式写进群聊的，占位卡会提前消失。</li>
+  <li><b>产物列表有没有时间字段。</b>侧栏那格里要显示「提示词师 · 18:24」。</li>
+</ul>
+
+<footer>
+  方案基于 <code>master=310e392</code> 的源码与 <code>docs/plans/assets/2026-12-03-crew-product/</code> 的截图；12-04 之后没有重新截图。
+  代码逻辑层面的问题另见 <code>docs/plans/2026-12-04-协作对话前端渲染评审报告.html</code>，本方案只谈界面。
+</footer>
+
+</div>
+</body>
+</html>

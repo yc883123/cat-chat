@@ -1,0 +1,989 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-skin="violet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cat Chat · 多 Agent 协作 UI 方案预览</title>
+<!--
+  ============================================================================
+  设计预览稿 · 只读，不连后端、不读真实数据、不调用模型、不修改产品代码。
+  依据（读真实代码得到，非 README 想当然）：
+    · 产品令牌 / 圆角 / 阴影 / 字体  public/styles.css  :root 段
+    · 侧栏三模式 + 工作台五分页      public/index.html:43-47、100-123
+    · 任务总管启动弹窗卡片式         public/index.html:2294-2322
+    · 任务总管三栏 + 内容区          public/index.html:2237-2279；28-super-agent.js:335-448
+    · 用户自建 Agent 数据结构        naiba/config.py:4617-4693
+        (id/name/system_prompt/skill_ids/tool_scope/tool_opt_ins/avatar/built_in)
+    · Agent 列表接口                 /api/agents  (naiba/http.py:291)
+    · 执行底座 Thread/Node/DAG       naiba/super_agent/{domain,runtime}.py
+        create_mixed 已支持 1..32 线性节点 + dependencies/promote_to
+  缩略图一律 CSS 占位，不使用真实素材图或含人脸产物。
+  ============================================================================
+-->
+<style>
+:root{
+  color-scheme:light;
+  --brand-50:#F3F0FF;--brand-100:#EDECFF;--brand-200:#DCD3FF;--brand-300:#BCA8FF;--brand-400:#9B82FF;
+  --brand-500:#7C5CFF;--brand-600:#6D5AE6;--brand-700:#5A47C4;
+  --neutral-0:#FFFFFF;--neutral-50:#F8F9FC;--neutral-100:#F1F2F7;--neutral-200:#E6E8F0;--neutral-300:#D2D6E3;
+  --neutral-400:#A9AFC2;--neutral-500:#7A8099;--neutral-600:#5A6079;--neutral-700:#3D4257;--neutral-800:#2A2E40;--neutral-900:#1E2138;
+  --bg:var(--neutral-50);--surface:var(--neutral-0);--surface-2:var(--neutral-100);--surface-inset:var(--neutral-50);
+  --line:var(--neutral-200);--line-strong:var(--neutral-300);
+  --text:var(--neutral-800);--muted:var(--neutral-500);
+  --accent:var(--brand-500);--accent-solid:var(--brand-600);--accent-soft:var(--brand-100);
+  --sidebar:var(--neutral-900);--sidebar-line:rgba(255,255,255,.10);--sidebar-text:var(--neutral-100);--sidebar-muted:#989FC0;
+  --success:#12A594;--warning:#E8930C;--danger:#DC4A46;
+  --r-xs:4px;--r-sm:6px;--r-md:8px;--r-lg:12px;--r-xl:16px;--r-full:999px;
+  --shadow-1:0 1px 2px rgba(30,33,56,.06),0 1px 3px rgba(30,33,56,.04);
+  --shadow-2:0 4px 12px rgba(30,33,56,.08),0 2px 4px rgba(30,33,56,.04);
+  --shadow-3:0 12px 32px rgba(30,33,56,.12),0 4px 8px rgba(30,33,56,.06);
+  --success-soft:#DCF4F0;--warning-soft:#FCF0E0;--danger-soft:#FCE8E7;
+  --violet-soft:#F0EDFF;--violet-softer:#F6F4FF;--violet-line:#C9BCF5;--violet-deep:#5A47C4;
+  --info:#3B82C4;--info-soft:#E6F1FB;
+  --font-sans:"Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  --font-mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --card-r:14px;--ctl-r:10px;--card-pad:16px;--gap:14px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#E9EBF2;color:var(--text);font:13px/1.6 var(--font-sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,h4,p{margin:0}
+[hidden]{display:none!important}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:var(--neutral-300);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+.scroll{overflow:auto;min-height:0}
+
+/* 预览工具条 */
+.pv-bar{height:56px;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--surface);border-bottom:1px solid var(--line);flex:none;position:relative;z-index:40}
+.pv-id{display:flex;align-items:center;gap:9px;white-space:nowrap;font-weight:700;font-size:12.5px}
+.pv-id i{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.pv-id small{display:block;font-weight:500;color:var(--muted);font-size:10.5px;line-height:1.2;margin-top:1px}
+.pv-sep{width:1px;height:24px;background:var(--line);flex:none}
+.seg{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);flex:none}
+.seg button{border:0;border-radius:6px;padding:5px 10px;background:transparent;color:var(--muted);font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:120ms}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--surface);color:var(--accent-solid);font-weight:700;box-shadow:var(--shadow-1)}
+.pv-spacer{flex:1;min-width:4px}
+.pv-hint{font-size:10.5px;color:var(--muted);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.pv-stage{height:calc(100dvh - 56px);display:flex;align-items:center;justify-content:center;padding:16px;min-height:0}
+.pv-shell{width:100%;max-width:1440px;height:100%;background:var(--bg);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:var(--shadow-3);position:relative;display:flex;flex-direction:column}
+.scene{display:none;flex:1;min-height:0}
+.scene.on{display:flex;flex-direction:column;animation:fade .18s ease}
+@keyframes fade{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* 通用原子 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 11px;border:1px solid var(--line-strong);border-radius:var(--ctl-r);background:var(--surface);color:var(--text);font-size:12px;white-space:nowrap}
+.btn:hover{border-color:var(--accent);color:var(--accent-solid)}
+.btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:650}
+.btn.soft{background:var(--accent-soft);border-color:var(--violet-line);color:var(--violet-deep);font-weight:600}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.tiny{min-height:26px;padding:3px 8px;font-size:11px;border-radius:7px}
+.btn svg{width:14px;height:14px}
+.chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-full);background:var(--surface-2);color:var(--muted);font-size:10.5px;font-weight:600;white-space:nowrap}
+.chip.acc{background:var(--accent-soft);color:var(--violet-deep);border:1px solid var(--violet-line)}
+.chip.ok{background:var(--success-soft);color:var(--success)}
+.chip.wait{background:var(--warning-soft);color:var(--warning)}
+.chip.bad{background:var(--danger-soft);color:var(--danger)}
+.chip.info{background:var(--info-soft);color:var(--info)}
+.pill{display:inline-flex;align-items:center;min-height:20px;padding:0 8px;border-radius:var(--r-full);font-size:11px;font-weight:600;white-space:nowrap}
+.pill.run{background:var(--accent-soft);color:var(--accent-solid)}
+.pill.ok{background:var(--success-soft);color:var(--success)}
+.pill.wait{background:var(--warning-soft);color:var(--warning)}
+.pill.bad{background:var(--danger-soft);color:var(--danger)}
+.pill.idle{background:var(--surface-2);color:var(--muted)}
+.status{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:var(--r-full);background:var(--surface-2);color:var(--muted);font-size:11.5px;font-weight:650;white-space:nowrap}
+.status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.status[data-s="running"]{background:color-mix(in srgb,var(--success) 14%,transparent);color:var(--success)}
+.status[data-s="waiting"]{background:var(--warning-soft);color:var(--warning)}
+.status[data-s="done"]{background:var(--info-soft);color:var(--info)}
+.status[data-s="failed"]{background:var(--danger-soft);color:var(--danger)}
+.hint{font-size:10.8px;color:var(--muted);line-height:1.6}
+.sec-t{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;min-width:0}
+.sec-t h3{font-size:13px;font-weight:700;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.sec-t h3::before{content:"";width:3px;height:13px;border-radius:2px;background:var(--accent-solid);flex:none}
+.sec-t small{color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.progress{height:6px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.progress i{display:block;height:100%;border-radius:99px;background:var(--accent-solid)}
+.design-note{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border:1px dashed var(--violet-line);border-radius:10px;background:var(--violet-soft);color:var(--text);font-size:11px;line-height:1.65}
+.design-note b{color:var(--violet-deep)}
+
+/* 头像 */
+.av{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;font-size:15px;color:#fff;font-weight:700}
+.av.v1{background:linear-gradient(145deg,#7C5CFF,#5A47C4)}
+.av.v2{background:linear-gradient(145deg,#3B82C4,#2F6FAC)}
+.av.v3{background:linear-gradient(145deg,#12A594,#0F7F74)}
+.av.v4{background:linear-gradient(145deg,#E8930C,#C47408)}
+.av.v5{background:linear-gradient(145deg,#D96C94,#B04E75)}
+
+/* ============ 场景1：方案对比 ============ */
+.cmp-wrap{padding:22px 26px;overflow:auto;flex:1}
+.cmp-head{margin-bottom:18px}
+.cmp-head h2{font-size:19px;font-weight:700;letter-spacing:-.2px}
+.cmp-head p{font-size:12px;color:var(--muted);margin-top:5px;max-width:820px}
+.cmp-intent{display:flex;align-items:flex-start;gap:9px;padding:11px 14px;border-radius:12px;background:var(--violet-soft);border:1px solid var(--violet-line);font-size:11.5px;line-height:1.7;margin:14px 0 20px}
+.cmp-intent b{color:var(--violet-deep)}
+.cmp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.opt{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-r);padding:17px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-1);position:relative}
+.opt.rec{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow-2)}
+.opt-badge{position:absolute;top:-10px;right:14px;padding:3px 10px;border-radius:99px;background:var(--accent-solid);color:#fff;font-size:10px;font-weight:700}
+.opt-top{display:flex;align-items:center;gap:10px}
+.opt-top .num{width:28px;height:28px;border-radius:9px;background:var(--surface-2);color:var(--muted);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.opt.rec .opt-top .num{background:var(--accent-soft);color:var(--violet-deep)}
+.opt-top h3{font-size:14px;font-weight:700}
+.opt-top small{display:block;color:var(--muted);font-size:10.5px;font-weight:500}
+.opt-where{padding:10px 11px;border-radius:10px;background:var(--surface-inset);border:1px solid var(--line);font-size:11px;line-height:1.6}
+.opt-where b{color:var(--violet-deep)}
+.opt-list{display:flex;flex-direction:column;gap:7px;font-size:11px;line-height:1.55}
+.opt-list div{display:flex;gap:7px;align-items:flex-start}
+.opt-list .k{color:var(--muted);flex:none;width:42px}
+.opt-foot{margin-top:auto;padding-top:11px;border-top:1px solid var(--line);font-size:10.8px;color:var(--muted);line-height:1.6}
+.opt-foot b{color:var(--text)}
+.dim-bar{display:flex;align-items:center;gap:12px;padding:12px 15px;border-radius:12px;border:1px solid var(--line);background:var(--surface);margin-bottom:18px;flex-wrap:wrap}
+.dim-bar .dim-t{font-size:11.5px;font-weight:700;color:var(--violet-deep);white-space:nowrap}
+.dim-bar .dim-x{font-size:11px;color:var(--muted);line-height:1.6}
+.dim-bar b{color:var(--text)}
+.dim-chips{display:flex;gap:6px;flex-wrap:wrap}
+.dim-chips span{padding:4px 10px;border-radius:99px;font-size:10.5px;font-weight:650;background:var(--violet-soft);color:var(--violet-deep);border:1px solid var(--violet-line)}
+.dim-chips span.alt{background:var(--surface-2);color:var(--muted);border-color:var(--line)}
+.cmp-bottom{margin-top:20px;display:grid;grid-template-columns:1.4fr 1fr;gap:15px}
+.cmp-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-r);padding:16px 18px}
+.cmp-card h4{font-size:13px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:7px}
+.cmp-card h4::before{content:"";width:3px;height:13px;border-radius:2px;background:var(--accent-solid)}
+.cmp-card ul{margin:0;padding-left:18px;font-size:11.5px;line-height:1.85;color:var(--text)}
+.cmp-card b{color:var(--violet-deep)}
+
+/* ============ 通用：产品外壳 ============ */
+.shell{display:flex;flex:1;min-height:0}
+.rail{width:230px;flex:none;background:var(--sidebar);color:var(--sidebar-text);display:flex;flex-direction:column;border-right:1px solid var(--sidebar-line)}
+.rail-top{display:flex;align-items:center;gap:9px;padding:13px 12px 10px}
+.rail-mark{width:28px;height:28px;border-radius:8px;background:linear-gradient(145deg,var(--brand-400),var(--brand-600));display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+.rail-top strong{font-size:12.5px;line-height:1.3}
+.rail-top small{display:block;color:var(--sidebar-muted);font-size:10px}
+.mode{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin:2px 10px 12px;padding:3px;border:1px solid var(--sidebar-line);border-radius:8px}
+.mode button{border:0;border-radius:6px;padding:6px 0;background:transparent;color:var(--sidebar-muted);font-size:10px;white-space:nowrap}
+.mode button.on{background:var(--sidebar-active);color:#fff;font-weight:700}
+.rail-lbl{padding:0 14px 6px;color:var(--sidebar-muted);font-size:10px;letter-spacing:.4px}
+.rail-nav{padding:0 8px;display:flex;flex-direction:column;gap:2px;overflow:auto;flex:1}
+.rail-item{display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--sidebar-muted);font-size:12px;text-align:left}
+.rail-item:hover{background:var(--sidebar-hover);color:#fff}
+.rail-item.on{background:var(--sidebar-hover);color:#fff;font-weight:650;box-shadow:inset 2px 0 0 var(--brand-400)}
+.rail-item svg{width:15px;height:15px}
+.rail-item em{margin-left:auto;font-style:normal;font-size:10px;opacity:.7}
+.newbtn{margin:10px;padding:8px;border:1px solid var(--sidebar-line);border-radius:9px;background:rgba(124,92,255,.16);color:#fff;font-size:11.5px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:6px}
+.rail-foot{margin-top:auto;padding:10px 12px;border-top:1px solid var(--sidebar-line);color:var(--sidebar-muted);font-size:10.5px;display:flex;align-items:center;gap:7px}
+.rail-foot .dot{width:7px;height:7px;border-radius:50%;background:var(--success)}
+.main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.topbar{display:flex;align-items:center;gap:11px;min-height:55px;padding:8px 18px;border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+.topbar h1{font-size:15px;font-weight:700;white-space:nowrap}
+.topbar .crumb{font-size:11px;color:var(--muted)}
+.topbar .sp{flex:1}
+
+/* ============ 场景2：新建协作弹窗 ============ */
+.dlg-wrap{flex:1;display:grid;place-items:center;padding:18px;background:var(--bg);overflow:auto}
+.dlg{width:min(860px,100%);max-height:100%;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-3);display:flex;flex-direction:column;overflow:hidden}
+.dlg-h{display:flex;align-items:center;gap:11px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.dlg-ico{width:34px;height:34px;border-radius:10px;background:var(--accent-soft);color:var(--violet-deep);display:grid;place-items:center;flex:none}
+.dlg-ico svg{width:18px;height:18px}
+.dlg-h h2{font-size:15px;font-weight:700}
+.dlg-h p{font-size:11px;color:var(--muted)}
+.dlg-h .x{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;padding:3px 6px}
+.dlg-b{padding:16px 18px;overflow:auto;display:flex;flex-direction:column;gap:15px}
+.fld>label{display:block;font-size:11.5px;font-weight:650;margin-bottom:6px}
+.inp{width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:9px;background:var(--surface);font-size:12px;outline:0}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+textarea.inp{resize:vertical;line-height:1.6}
+.mode-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.mc{border:1px solid var(--line);border-radius:11px;padding:11px 12px;background:var(--surface);cursor:pointer;position:relative}
+.mc.on{border-color:var(--accent);background:var(--violet-softer);box-shadow:0 0 0 2px var(--accent-soft)}
+.mc .mc-ico{width:30px;height:30px;border-radius:8px;background:var(--surface-2);display:grid;place-items:center;margin-bottom:8px;color:var(--violet-deep)}
+.mc.on .mc-ico{background:var(--accent-soft)}
+.mc b{font-size:12px;font-weight:700;display:block}
+.mc p{font-size:10.5px;color:var(--muted);line-height:1.55;margin-top:3px}
+.mc .tick{position:absolute;top:9px;right:9px;width:16px;height:16px;border-radius:50%;border:1px solid var(--line-strong);display:grid;place-items:center;color:transparent;font-size:10px}
+.mc.on .tick{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+.flow-mini{display:flex;align-items:center;gap:4px;margin-top:8px;flex-wrap:wrap}
+.flow-mini span{padding:2px 6px;border-radius:6px;background:var(--surface-2);font-size:9.5px;color:var(--muted)}
+.flow-mini i{color:var(--neutral-400);font-style:normal;font-size:10px}
+.pick-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.pick-head b{font-size:11.5px;font-weight:650}
+.pick-head small{font-size:10.5px;color:var(--muted)}
+.agent-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.agent-pick{border:1px solid var(--line);border-radius:11px;padding:10px 11px;display:flex;gap:10px;align-items:flex-start;background:var(--surface);cursor:pointer}
+.agent-pick.on{border-color:var(--accent);background:var(--violet-softer);box-shadow:0 0 0 2px var(--accent-soft)}
+.agent-pick .ck{width:16px;height:16px;border:1px solid var(--line-strong);border-radius:5px;flex:none;margin-top:2px;display:grid;place-items:center;color:transparent;font-size:10px}
+.agent-pick.on .ck{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+.agent-pick .ap-body{min-width:0;flex:1}
+.agent-pick .ap-n{display:flex;align-items:center;gap:7px}
+.agent-pick .ap-n b{font-size:12px;font-weight:700}
+.agent-pick .ap-p{font-size:10.5px;color:var(--muted);line-height:1.5;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.agent-pick .ap-tags{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.agent-pick .ap-tags em{font-style:normal;font-size:9.5px;padding:1px 6px;border-radius:99px;background:var(--surface-2);color:var(--muted)}
+.agent-pick .ap-tags em.mdl{background:var(--accent-soft);border:1px solid var(--violet-line);color:var(--violet-deep);font-weight:650}
+.role-row{display:flex;align-items:center;gap:9px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface-inset)}
+.role-row .av{width:26px;height:26px;border-radius:8px;font-size:12px}
+.role-row b{font-size:11.5px;white-space:nowrap}
+.role-row .inp{padding:5px 9px;font-size:11px;flex:1}
+.role-row .seq{font-size:10px;color:var(--muted);white-space:nowrap;width:56px;text-align:right}
+.route-grid{display:grid;grid-template-columns:minmax(130px,.75fr) minmax(190px,1.2fr) minmax(160px,1fr);gap:9px;align-items:end}
+.route-head{padding:0 9px;color:var(--muted);font-size:10px;font-weight:650}
+.route-row{padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--surface-inset)}
+.route-agent{display:flex;align-items:center;gap:8px;min-height:49px}
+.route-agent .av{width:28px;height:28px;border-radius:8px;font-size:12px;flex:none}
+.route-agent b{font-size:11.5px;display:block}
+.route-agent small{display:block;color:var(--muted);font-size:9.5px;margin-top:3px}
+.route-field{display:block;min-width:0}
+.route-field>span{display:block;font-size:9.5px;color:var(--muted);margin:0 0 4px 2px}
+.route-field .inp{padding:7px 8px;font-size:11px;background:var(--surface)}
+.ps-route{display:grid;grid-template-columns:minmax(145px,1.15fr) minmax(120px,1fr);gap:7px;flex:none;width:330px}
+.ps-route label{display:block;min-width:0;font-size:9px;color:var(--muted)}
+.ps-route .inp{display:block;margin-top:3px;padding:6px 7px;font-size:10.5px;background:var(--surface)}
+.dlg-f{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--line);background:var(--surface-inset)}
+.dlg-f .sp{flex:1}
+.sw{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--muted)}
+.sw i{width:30px;height:17px;border-radius:99px;background:var(--neutral-300);position:relative;display:inline-block}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:120ms}
+.sw.on i{background:var(--accent-solid)}
+.sw.on i::after{left:15px}
+
+/* ============ 场景：总管介入 ============ */
+.deleg-wrap{flex:1;min-height:0;overflow:auto;padding:18px 22px;display:flex;flex-direction:column;gap:13px;background:var(--bg)}
+.deleg-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.deleg-head h2{font-size:16px;font-weight:700}
+.deleg-head p{font-size:11px;color:var(--muted)}
+.flowline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface);font-size:11px}
+.flowline .fl-node{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:8px;background:var(--surface-inset)}
+.flowline .fl-node.usr{background:var(--accent-soft);color:var(--violet-deep);font-weight:700}
+.flowline .fl-node.boss{background:var(--warning-soft);color:#9A6A05;font-weight:700}
+.flowline .fl-node.work{background:var(--info-soft);color:var(--info)}
+.flowline i{font-style:normal;color:var(--neutral-400)}
+.cmd-bubble{align-self:flex-end;max-width:74%;padding:11px 14px;border-radius:14px 14px 4px 14px;background:var(--violet-soft);border:1px solid var(--violet-line);font-size:12px;line-height:1.7}
+.cmd-bubble small{display:block;color:var(--muted);font-size:10px;margin-top:6px}
+.boss-line{display:flex;gap:10px;align-items:flex-start}
+.boss-av{width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#E8930C,#C47408);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+.boss-say{padding:10px 13px;border-radius:4px 14px 14px 14px;background:var(--surface);border:1px solid var(--line);font-size:11.5px;line-height:1.7;max-width:calc(100% - 42px)}
+.boss-say b{color:var(--violet-deep)}
+.plan-card{background:var(--surface);border:1px solid var(--accent);border-radius:13px;padding:14px 16px;box-shadow:0 0 0 2px var(--accent-soft)}
+.plan-hd{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.plan-hd h3{font-size:13px;font-weight:700}
+.plan-hd small{color:var(--muted);font-size:10.5px;margin-left:auto}
+.plan-steps{display:flex;flex-direction:column;gap:8px}
+.pstep{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-inset)}
+.pstep .ps-n{width:22px;height:22px;border-radius:7px;background:var(--accent-soft);color:var(--violet-deep);display:grid;place-items:center;font-size:10.5px;font-weight:700;flex:none}
+.pstep .ps-main{flex:1;min-width:0}
+.pstep .ps-main b{font-size:11.5px;font-weight:700;display:block}
+.pstep .ps-main small{font-size:10.3px;color:var(--muted);display:block;line-height:1.5;margin-top:2px}
+.pstep .ps-tags{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:250px}
+.pstep .ps-tags em{font-style:normal;font-size:9.5px;padding:2px 7px;border-radius:99px;background:var(--surface);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.pstep .ps-tags em.mdl{background:var(--violet-soft);border-color:var(--violet-line);color:var(--violet-deep);font-weight:650}
+.boundary{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.bd{padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--surface);font-size:10.5px;line-height:1.6}
+.bd b{display:block;font-size:11px;margin-bottom:3px}
+.bd.bad{border-color:color-mix(in srgb,var(--danger) 35%,var(--line));background:color-mix(in srgb,var(--danger) 4%,var(--surface))}
+.bd.bad b{color:var(--danger)}
+.bd.good{border-color:color-mix(in srgb,var(--success) 35%,var(--line));background:color-mix(in srgb,var(--success) 4%,var(--surface))}
+.bd.good b{color:var(--success)}
+
+/* ============ 状态辅助面板 ============ */
+.board{display:grid;grid-template-columns:minmax(0,1fr) 322px;flex:1;min-height:0}
+.board-main{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:auto;padding:16px 18px;gap:14px}
+.goal-card{background:linear-gradient(135deg,var(--violet-softer),var(--surface));border:1px solid var(--violet-line);border-radius:var(--card-r);padding:14px 16px}
+.goal-card .gc-t{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+.goal-card h2{font-size:14px;font-weight:700}
+.goal-card p{font-size:11.5px;color:var(--muted);line-height:1.6}
+.goal-card .gc-meta{display:flex;gap:8px;margin-top:11px;flex-wrap:wrap;align-items:center}
+.goal-card .bar{height:7px;border-radius:99px;background:var(--surface-2);overflow:hidden;margin-top:11px}
+.goal-card .bar i{display:block;height:100%;width:64%;border-radius:99px;background:var(--accent-solid)}
+/* 拓扑 */
+.topo{background:var(--surface);border:1px solid var(--line);border-radius:var(--card-r);padding:15px 16px}
+.topo-scroll{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:4px 2px 8px}
+.tnode{width:132px;flex:none;border:1px solid var(--line);border-radius:11px;padding:10px;background:var(--surface);position:relative}
+.tnode.done{border-color:color-mix(in srgb,var(--success) 40%,var(--line));background:color-mix(in srgb,var(--success) 5%,var(--surface))}
+.tnode.run{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.tnode.wait{border-style:dashed}
+.tnode .tn-h{display:flex;align-items:center;gap:7px;margin-bottom:7px}
+.tnode .av{width:26px;height:26px;border-radius:8px;font-size:12px}
+.tnode b{font-size:11px;font-weight:700;line-height:1.2}
+.tnode .tn-s{font-size:10px;color:var(--muted);display:flex;align-items:center;gap:5px;margin-bottom:8px}
+.tnode .tn-s i{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+.tnode.done .tn-s i{background:var(--success)}
+.tnode.run .tn-s i{background:var(--accent)}
+.tnode .tn-b{font-size:9.8px;color:var(--muted);line-height:1.5;height:30px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tnode .tn-f{display:flex;justify-content:space-between;margin-top:8px;padding-top:7px;border-top:1px solid var(--line);font-size:9.5px;color:var(--muted)}
+.tarrow{width:34px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--neutral-300);position:relative}
+.tarrow svg{width:20px;height:20px}
+.tarrow small{position:absolute;top:-4px;font-size:8px;color:var(--muted);white-space:nowrap;background:var(--surface);padding:0 2px}
+/* 成员状态卡 */
+.members{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow-1)}
+.mcard.run{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.mcard .mh{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.mcard .mh b{font-size:12px;font-weight:700;display:block}
+.mcard .mh small{font-size:10px;color:var(--muted)}
+.mcard .mh .pill{margin-left:auto}
+.mcard .mjob{font-size:10.5px;line-height:1.6;padding:8px 9px;border-radius:8px;background:var(--surface-inset);min-height:52px}
+.mcard .mjob b{color:var(--violet-deep)}
+.mcard .mf{display:flex;gap:10px;margin-top:9px;font-size:9.8px;color:var(--muted)}
+.mcard .mf b{color:var(--text)}
+/* 右栏 */
+.aside{background:var(--surface-inset);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.aside section{padding:14px 15px;border-bottom:1px solid var(--line)}
+.aside h3{font-size:12px;font-weight:700;display:flex;align-items:center;gap:7px;margin-bottom:10px}
+.aside h3::before{content:"";width:3px;height:12px;border-radius:2px;background:var(--accent-solid)}
+.aside h3 small{font-weight:500;color:var(--muted);font-size:10px;margin-left:auto}
+.handoff{display:flex;flex-direction:column;gap:8px}
+.ho{display:flex;gap:8px;font-size:10.5px;line-height:1.55}
+.ho .ho-l{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:10px;color:#fff;flex:none}
+.ho .ho-b{flex:1;min-width:0}
+.ho .ho-b b{font-size:10.5px}
+.ho .ho-b p{color:var(--muted);margin-top:2px}
+.ho .ho-t{font-size:9px;color:var(--neutral-400);white-space:nowrap}
+.artifact{display:flex;align-items:center;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface);margin-bottom:6px;font-size:10.5px}
+.artifact .fi{width:26px;height:26px;border-radius:7px;background:var(--accent-soft);color:var(--violet-deep);display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.artifact b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.confirm-box{border:1px solid var(--warning);background:var(--warning-soft);border-radius:10px;padding:10px 11px;font-size:10.5px;line-height:1.6}
+.confirm-box b{color:#9A6A05}
+.confirm-box .btn{margin-top:8px}
+
+/* ============ 场景4：过程对话 ============ */
+.chat-wrap{display:grid;grid-template-columns:minmax(0,1fr) 322px;flex:1;min-height:0}
+.chat-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.chat-banner{padding:12px 18px;border-bottom:1px solid var(--line);background:var(--surface)}
+.chat-banner .cb-t{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.chat-banner h2{font-size:13.5px;font-weight:700}
+.chat-banner p{font-size:10.5px;color:var(--muted);line-height:1.6;margin-top:6px}
+.chat-banner .bar{margin-top:9px;height:6px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.chat-banner .bar i{display:block;height:100%;width:64%;border-radius:99px;background:var(--accent-solid)}
+.chat-log{flex:1;min-height:0;overflow:auto;padding:16px 20px 20px;display:flex;flex-direction:column;gap:13px}
+.msg-row{display:flex;gap:10px;align-items:flex-start;max-width:100%}
+.msg-row.user{flex-direction:row-reverse}
+.msg-av{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;flex:none}
+.msg-row.user .msg-av{background:var(--brand-600)}
+.msg-card{max-width:min(760px,86%);background:var(--surface);border:1px solid var(--line);border-radius:4px 13px 13px 13px;padding:11px 13px;box-shadow:var(--shadow-1);min-width:0}
+.msg-row.user .msg-card{background:var(--violet-soft);border-color:var(--violet-line);border-radius:13px 4px 13px 13px}
+.msg-row.boss .msg-card{background:var(--warning-soft);border-color:var(--warning)}
+.msg-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.msg-head b{font-size:11.5px;font-weight:700}
+.msg-role{font-size:9.5px;padding:1px 6px;border-radius:99px;background:var(--surface-2);color:var(--muted)}
+.msg-meta{font-size:9.5px;color:var(--muted);margin-left:auto}
+.msg-text{font-size:11.5px;line-height:1.75;color:var(--text)}
+.msg-text p{margin:0 0 6px}
+.msg-text p:last-child{margin-bottom:0}
+.msg-text code{padding:1px 5px;border-radius:5px;background:var(--surface-inset);font-size:10.5px}
+.msg-act{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}
+.msg-artifact{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;background:var(--accent-soft);color:var(--violet-deep);font-size:10px;font-weight:650}
+.msg-row.streaming .msg-card{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.msg-row.streaming .msg-text::after{content:"▍";color:var(--accent-solid);animation:blink .85s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+.sys-line{align-self:center;max-width:80%;text-align:center;font-size:10px;line-height:1.6;color:var(--muted);padding:5px 11px;border-radius:99px;background:var(--surface-inset);border:1px solid var(--line)}
+.chat-composer{flex:none;padding:11px 18px 14px;border-top:1px solid var(--line);background:var(--surface)}
+.chat-composer .cc-box{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:11px;background:var(--surface)}
+.chat-composer input{flex:1;border:0;outline:0;background:transparent;font-size:12px;color:var(--text)}
+.chat-composer small{display:block;color:var(--muted);font-size:9.5px;margin-top:6px}
+.mini-thread{display:flex;flex-direction:column;gap:6px}
+.mini-node{display:flex;align-items:center;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.mini-node .av{width:24px;height:24px;border-radius:7px;font-size:11px;flex:none}
+.mini-node b{font-size:10.5px;display:block}
+.mini-node small{font-size:9px;color:var(--muted);display:block;margin-top:2px}
+.mini-node .pill{margin-left:auto}
+.api-line{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:10px}
+.api-line:last-child{border-bottom:0}
+.api-line b{font-weight:650}
+.api-line span{color:var(--muted);text-align:right}
+.m-chat{display:flex;flex-direction:column;gap:9px;overflow:auto;padding:0 12px 10px;max-height:330px}
+.m-chat .msg-card{max-width:100%;border-radius:4px 11px 11px 11px}
+.m-chat .msg-row.user .msg-card{border-radius:11px 4px 11px 11px}
+.m-chat .msg-text{font-size:10.2px}
+
+/* ============ 场景4：手机 ============ */
+.m-stage{display:grid;place-items:center;background:var(--bg);flex:1;padding:14px}
+.phone{width:392px;height:min(100%,800px);border-radius:34px;border:7px solid #262A3C;background:var(--bg);box-shadow:0 22px 60px rgba(20,22,38,.32);overflow:hidden;display:flex;flex-direction:column}
+.p-status{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;background:var(--surface);font-size:11px;font-weight:700;color:var(--text);flex:none;border-bottom:1px solid var(--line)}
+.p-status .nt{display:flex;gap:5px;align-items:center}
+.p-status .nt i{width:13px;height:9px;border:1px solid var(--text);border-radius:2px;display:inline-block}
+.p-body{flex:1;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:11px}
+.p-goal{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
+.p-goal h2{font-size:13px;font-weight:700;line-height:1.4}
+.p-goal .pg-m{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:10.5px;color:var(--muted)}
+.p-goal .bar{height:6px;border-radius:99px;background:var(--surface-2);overflow:hidden;margin-top:9px}
+.p-goal .bar i{display:block;height:100%;width:64%;background:var(--accent-solid);border-radius:99px}
+.p-lane{display:flex;gap:0;align-items:stretch;overflow-x:auto;padding:2px 0}
+.p-lane .tnode{width:120px}
+.p-lane .tarrow{width:26px}
+.mcard.mob{padding:11px}
+.p-tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--surface);flex:none}
+.p-tabs button{border:0;background:transparent;padding:10px 0;font-size:11px;color:var(--muted)}
+.p-tabs button.on{color:var(--accent-solid);font-weight:700;box-shadow:inset 0 2px 0 var(--accent-solid)}
+.m-note{padding:10px 12px;border-radius:10px;background:var(--violet-soft);border:1px solid var(--violet-line);font-size:10.5px;line-height:1.6;color:var(--text)}
+.m-note b{color:var(--violet-deep)}
+
+/* 可交互控件：hover / 选中反馈（本预览稿专属） */
+.opt,.dim-chips span[data-goto],.mc,.agent-pick,.sw,.p-tabs button,.btn{cursor:pointer}
+.opt:hover{border-color:var(--violet-line);box-shadow:var(--shadow-2)}
+.opt.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow-2)}
+.dim-chips span[data-goto]:hover{filter:brightness(.96)}
+.dim-chips span[data-goto].on{background:var(--accent-solid);color:#fff;border-color:var(--accent-solid)}
+.mc:hover,.agent-pick:hover{border-color:var(--violet-line)}
+.sw:hover i{filter:brightness(.95)}
+.p-tabs button:hover{background:var(--surface-2)}
+.toast{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);z-index:99;padding:9px 15px;border-radius:10px;background:var(--neutral-900);color:#fff;font-size:11.5px;box-shadow:var(--shadow-3);opacity:0;transition:opacity .18s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1}
+.mc .flow-mini::after{content:"";display:none}
+</style>
+</head>
+<body>
+
+<div class="pv-bar">
+  <div class="pv-id"><i></i><span>多 Agent 协作 · UI 方案<small>决策与评审用 · 只读预览</small></span></div>
+  <div class="pv-sep"></div>
+  <div class="seg" id="sceneSeg">
+    <button type="button" data-scene="cmp" class="on">已定方案</button>
+    <button type="button" data-scene="create">用户介入</button>
+    <button type="button" data-scene="delegate">总管介入</button>
+    <button type="button" data-scene="board">过程对话</button>
+    <button type="button" data-scene="mobile">手机预览</button>
+  </div>
+  <div class="pv-spacer"></div>
+  <div class="pv-hint" id="pvHint">图由设计稿生成 · 不连后端 · 缩略图均为 CSS 占位</div>
+</div>
+
+<div class="pv-stage"><div class="pv-shell">
+
+<!-- ================= 场景1：方案对比 ================= -->
+<section class="scene on" id="scene-cmp">
+  <div class="cmp-wrap">
+    <div class="cmp-head">
+      <h2>方案已定：直接放进任务总管</h2>
+      <p>不再新增侧栏「协作」，也不放工作台。用户介入和总管介入都从任务总管进入；运行过程像对话模块，但一个任务里有多个 AI 依次发言。</p>
+    </div>
+    <div class="cmp-intent">
+      <svg viewBox="0 0 24 24" style="margin-top:2px"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.5"></path></svg>
+      <div><b>这次的目标不是「再做一个看板」：</b>要能看到用户、任务总管和每个 Agent 一条条说了什么、用了哪个 API 供应商和模型、什么时候交接、什么时候要工具确认。状态看板退到右栏，主区域是对话过程。</div>
+    </div>
+
+    <div class="dim-bar">
+      <span class="dim-t">位置已定 · 谁来编排</span>
+      <div class="dim-x">两种介入都在任务总管里，产出同一种 Thread/Node 协作计划。区别只有计划来源：人填，还是总管生成后让人确认。</div>
+      <div class="dim-chips"><span data-goto="create" role="button" tabindex="0">用户介入：人给名单</span><span class="alt" data-goto="delegate" role="button" tabindex="0">总管介入：AI 给名单</span></div>
+    </div>
+
+    <div class="cmp-grid">
+      <div class="opt rec sel" data-opt="1" role="button" tabindex="0">
+        <span class="opt-badge">本人已定</span>
+        <div class="opt-top"><span class="num">1</span><div><h3>任务总管内的多 Agent 协作</h3><small>启动卡 + 过程对话视图</small></div></div>
+        <div class="opt-where">入口：<b>任务总管启动弹窗</b>新增「多 Agent 协作」；进入后选择用户介入或总管介入，共享同一份计划和过程对话。</div>
+        <div class="opt-list">
+          <div><span class="k">主区</span><span>仿对话模块的消息流：用户 / 总管 / 多个 Agent 的发言、交接、工具请求和产物逐条出现。</span></div>
+          <div><span class="k">右栏</span><span>接力节点、成员 API 与模型、产物、待确认事项保留为辅助面板。</span></div>
+          <div><span class="k">底座</span><span>直接复用 Thread/Node、事件、审批、恢复与归档，不新建执行引擎。</span></div>
+        </div>
+        <div class="opt-foot"><b>关键：</b>透明不是多几个状态标签，而是能回看完整的多方对话过程。</div>
+      </div>
+
+      <div class="opt" data-opt="2" role="button" tabindex="0">
+        <div class="opt-top"><span class="num">2</span><div><h3>独立「协作」模块</h3><small>已否决</small></div></div>
+        <div class="opt-where">侧栏新增第四个模式按钮，把配置、计划和过程独立出去。</div>
+        <div class="opt-list">
+          <div><span class="k">结论</span><span>本人已明确选任务总管页面，不再采用。</span></div>
+          <div><span class="k">原因</span><span>协作本质上就是一类任务，不应与任务总管割裂。</span></div>
+          <div><span class="k">边界</span><span>后续不要再出现独立协作入口。</span></div>
+        </div>
+        <div class="opt-foot"><b>状态：</b>仅作否决记录，不进入实现。</div>
+      </div>
+
+      <div class="opt" data-opt="3" role="button" tabindex="0">
+        <div class="opt-top"><span class="num">3</span><div><h3>按介入方式拆到不同页面</h3><small>已否决</small></div></div>
+        <div class="opt-where">用户介入放工作台、总管介入放任务总管。</div>
+        <div class="opt-list">
+          <div><span class="k">结论</span><span>旧稿错误，不再作为候选。</span></div>
+          <div><span class="k">原因</span><span>同一功能被拆成两个入口，计划、进度和产物都会断链。</span></div>
+          <div><span class="k">边界</span><span>两种介入统一在任务总管。</span></div>
+        </div>
+        <div class="opt-foot"><b>状态：</b>仅作否决记录，不进入实现。</div>
+      </div>
+    </div>
+
+    <div class="cmp-bottom">
+      <div class="cmp-card">
+        <h4>过程对话必须显示什么</h4>
+        <ul>
+          <li><b>谁在说：</b>用户、任务总管、每个自建 Agent 都有独立头像和身份标签，不把所有输出混成一条助手消息。</li>
+          <li><b>走了哪个 API：</b>每条 Agent 发言显示「API 供应商 · 模型 · Agent 名」，不让人猜模型名对应哪个供应商。</li>
+          <li><b>为什么轮到它：</b>总管要在消息流里写清交接原因、输入产物、下一步是谁。</li>
+          <li><b>人能插话：</b>运行中可插入提示、确认工具调用、修改下一步；这些操作也进入对话记录。</li>
+        </ul>
+      </div>
+      <div class="cmp-card">
+        <h4>三条必须先定的设计边界</h4>
+        <ul>
+          <li><b>Agent 是引用不是拷贝：</b>成员节点存 agent_id + API 供应商 + 模型 + 配置指纹；改 Agent 不污染历史运行。</li>
+          <li><b>权限取交集：</b>成员可用工具 = 该 Agent 的 tool_scope ∩ 当前任务授权，协作不放宽权限。</li>
+          <li><b>交接有产物：</b>Agent 之间的输入/输出走结构化交接记录，和现有 artifacts 同源，对话记录可回溯到产物。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 场景2：新建协作 ================= -->
+<section class="scene" id="scene-create">
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top"><div class="rail-mark">C</div><div><strong>Cat Chat</strong><small>任务总管</small></div></div>
+      <div class="mode"><button>对话</button><button>工作台</button><button class="on">任务</button></div>
+      <div class="rail-lbl">我的任务</div>
+      <nav class="rail-nav">
+        <button class="rail-item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>新建任务</button>
+        <button class="rail-item on"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"></circle><circle cx="18" cy="6" r="2.5"></circle><circle cx="12" cy="18" r="2.5"></circle><path d="M8 6h8M7 8l4 8M17 8l-4 8"></path></svg>多 Agent 协作 <em>配置中</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"></rect></svg>章节续写 <em>进行中</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7v5l3 2"></path></svg>定时任务</button>
+      </nav>
+      <div class="rail-foot"><span class="dot"></span>本地实例 · 未连接模型</div>
+    </aside>
+    <div class="main">
+      <div class="topbar"><h1>任务总管</h1><span class="crumb">／ 多 Agent 协作 · 用户介入配置</span><div class="sp"></div><button class="btn tiny">查看任务列表</button></div>
+      <div class="dlg-wrap">
+        <div class="dlg">
+          <div class="dlg-h">
+            <div class="dlg-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v4l3 2"></path></svg></div>
+            <div><h2>新建多 Agent 协作任务</h2><p>任务总管启动弹窗内选成员和介入方式；创建后进入多方过程对话</p></div>
+            <button class="x">✕</button>
+          </div>
+          <div class="dlg-b">
+            <div class="fld">
+              <label>介入方式</label>
+              <div class="dim-chips"><span class="on" data-goto="create" role="button" tabindex="0">用户介入：我指定成员、分工与模型</span><span class="alt" data-goto="delegate" role="button" tabindex="0">总管介入：我给目标，总管生成计划</span></div>
+              <div class="hint" style="margin-top:7px">两种方式都在任务总管的同类任务里，只是计划来源不同；切换方式不会跳出任务总管。</div>
+            </div>
+            <div class="fld"><label>团队名称</label><input class="inp" value="短剧分镜小组"></div>
+            <div class="fld">
+              <label>这次协作的默认目标（可留空，运行时再填）</label>
+              <textarea class="inp" rows="2">做一条 30 秒短剧分镜：先出提示词，再整理成 Markdown 文档，最后逐条调用 ComfyUI 出图。</textarea>
+            </div>
+
+            <div class="fld">
+              <label>协作方式</label>
+              <div class="mode-cards">
+                <div class="mc on"><span class="tick">✓</span><div class="mc-ico"><svg viewBox="0 0 24 24"><path d="M4 7h6M14 7h6M10 7l2 0M4 7v0M4 7a2 2 0 1 0 4 0a2 2 0 0 0-4 0ZM16 7a2 2 0 1 0 4 0a2 2 0 0 0-4 0Z"></path><path d="M6 9v4h12V9"></path></svg></div><b>流水线接力</b><p>前一个的输出交给下一个，适合有先后的任务</p><div class="flow-mini"><span>资料</span><i>→</i><span>撰稿</span><i>→</i><span>审校</span></div></div>
+                <div class="mc"><span class="tick">✓</span><div class="mc-ico"><svg viewBox="0 0 24 24"><path d="M12 4v6M5 19v-3a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"></path><circle cx="12" cy="3" r="1.5"></circle></svg></div><b>并行汇总</b><p>多人各做一部分，再由汇总人合并</p><div class="flow-mini"><span>A</span><span>B</span><span>C</span><i>→</i><span>汇总</span></div></div>
+                <div class="mc"><span class="tick">✓</span><div class="mc-ico"><svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="6" rx="2"></rect><path d="M12 9v4M6 17h12M6 17v3M18 17v3"></path></svg></div><b>主管派发</b><p>主管 Agent 决定把子任务分给谁</p><div class="flow-mini"><span>主管</span><i>→</i><span>成员?</span></div></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="pick-head"><b>选择成员 <span style="color:var(--accent-solid)">（已选 3）</span></b><small>角色来自「设置 → Agent」；API 供应商与模型在下方按成员单独指定</small></div>
+              <div class="agent-grid">
+                <div class="agent-pick on"><span class="ck">✓</span><div class="ap-body"><div class="ap-n"><span class="av v1" style="width:22px;height:22px;border-radius:7px;font-size:11px">✦</span><b>提示词师</b><span class="chip acc" style="padding:0 5px">自建</span></div><div class="ap-p">把创意拆成可执行的出图提示词文本。</div><div class="ap-tags"><em class="mdl">Gemini API · Gemini</em><em>工具 2</em><em>Skill 1</em></div></div></div>
+                <div class="agent-pick on"><span class="ck">✓</span><div class="ap-body"><div class="ap-n"><span class="av v2" style="width:22px;height:22px;border-radius:7px;font-size:11px">⌘</span><b>编程助手</b><span class="chip acc" style="padding:0 5px">自建</span></div><div class="ap-p">把提示词写成并校验 Markdown 文档。</div><div class="ap-tags"><em class="mdl">OpenAI API · GPT</em><em>工具 6</em><em>Skill 3</em></div></div></div>
+                <div class="agent-pick on"><span class="ck">✓</span><div class="ap-body"><div class="ap-n"><span class="av v4" style="width:22px;height:22px;border-radius:7px;font-size:11px">▷</span><b>导演 Agent</b><span class="chip acc" style="padding:0 5px">自建</span></div><div class="ap-p">读取文档，调用 ComfyUI 出图并挑选。</div><div class="ap-tags"><em class="mdl">DeepSeek API · DeepSeek</em><em>工具 4</em><em>造梦机</em></div></div></div>
+                <div class="agent-pick"><span class="ck">✓</span><div class="ap-body"><div class="ap-n"><span class="av v5" style="width:22px;height:22px;border-radius:7px;font-size:11px">◈</span><b>封面设计师</b><span class="chip" style="padding:0 5px">自建</span></div><div class="ap-p">挑出最好的一张出图，做封面排版。</div><div class="ap-tags"><em>API 与模型 · 选中后指定</em><em>工具 3</em></div></div></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="pick-head"><b>每个成员走哪个 API</b><small>先选 API 供应商，再选这个供应商下的模型；每个 Agent 都可以不同</small></div>
+              <div class="route-grid route-head"><span>Agent</span><span>API 供应商</span><span>模型（随供应商刷新）</span></div>
+              <div style="display:flex;flex-direction:column;gap:7px">
+                <div class="route-grid route-row">
+                  <div class="route-agent"><span class="av v1">✦</span><div><b>提示词师</b><small>第 1 棒 · 出提示词文本</small></div></div>
+                  <label class="route-field"><span>API 供应商</span><select class="inp api-select" id="route-prompt-provider" data-model="route-prompt-model" data-agent="提示词师"><option>Gemini API</option><option>TE 中转</option><option>摆烂中转</option></select></label>
+                  <label class="route-field"><span>模型</span><select class="inp model-select" id="route-prompt-model" data-agent="提示词师"><option>Gemini</option><option>Gemini Flash</option></select></label>
+                </div>
+                <div class="route-grid route-row">
+                  <div class="route-agent"><span class="av v2">⌘</span><div><b>编程助手</b><small>第 2 棒 · 写并校验文档</small></div></div>
+                  <label class="route-field"><span>API 供应商</span><select class="inp api-select" id="route-code-provider" data-model="route-code-model" data-agent="编程助手"><option>OpenAI API</option><option>TE 中转</option><option>摆烂中转</option></select></label>
+                  <label class="route-field"><span>模型</span><select class="inp model-select" id="route-code-model" data-agent="编程助手"><option>GPT</option><option>GPT Mini</option></select></label>
+                </div>
+                <div class="route-grid route-row">
+                  <div class="route-agent"><span class="av v4">▷</span><div><b>导演 Agent</b><small>第 3 棒 · 调用 ComfyUI</small></div></div>
+                  <label class="route-field"><span>API 供应商</span><select class="inp api-select" id="route-director-provider" data-model="route-director-model" data-agent="导演 Agent"><option>DeepSeek API</option><option>TE 中转</option><option>摆烂中转</option></select></label>
+                  <label class="route-field"><span>模型</span><select class="inp model-select" id="route-director-model" data-agent="导演 Agent"><option>DeepSeek</option><option>DeepSeek Chat</option></select></label>
+                </div>
+              </div>
+              <div class="hint" style="margin-top:7px">供应商来自「设置 → API 供应商」；切换供应商后，模型列表只保留该供应商已检测到的模型。团队只保存供应商与模型的引用，不保存 API Key。</div>
+            </div>
+
+            <div>
+              <div class="pick-head"><b>每个成员这次做什么</b><small>一句话职责会写进该成员的运行时提示</small></div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                <div class="role-row"><span class="av v1">✦</span><b>提示词师</b><input class="inp" value="把主题拆成分镜提示词文本"><span class="seq">第 1 棒</span></div>
+                <div class="role-row"><span class="av v2">⌘</span><b>编程助手</b><input class="inp" value="写成并校验 Markdown 提示词库"><span class="seq">第 2 棒</span></div>
+                <div class="role-row"><span class="av v4">▷</span><b>导演 Agent</b><input class="inp" value="按文档逐条调用 ComfyUI 出图"><span class="seq">第 3 棒</span></div>
+              </div>
+            </div>
+            <div style="border:1px solid var(--line);border-radius:11px;padding:12px 13px;background:var(--surface-inset)">
+              <div class="sec-t" style="margin-bottom:9px"><h3>API 供应商和模型挂在哪一层（关键决策）</h3><small>不在 Agent 设置里写死，按本次协作成员选择</small></div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+                <div class="bd"><b>① Agent（设置页）</b>只放身份 / 提示词 / Skill / 工具集。<span style="color:var(--muted)">不在这里绑定 API 或模型。</span></div>
+                <div class="bd good"><b>② 协作成员（本页）</b><b style="display:inline;color:var(--violet-deep)">API 供应商 + 模型都绑在这一层</b>：例如「提示词师走 Gemini API 的 Gemini；编程助手走 TE 中转的 GPT」。</div>
+                <div class="bd"><b>③ 会话 / run</b>普通对话模型仍在会话创建时定；每个协作成员的供应商与模型作为「任务级覆盖」传入，不改原会话。</div>
+              </div>
+              <div class="hint" style="margin-top:9px">现有执行底座本来就按 <code>provider_id + model_key + model_name</code> 校验并冻结一次调用的供应商与模型。这里把这项能力明确摆到每个成员上，不能只写一个模型名、让用户猜它走哪个 API。</div>
+            </div>
+
+            <div class="design-note"><svg viewBox="0 0 24 24" style="margin-top:2px"><path d="M12 3l9 16H3z"></path><path d="M12 9v5M12 16.5v.5"></path></svg><div><b>评审要点：</b>成员是「引用」不是「复制」——这里只存 agent_id 和本次指定的模型。运行时冻结一份配置指纹，事后你改了某个 Agent 的提示词，旧团队仍按老配置复现，重跑时才会提示是否更新。这样历史任务不会被悄悄改写。</div></div>
+          </div>
+          <div class="dlg-f">
+            <label class="sw on"><i></i>创建后立即开始</label>
+            <label class="sw"><i></i>每棒完成后等我确认</label>
+            <div class="sp"></div>
+            <button class="btn">取消</button>
+            <button class="btn primary">创建任务并进入过程对话</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 场景：总管介入 ================= -->
+<section class="scene" id="scene-delegate">
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top"><div class="rail-mark">C</div><div><strong>Cat Chat</strong><small>任务总管</small></div></div>
+      <div class="mode"><button>对话</button><button>工作台</button><button class="on">任务</button></div>
+      <div class="rail-lbl">我的任务</div>
+      <nav class="rail-nav">
+        <button class="rail-item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>新建任务</button>
+        <button class="rail-item on"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"></circle><circle cx="18" cy="6" r="2.5"></circle><circle cx="12" cy="18" r="2.5"></circle><path d="M8 6h8M7 8l4 8M17 8l-4 8"></path></svg>多 Agent 协作 <em>待确认</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"></rect></svg>章节续写 <em>进行中</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7v5l3 2"></path></svg>定时任务</button>
+      </nav>
+      <div class="rail-foot"><span class="dot"></span>本地实例 · 未连接模型</div>
+    </aside>
+    <div class="main">
+      <div class="topbar"><h1>任务总管</h1><span class="crumb">／ 多 Agent 协作 · 总管计划待确认</span><div class="sp"></div><span class="status" data-s="waiting">等待确认</span></div>
+      <div class="deleg-wrap">
+        <div class="deleg-head"><h2>你只说了一句总命令</h2><p>总管负责拆成人、模型、步骤；你只需审阅这张计划</p></div>
+        <div class="dim-chips"><span class="alt" data-goto="create" role="button" tabindex="0">用户介入：我指定成员、分工与模型</span><span class="on" data-goto="delegate" role="button" tabindex="0">总管介入：我给目标，总管生成计划</span></div>
+
+        <div class="flowline"><span class="fl-node usr">① 任务总管收到总命令</span><i>→</i><span class="fl-node boss">② 总管选 Agent + API 供应商 + 模型</span><i>→</i><span class="fl-node work">③ 生成协作计划供你修改</span><i>→</i><span class="fl-node work">④ 进入多方过程对话</span></div>
+
+        <div class="cmd-bubble">做一条 30 秒短剧分镜：先出提示词，再整理成 Markdown 文档，最后逐条调用 ComfyUI 出图。<small>你 · 10:24</small></div>
+
+        <div class="boss-line">
+          <div class="boss-av">总</div>
+          <div class="boss-say">我把这件事拆成 <b>3 棒流水线</b>，并为你选好了现成的 Agent、API 供应商和模型：提示词师走 <b>Gemini API · Gemini</b>，编程助手走 <b>OpenAI API · GPT</b>，导演 Agent 走 <b>DeepSeek API · DeepSeek</b>。每一项都能在这里改，确认后我会按这张计划建任务，并把全过程显示成对话。</div>
+        </div>
+
+        <div class="plan-card">
+          <div class="plan-hd"><h3>总管给出的编排计划</h3><span class="chip acc">3 个成员 · 流水线</span><small>Agent、API 供应商、模型都可以改</small></div>
+          <div class="plan-steps">
+            <div class="pstep"><span class="ps-n">1</span><div class="ps-main"><b>提示词师 · 出提示词文本</b><small>把「30 秒短剧」拆成 6 个分镜提示词 · 工具 2</small></div><div class="ps-route"><label>API 供应商<select class="inp api-select" id="plan-prompt-provider" data-model="plan-prompt-model" data-agent="提示词师"><option>Gemini API</option><option>TE 中转</option><option>摆烂中转</option></select></label><label>模型<select class="inp model-select" id="plan-prompt-model" data-agent="提示词师"><option>Gemini</option><option>Gemini Flash</option></select></label></div></div>
+            <div class="pstep"><span class="ps-n">2</span><div class="ps-main"><b>编程助手 · 写并校验 Markdown</b><small>把分镜提示词整理成结构化文档并校验格式 · 工具 6</small></div><div class="ps-route"><label>API 供应商<select class="inp api-select" id="plan-code-provider" data-model="plan-code-model" data-agent="编程助手"><option>OpenAI API</option><option>TE 中转</option><option>摆烂中转</option></select></label><label>模型<select class="inp model-select" id="plan-code-model" data-agent="编程助手"><option>GPT</option><option>GPT Mini</option></select></label></div></div>
+            <div class="pstep"><span class="ps-n">3</span><div class="ps-main"><b>导演 Agent · 调用 ComfyUI</b><small>逐条读取文档，提交造梦机出图并汇总结果 · 工具 4</small></div><div class="ps-route"><label>API 供应商<select class="inp api-select" id="plan-director-provider" data-model="plan-director-model" data-agent="导演 Agent"><option>DeepSeek API</option><option>TE 中转</option><option>摆烂中转</option></select></label><label>模型<select class="inp model-select" id="plan-director-model" data-agent="导演 Agent"><option>DeepSeek</option><option>DeepSeek Chat</option></select></label></div></div>
+          </div>
+        </div>
+
+        <div class="boundary">
+          <div class="bd good"><b>✓ 总管能做的</b>从已有 Agent 里挑角色；从已配置的 API 供应商里挑供应商和模型；决定顺序和职责，并把选择写进过程对话。</div>
+          <div class="bd bad"><b>✕ 总管不能做的</b>凭空造 Agent 或供应商；写死 API Key；放大成员工具权限；悄悄改供应商后不在对话里说明；跳过确认直接跑。</div>
+        </div>
+
+        <div class="design-note"><svg viewBox="0 0 24 24" style="margin-top:2px"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.5"></path></svg><div><b>总管只是写计划的人：</b>两种介入都在任务总管完成，区别只在计划来源——人手填 vs 总管生成后经白名单校验。确认后进入同一个过程对话，所有 Agent 发言、交接、工具请求都会显示。总管给出的 API 供应商与模型必须和手动配置同样可改、可追溯。</div></div>
+
+        <div style="display:flex;gap:8px;align-items:center;padding-top:2px"><button class="btn">改一下计划</button><button class="btn">重新拆解</button><div style="flex:1"></div><button class="btn primary">按此计划创建并运行</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 场景4：过程对话 ================= -->
+<section class="scene" id="scene-board">
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-top"><div class="rail-mark">C</div><div><strong>Cat Chat</strong><small>任务总管</small></div></div>
+      <div class="mode"><button>对话</button><button>工作台</button><button class="on">任务</button></div>
+      <div class="rail-lbl">我的任务</div>
+      <nav class="rail-nav">
+        <button class="rail-item"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></svg>新建任务</button>
+        <button class="rail-item on"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"></circle><circle cx="18" cy="6" r="2.5"></circle><circle cx="12" cy="18" r="2.5"></circle><path d="M8 6h8M7 8l4 8M17 8l-4 8"></path></svg>多 Agent 协作 <em>运行中</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"></rect></svg>章节续写 <em>进行中</em></button>
+        <button class="rail-item"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7v5l3 2"></path></svg>定时任务</button>
+      </nav>
+      <div class="rail-foot"><span class="dot"></span>本地实例 · 未连接模型</div>
+    </aside>
+    <div class="main">
+      <div class="topbar"><h1>任务总管</h1><span class="crumb">／ 多 Agent 协作 · 过程对话</span><div class="sp"></div><button class="btn tiny">查看计划</button><button class="btn tiny">暂停</button></div>
+      <div class="chat-wrap">
+        <div class="chat-main">
+          <div class="chat-banner">
+            <div class="cb-t"><span class="status" data-s="running">进行中</span><h2>做一条 30 秒短剧分镜：出提示词 → 整理文档 → 调 ComfyUI 出图</h2></div>
+            <p>流水线接力 · 3 个 Agent · 第 2 / 3 棒 · 已运行 6 分 12 秒 · 每条发言都显示 API 供应商与模型</p>
+            <div class="bar"><i></i></div>
+          </div>
+          <div class="chat-log">
+            <div class="msg-row user">
+              <div class="msg-av">你</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>你</b><span class="msg-role">发起人</span><span class="msg-meta">10:24</span></div>
+                <div class="msg-text"><p>做一条 30 秒短剧分镜：先出提示词，再整理成 Markdown 文档，最后逐条调用 ComfyUI 出图。</p></div>
+              </div>
+            </div>
+
+            <div class="sys-line">任务总管已创建协作任务：3 个节点 · 流水线接力 · 权限取交集</div>
+
+            <div class="msg-row boss">
+              <div class="msg-av" style="background:var(--warning)">总</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>任务总管</b><span class="msg-role">编排</span><span class="msg-meta">10:24</span></div>
+                <div class="msg-text"><p>按你确认的计划开始：先让<b>提示词师（Gemini API · Gemini）</b>拆出 6 条分镜提示词，再交给<b>编程助手（OpenAI API · GPT）</b>写成并校验 Markdown，最后由<b>导演 Agent（DeepSeek API · DeepSeek）</b>逐条调用 ComfyUI。</p></div>
+                <div class="msg-act"><span class="chip">计划已冻结</span><span class="chip">工具权限已取交集</span></div>
+              </div>
+            </div>
+
+            <div class="msg-row">
+              <div class="msg-av" style="background:var(--brand-500)">✦</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>提示词师</b><span class="msg-role">自建 Agent</span><span class="msg-meta">Gemini API · Gemini · 10:26 · 2m05s</span></div>
+                <div class="msg-text"><p>已拆出 6 条分镜。第 1 镜：夜雨便利店门口，慢镜头推近，霓虹反光落在女主肩头；16:9，电影感，低饱和冷色。</p><p>第 2—6 镜已按同样结构写入产物，下一步交给编程助手整理成文档。</p></div>
+                <div class="msg-act"><span class="msg-artifact">MD · 分镜提示词_6条</span><span class="chip ok">交接产物已归档</span></div>
+              </div>
+            </div>
+
+            <div class="sys-line">任务总管：提示词师 → 编程助手 · 输入为「分镜提示词_6条」，不含无关历史对话</div>
+
+            <div class="msg-row streaming">
+              <div class="msg-av" style="background:var(--brand-600)">⌘</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>编程助手</b><span class="msg-role">自建 Agent</span><span class="msg-meta">OpenAI API · GPT · 10:28 · 正在输出</span></div>
+                <div class="msg-text"><p>已读取 6 条提示词，正在整理成结构化 Markdown：标题、镜号、画面、镜头、色调、工具参数。第 4 镜的节奏校验中…</p></div>
+                <div class="msg-act"><span class="chip acc">流式输出中</span><span class="chip">已写入 428 字</span></div>
+              </div>
+            </div>
+
+            <div class="msg-row user">
+              <div class="msg-av">你</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>你</b><span class="msg-role">运行中插话</span><span class="msg-meta">10:29</span></div>
+                <div class="msg-text"><p>第 4 镜节奏放慢一点，其余照原计划。</p></div>
+              </div>
+            </div>
+
+            <div class="sys-line">任务总管已把你的插话转给编程助手；导演 Agent 将在文档确认后开始</div>
+
+            <div class="msg-row boss">
+              <div class="msg-av" style="background:var(--warning)">总</div>
+              <div class="msg-card">
+                <div class="msg-head"><b>任务总管</b><span class="msg-role">交接</span><span class="msg-meta">10:29</span></div>
+                <div class="msg-text"><p>编程助手完成后，我会把定稿文档交给导演 Agent（DeepSeek API · DeepSeek）。它会逐条提交造梦机并把出图结果回传到这条对话。</p></div>
+              </div>
+            </div>
+          </div>
+          <div class="chat-composer">
+            <div class="cc-box"><input value="给当前成员补充说明…"><button class="btn tiny primary">发送插话</button><button class="btn tiny">暂停任务</button></div>
+            <small>插话会进入本任务对话记录；涉及工具调用和权限变更时不会静默执行。</small>
+          </div>
+        </div>
+
+        <aside class="aside">
+          <section><h3>本轮接力 <small>3 个节点</small></h3>
+            <div class="mini-thread">
+              <div class="mini-node"><span class="av v1">✦</span><div><b>提示词师</b><small>Gemini API · Gemini</small></div><span class="pill ok">完成</span></div>
+              <div class="mini-node"><span class="av v2">⌘</span><div><b>编程助手</b><small>OpenAI API · GPT</small></div><span class="pill run">运行中</span></div>
+              <div class="mini-node"><span class="av v4">▷</span><div><b>导演 Agent</b><small>DeepSeek API · DeepSeek</small></div><span class="pill idle">等待</span></div>
+            </div>
+          </section>
+          <section><h3>成员 API <small>可回查</small></h3>
+            <div class="api-line"><b>提示词师</b><span>Gemini API / Gemini</span></div>
+            <div class="api-line"><b>编程助手</b><span>OpenAI API / GPT</span></div>
+            <div class="api-line"><b>导演 Agent</b><span>DeepSeek API / DeepSeek</span></div>
+          </section>
+          <section><h3>产物 <small>2</small></h3>
+            <div class="artifact"><span class="fi">MD</span><b>分镜提示词_6条.md</b><span class="chip ok">已归档</span></div>
+            <div class="artifact"><span class="fi">MD</span><b>提示词库_草稿.md</b><span class="chip wait">生成中</span></div>
+          </section>
+          <section><h3>需要你确认</h3>
+            <div class="confirm-box"><b>编程助手想写入文件</b><br>路径：D:\naibachatdata\out\提示词库.md<br>来源：本任务第 2 棒成员，仅本次运行有效。
+              <div><button class="btn tiny">拒绝</button> <button class="btn tiny primary">允许本次</button></div>
+            </div>
+          </section>
+          <section><h3>权限边界 <small>只读说明</small></h3>
+            <div class="hint">成员可用工具 = 该 Agent 的工具集 ∩ 当前任务授权。协作不放宽权限；每次工具确认都会写回对话记录。</div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 场景4：手机 ================= -->
+<section class="scene" id="scene-mobile">
+  <div class="m-stage">
+    <div class="phone">
+      <div class="p-status"><span>9:41</span><span class="nt"><i></i> ● ▰</span></div>
+      <div class="p-body">
+        <div class="p-goal">
+          <h2>30 秒短剧分镜 · 协作进行中</h2>
+          <div class="pg-m"><span class="pill run">第 2 / 3 棒</span><span>编程助手工作中</span><span>6m12s</span></div>
+          <div class="bar"><i></i></div>
+        </div>
+        <div class="m-note"><b>手机上也看对话：</b>用户、总管、各 Agent 的消息按时间排列；每条都显示 API 供应商与模型，不被折叠成一个「运行中」。</div>
+        <div class="mini-thread" style="padding:0 12px">
+          <div class="mini-node"><span class="av v1">✦</span><div><b>提示词师</b><small>Gemini API · Gemini</small></div><span class="pill ok">完成</span></div>
+          <div class="mini-node"><span class="av v2">⌘</span><div><b>编程助手</b><small>OpenAI API · GPT</small></div><span class="pill run">运行中</span></div>
+          <div class="mini-node"><span class="av v4">▷</span><div><b>导演 Agent</b><small>DeepSeek API · DeepSeek</small></div><span class="pill idle">等待</span></div>
+        </div>
+        <div class="m-chat">
+          <div class="msg-row user"><div class="msg-av">你</div><div class="msg-card"><div class="msg-head"><b>你</b><span class="msg-meta">10:24</span></div><div class="msg-text">做一条 30 秒短剧分镜，最后逐条调 ComfyUI 出图。</div></div></div>
+          <div class="msg-row boss"><div class="msg-av" style="background:var(--warning)">总</div><div class="msg-card"><div class="msg-head"><b>任务总管</b><span class="msg-role">编排</span></div><div class="msg-text">3 棒流水线已确认，开始执行。</div></div></div>
+          <div class="msg-row"><div class="msg-av" style="background:var(--brand-500)">✦</div><div class="msg-card"><div class="msg-head"><b>提示词师</b><span class="msg-meta">Gemini API · Gemini</span></div><div class="msg-text">已拆出 6 条分镜提示词，交给编程助手。</div></div></div>
+          <div class="msg-row streaming"><div class="msg-av" style="background:var(--brand-600)">⌘</div><div class="msg-card"><div class="msg-head"><b>编程助手</b><span class="msg-meta">OpenAI API · GPT</span></div><div class="msg-text">正在写成并校验 Markdown 提示词库…</div></div></div>
+        </div>
+        <div class="confirm-box"><b>需要你确认：</b>编程助手想写入 提示词库.md
+          <div><button class="btn tiny">拒绝</button> <button class="btn tiny primary">允许本次</button></div>
+        </div>
+      </div>
+      <div class="p-tabs"><button class="on">对话</button><button>节点</button><button>产物</button></div>
+    </div>
+  </div>
+</section>
+
+</div></div>
+
+<div class="toast" id="pvToast" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var seg = document.getElementById('sceneSeg');
+  var toastEl = document.getElementById('pvToast');
+  var toastTimer = null;
+  var hints = {
+    cmp: '方案已定 · 直接放进任务总管',
+    create: '任务总管 · 用户介入配置',
+    delegate: '任务总管 · 总管生成计划',
+    board: '任务总管 · 多方过程对话',
+    mobile: '375px 手机视觉 · 对话流与确认'
+  };
+  function toast(msg){
+    if(!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, 1800);
+  }
+  function go(key){
+    var target = seg.querySelector('button[data-scene="'+key+'"]');
+    if(!target) return;
+    seg.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x===target); });
+    document.querySelectorAll('.scene').forEach(function(s){ s.classList.toggle('on', s.id === 'scene-'+key); });
+    document.getElementById('pvHint').textContent = hints[key];
+  }
+  seg.addEventListener('click', function(e){
+    var b = e.target.closest('button[data-scene]');
+    if(b) go(b.dataset.scene);
+  });
+
+  // 维度 chip：点了直接跳到对应介入场景，高亮跟随
+  document.querySelectorAll('.dim-chips span[data-goto]').forEach(function(el){
+    el.addEventListener('click', function(){
+      document.querySelectorAll('.dim-chips span[data-goto]').forEach(function(x){ x.classList.toggle('on', x===el); });
+      go(el.dataset.goto);
+    });
+    el.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); el.click(); } });
+  });
+
+  // 方案卡：单选，点谁谁高亮
+  document.querySelectorAll('.opt[data-opt]').forEach(function(el){
+    el.addEventListener('click', function(){
+      document.querySelectorAll('.opt[data-opt]').forEach(function(x){ x.classList.toggle('sel', x===el); });
+      var name = el.querySelector('h3') ? el.querySelector('h3').textContent : '方案';
+      toast('已选中方案 ' + el.dataset.opt + '：' + name + '（评审标记，不改产品代码）');
+    });
+    el.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); el.click(); } });
+  });
+
+  // 协作方式：三选一
+  document.querySelectorAll('.mode-cards').forEach(function(group){
+    group.querySelectorAll('.mc').forEach(function(el){
+      el.addEventListener('click', function(){
+        group.querySelectorAll('.mc').forEach(function(x){ x.classList.toggle('on', x===el); });
+        var name = el.querySelector('b') ? el.querySelector('b').textContent : '';
+        toast('协作方式：' + name);
+      });
+    });
+  });
+
+  // 成员卡：多选，计数跟随
+  function bindMemberGroup(){
+    var grid = document.querySelector('.agent-grid');
+    if(!grid) return;
+    var label = document.querySelector('.pick-head b span');
+    function refresh(){
+      var n = grid.querySelectorAll('.agent-pick.on').length;
+      if(label) label.textContent = '（已选 ' + n + '）';
+    }
+    grid.querySelectorAll('.agent-pick').forEach(function(el){
+      el.addEventListener('click', function(){
+        el.classList.toggle('on');
+        refresh();
+      });
+    });
+  }
+  bindMemberGroup();
+
+  // API 供应商 → 模型：切换供应商后按该供应商目录重建模型列表
+  var apiCatalog = {
+    'Gemini API': ['Gemini', 'Gemini Flash'],
+    'OpenAI API': ['GPT', 'GPT Mini'],
+    'DeepSeek API': ['DeepSeek', 'DeepSeek Chat'],
+    'TE 中转': ['Gemini', 'GPT', 'DeepSeek'],
+    '摆烂中转': ['Gemini', 'GPT', 'DeepSeek']
+  };
+  document.querySelectorAll('.api-select').forEach(function(sel){
+    sel.addEventListener('change', function(){
+      var model = document.getElementById(sel.dataset.model);
+      if(!model) return;
+      var previous = model.value;
+      var list = apiCatalog[sel.value] || [];
+      model.innerHTML = '';
+      list.forEach(function(name){
+        var option = document.createElement('option');
+        option.value = name;
+        option.textContent = name;
+        option.selected = name === previous;
+        model.append(option);
+      });
+      if(!list.includes(previous) && list.length) model.value = list[0];
+      toast(sel.dataset.agent + '：' + sel.value + ' · ' + model.value);
+    });
+  });
+  document.querySelectorAll('.model-select').forEach(function(sel){
+    sel.addEventListener('change', function(){ toast(sel.dataset.agent + ' · ' + sel.value); });
+  });
+
+  // 开关：可切换
+  document.querySelectorAll('.sw').forEach(function(el){
+    el.addEventListener('click', function(e){
+      e.preventDefault();
+      el.classList.toggle('on');
+      var txt = el.textContent.trim();
+      toast(txt + '：' + (el.classList.contains('on') ? '开' : '关'));
+    });
+  });
+
+  // 手机底部 tab：可切换
+  document.querySelectorAll('.p-tabs').forEach(function(group){
+    group.querySelectorAll('button').forEach(function(el){
+      el.addEventListener('click', function(){
+        group.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x===el); });
+      });
+    });
+  });
+
+  // 其余按钮给反馈，不再点了没反应
+  document.querySelectorAll('.btn, .rail-item, .topbar button, .confirm-box button').forEach(function(el){
+    if(el.dataset.bound) return;
+    el.dataset.bound = '1';
+    el.addEventListener('click', function(){
+      var t = (el.textContent || '').trim().replace(/\s+/g,' ');
+      if(!t) return;
+      toast('「' + t + '」在预览稿里不执行真实操作');
+    });
+  });
+})();
+</script>
+</body>
+</html>

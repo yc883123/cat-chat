@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协作对话前端渲染评审报告 · 2026-12-04</title>
+<style>
+  :root{
+    --bg:#f7f8fa; --surface:#ffffff; --inset:#f1f3f6; --line:#e3e6ec; --line-strong:#cfd4dd;
+    --text:#1c2026; --muted:#5b6472; --faint:#8b93a1;
+    --accent:#2f6fd0; --accent-soft:#e8f0fd;
+    --danger:#c0392b; --danger-soft:#fdeceb;
+    --warn:#a8690b; --warn-soft:#fdf3e2;
+    --ok:#2d7a4f; --ok-soft:#e7f5ec;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:40px 24px 80px}
+  header{border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:32px}
+  h1{font-size:26px;line-height:1.35;margin:0 0 10px}
+  .sub{color:var(--muted);font-size:13.5px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{background:var(--inset);border:1px solid var(--line);border-radius:30px;padding:3px 11px;font-size:12px;color:var(--muted)}
+  h2{font-size:19px;margin:44px 0 14px;padding-top:8px}
+  h3{font-size:15.5px;margin:26px 0 8px}
+  p{margin:10px 0}
+  code{font-family:var(--mono);font-size:12.5px;background:var(--inset);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 22px;margin:16px 0}
+  .card.sev1{border-left:4px solid var(--danger)}
+  .card.sev2{border-left:4px solid var(--warn)}
+  .card.sev3{border-left:4px solid var(--line-strong)}
+  .tag{display:inline-block;font-size:11px;font-weight:700;border-radius:4px;padding:2px 7px;margin-right:8px;vertical-align:2px}
+  .t1{background:var(--danger-soft);color:var(--danger)}
+  .t2{background:var(--warn-soft);color:var(--warn)}
+  .t3{background:var(--inset);color:var(--muted)}
+  .tok{background:var(--ok-soft);color:var(--ok)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px;background:var(--surface)}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:var(--inset);font-weight:650;font-size:12.5px;color:var(--muted);white-space:nowrap}
+  td code{white-space:nowrap}
+  figure{margin:20px 0;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}
+  figcaption{color:var(--muted);font-size:12.5px;margin-top:10px;text-align:center}
+  svg{display:block;max-width:100%;height:auto;margin:0 auto}
+  .kv{display:grid;grid-template-columns:96px 1fr;gap:6px 14px;font-size:13.5px;margin:10px 0}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0}
+  .fix{background:var(--ok-soft);border:1px solid #c5e3d1;border-radius:8px;padding:12px 14px;margin-top:12px;font-size:13.5px}
+  .fix b{color:var(--ok)}
+  .note{background:var(--accent-soft);border:1px solid #cfe0fa;border-radius:8px;padding:12px 14px;font-size:13.5px;margin:14px 0}
+  ol,ul{padding-left:22px}
+  li{margin:5px 0}
+  .toc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+  .toc ol{margin:6px 0 0}
+  .toc a{color:var(--accent);text-decoration:none}
+  .toc a:hover{text-decoration:underline}
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>协作对话 · 前端渲染改动评审报告</h1>
+  <div class="sub">针对 2026-12-04 上午（12:04–12:13）这批未提交改动中「前端渲染」部分的代码审查。只指出问题，未改任何代码。</div>
+  <div class="meta">
+    <span class="chip">审查范围：public/js 12 份 + public/styles.css + public/index.html</span>
+    <span class="chip">对照后端契约核验：naiba/http.py · naiba/app.py · naiba/storage/store.py</span>
+    <span class="chip">基线：e583757（4.8.9-beta）</span>
+    <span class="chip">结论：3 项必修 · 6 项建议修 · 4 项已核验无问题</span>
+  </div>
+</header>
+
+<div class="toc card">
+  <b>目录</b>
+  <ol>
+    <li><a href="#scope">改动全貌</a></li>
+    <li><a href="#p0">必修问题（3 项）</a></li>
+    <li><a href="#p1">建议修（6 项）</a></li>
+    <li><a href="#ok">已核验无问题（4 项）</a></li>
+    <li><a href="#order">修复优先级</a></li>
+  </ol>
+</div>
+
+<h2 id="scope">一、改动全貌</h2>
+
+<p>这批前端改动的核心思路是：<b>不新写一套聊天界面，而是把主聊天壳整个塞进 iframe 复用</b>——协作对话的每个成员页是一个
+<code>./?surface=crew-member</code> 的 iframe，iframe 内通过 <code>window.frameElement.dataset.memberConversation</code>
+得知自己是谁，然后主壳的渲染/发送/流式链路全部复用，只在关键节点插入「成员模式」分支。</p>
+
+<figure>
+<svg viewBox="0 0 680 300" role="img" aria-label="成员 iframe 复用主聊天壳的拓扑图">
+  <defs>
+    <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
+      <path d="M0 0 L7 3.5 L0 7z" fill="#8b93a1"/>
+    </marker>
+  </defs>
+  <rect x="14" y="16" width="652" height="268" rx="10" fill="#f7f8fa" stroke="#e3e6ec"/>
+  <text x="30" y="40" font-size="12" fill="#5b6472" font-weight="700">宿主页面（任务总管 · 协作对话页）</text>
+
+  <rect x="30" y="56" width="180" height="86" rx="8" fill="#ffffff" stroke="#cfd4dd"/>
+  <text x="44" y="78" font-size="12.5" fill="#1c2026" font-weight="700">35-crew-chat.js</text>
+  <text x="44" y="97" font-size="11" fill="#5b6472">群聊流 renderStream</text>
+  <text x="44" y="113" font-size="11" fill="#5b6472">成员记录 renderMemberStream</text>
+  <text x="44" y="129" font-size="11" fill="#5b6472">poll 轮询 0.9s / 4s</text>
+
+  <rect x="240" y="56" width="176" height="86" rx="8" fill="#e8f0fd" stroke="#2f6fd0"/>
+  <text x="254" y="78" font-size="12.5" fill="#1c2026" font-weight="700">#crewMemberHost</text>
+  <text x="254" y="97" font-size="11" fill="#5b6472">memberFrames: Map</text>
+  <text x="254" y="113" font-size="11" fill="#5b6472">切换成员只 hidden，不销毁</text>
+  <text x="254" y="129" font-size="11" fill="#2f6fd0">N 个成员 = N 个完整应用实例</text>
+
+  <rect x="446" y="56" width="204" height="86" rx="8" fill="#ffffff" stroke="#cfd4dd"/>
+  <text x="460" y="78" font-size="12.5" fill="#1c2026" font-weight="700">iframe 内（主聊天壳）</text>
+  <text x="460" y="97" font-size="11" fill="#5b6472">04-messages.js renderMessages</text>
+  <text x="460" y="113" font-size="11" fill="#5b6472">11-run-stream.js 发送/流式</text>
+  <text x="460" y="129" font-size="11" fill="#5b6472">03-media.js 按钮/灯箱</text>
+
+  <rect x="30" y="176" width="620" height="92" rx="8" fill="#ffffff" stroke="#e3e6ec"/>
+  <text x="44" y="198" font-size="12" fill="#5b6472" font-weight="700">跨文档通信（全部走 CustomEvent，无 postMessage）</text>
+  <text x="44" y="219" font-size="11.5" fill="#1c2026">iframe → 宿主：<tspan font-family="monospace" font-size="11">member-chat-ready</tspan> / <tspan font-family="monospace" font-size="11">member-chat-error</tspan> / <tspan font-family="monospace" font-size="11">member-chat-branch</tspan></text>
+  <text x="44" y="238" font-size="11.5" fill="#1c2026">宿主 → iframe：<tspan font-family="monospace" font-size="11">member-inbox-refresh</tspan>（触发 syncCurrentConversation）</text>
+  <text x="44" y="257" font-size="11.5" fill="#c0392b">共享对象：<tspan font-family="monospace" font-size="11">window.pywebview = window.parent.pywebview</tspan>（原生桥整个交给 iframe）</text>
+
+  <line x1="210" y1="99" x2="236" y2="99" stroke="#8b93a1" marker-end="url(#ar)"/>
+  <line x1="416" y1="99" x2="442" y2="99" stroke="#8b93a1" marker-end="url(#ar)"/>
+</svg>
+<figcaption>图 1 · 架构：成员页不是新界面，是主聊天壳的 iframe 复用；通信全靠 CustomEvent</figcaption>
+</figure>
+
+<table>
+  <thead><tr><th>文件</th><th>渲染相关改动</th><th>风险面</th></tr></thead>
+  <tbody>
+    <tr><td><code>public/js/04-messages.js</code></td><td>新增 <code>renderMemberQueue</code>；<code>messageElement</code> 增加 <code>crewAuthor</code> / <code>memberActions</code> 分支；抽出 <code>openBranchedConversation</code></td><td>高</td></tr>
+    <tr><td><code>public/js/11-run-stream.js</code></td><td>成员回执发送分支、<code>memberRequest</code> 幂等、<code>202</code> 早退、修订模式</td><td>高</td></tr>
+    <tr><td><code>public/js/35-crew-chat.js</code>（新）</td><td>群聊流 / 成员记录增量渲染、审批卡、产物、iframe 管理</td><td>高</td></tr>
+    <tr><td><code>public/js/03-media.js</code></td><td>灯箱容器加 <code>#crewLog/#crewArchive</code>；发送键在成员模式下改语义</td><td>中</td></tr>
+    <tr><td><code>public/js/08-conversations.js</code></td><td>会话打开加 <code>conv_kind</code> 校验；<code>syncCurrentConversation</code> 加 <code>member_queue_only</code> 轻量口</td><td>中</td></tr>
+    <tr><td><code>public/js/05-bootstrap.js</code></td><td>成员模式启动分支；共享 <code>pywebview</code> 桥</td><td>中</td></tr>
+    <tr><td><code>public/js/15-bind-events.js</code></td><td>回车/发送键在成员模式下改走发送；复制读 <code>__copyText</code></td><td>中</td></tr>
+    <tr><td><code>public/js/01-core.js</code> / <code>06</code> / <code>07</code> / <code>21</code> / <code>31</code></td><td>状态判据、iframe 隐藏时停轮询、锁模型/Agent、辅助窗过滤、GOAL 全禁</td><td>低</td></tr>
+    <tr><td><code>public/styles.css</code>（+194 行）</td><td>协作页全部样式 + 成员壳 <code>.member-chat-document</code> 覆盖</td><td>低</td></tr>
+  </tbody>
+</table>
+
+<h2 id="p0">二、必修问题（3 项）</h2>
+
+<div class="card sev1">
+  <h3><span class="tag t1">必修 1</span>202 早退造成状态泄漏：消息会「发出去又消失」，且同一句话显示两次</h3>
+
+  <p><b>位置：</b><code>public/js/11-run-stream.js:880</code></p>
+
+  <p>后端契约已核对（<code>naiba/http.py:2874-2877</code>）：<code>member_queue_id</code> 存在且没有 run id 时返回
+  <code>202 ACCEPTED</code>，语义是<b>「已入队，尚未执行」</b>——这条消息此时<b>没有落库为会话消息</b>，只在成员队列里。
+  但前端的 <code>202</code> 分支只弹了个 toast 就 <code>return</code>，而在此之前这些副作用已经全部发生了：</p>
+
+  <figure>
+  <svg viewBox="0 0 680 250" role="img" aria-label="202 早退时序与状态泄漏示意图">
+    <text x="14" y="20" font-size="12" fill="#5b6472" font-weight="700">sendChatMessage 执行顺序（202 命中时）</text>
+    <line x1="14" y1="34" x2="666" y2="34" stroke="#e3e6ec"/>
+
+    <rect x="14" y="48" width="300" height="40" rx="6" fill="#e7f5ec" stroke="#c5e3d1"/>
+    <text x="26" y="66" font-size="11.5" fill="#1c2026" font-weight="700">① 乐观气泡已 append 到 #messages</text>
+    <text x="26" y="81" font-size="10.5" fill="#5b6472">并 push 进 state.messages</text>
+
+    <rect x="14" y="96" width="300" height="40" rx="6" fill="#e7f5ec" stroke="#c5e3d1"/>
+    <text x="26" y="114" font-size="11.5" fill="#1c2026" font-weight="700">② abortController 已设 · setBusy(true)</text>
+    <text x="26" y="129" font-size="10.5" fill="#5b6472">finally 里 finishRunSubscription 能复位 ✓</text>
+
+    <rect x="14" y="144" width="300" height="40" rx="6" fill="#fdeceb" stroke="#f3c9c5"/>
+    <text x="26" y="162" font-size="11.5" fill="#c0392b" font-weight="700">③ status 202 → toast → return</text>
+    <text x="26" y="177" font-size="10.5" fill="#c0392b">① 留下的气泡与 state.messages 无人回收</text>
+
+    <rect x="14" y="192" width="300" height="40" rx="6" fill="#fdeceb" stroke="#f3c9c5"/>
+    <text x="26" y="210" font-size="11.5" fill="#c0392b" font-weight="700">④ 修订 chip 不清（清空调用在其后）</text>
+    <text x="26" y="225" font-size="10.5" fill="#c0392b">state.memberRevisionOf 残留</text>
+
+    <rect x="344" y="48" width="322" height="184" rx="8" fill="#ffffff" stroke="#e3e6ec"/>
+    <text x="358" y="70" font-size="12" fill="#5b6472" font-weight="700">用户实际看到的三件事</text>
+    <text x="358" y="96" font-size="11.5" fill="#1c2026">1. 气泡先出现 → 下次全量同步被抹掉</text>
+    <text x="372" y="113" font-size="10.5" fill="#5b6472">库里没有这条，重绘用的是库数据</text>
+    <text x="358" y="140" font-size="11.5" fill="#1c2026">2. renderMemberQueue 又渲染同内容一行</text>
+    <text x="372" y="157" font-size="10.5" fill="#5b6472">同一句话在消息区出现两次</text>
+    <text x="358" y="184" font-size="11.5" fill="#1c2026">3. state.messages 被污染</text>
+    <text x="372" y="201" font-size="10.5" fill="#5b6472">刻度轨 / 上下文用量 / 选项面板判定</text>
+    <text x="372" y="216" font-size="10.5" fill="#5b6472">全部跟着偏（renderMessages 要求</text>
+    <text x="372" y="229" font-size="10.5" fill="#5b6472">它等价于「真正发出过的对话」）</text>
+  </svg>
+  <figcaption>图 2 · 202 早退的副作用链：乐观气泡与队列行重复，且污染 state.messages</figcaption>
+  </figure>
+
+  <div class="fix">
+    <b>修复方向：</b>在 <code>202</code> 分支里把已做的乐观副作用对称回收——移除刚 append 的乐观气泡、从
+    <code>state.messages</code> 尾部弹回、并调用 <code>setMemberRevisionDraft('')</code>；同时用后端返回的
+    <code>member_queue</code> 调一次 <code>renderMemberQueue</code>，让队列面板立刻出现，而不是等下一轮轮询。
+    另外 <code>state.abortController</code> 在 <code>202</code> 时其实没有真实流可中断，
+    <code>finally</code> 的 <code>finishRunSubscription</code> 会顺带 <code>setBusy(false)</code>，
+    这条能自愈，但 <code>renderSidebar()</code> / <code>scheduleTaskSync(0)</code> 会白跑一次，属于噪声。
+  </div>
+</div>
+
+<div class="card sev1">
+  <h3><span class="tag t1">必修 2</span>协作卡片的「复制」被两个通道同时处理，复制执行两次</h3>
+
+  <p><b>位置：</b><code>public/js/35-crew-chat.js:577-578</code> 与 <code>public/js/15-bind-events.js:1939 / 1956</code></p>
+
+  <p>协作卡片是用 <code>messageElement(..., {crewAuthor})</code> 产出的<b>真实消息 DOM</b>，assistant 行的
+  <code>footerHtml</code> 无条件带 <code>&lt;button data-copy-message&gt;复制&lt;/button&gt;</code>
+  （<code>04-messages.js:321</code>），markdown 代码块带 <code>data-copy-code</code>。而两个地方都注册了处理：</p>
+
+  <figure>
+  <svg viewBox="0 0 680 210" role="img" aria-label="复制按钮事件冒泡双通道示意图">
+    <rect x="14" y="14" width="220" height="44" rx="8" fill="#e8f0fd" stroke="#2f6fd0"/>
+    <text x="28" y="34" font-size="12" fill="#1c2026" font-weight="700">用户点「复制」</text>
+    <text x="28" y="50" font-size="10.5" fill="#5b6472">crew 卡片内的 button</text>
+
+    <line x1="124" y1="58" x2="124" y2="84" stroke="#8b93a1" marker-end="url(#ar)"/>
+    <text x="132" y="76" font-size="10.5" fill="#8b93a1">冒泡</text>
+
+    <rect x="14" y="86" width="220" height="52" rx="8" fill="#ffffff" stroke="#cfd4dd"/>
+    <text x="28" y="106" font-size="12" fill="#1c2026" font-weight="700">#crewBody 监听器</text>
+    <text x="28" y="123" font-size="10.5" fill="#5b6472">35-crew-chat.js:577</text>
+    <text x="28" y="136" font-size="10.5" fill="#c0392b">copyText() 第 1 次</text>
+
+    <line x1="124" y1="138" x2="124" y2="164" stroke="#8b93a1" marker-end="url(#ar)"/>
+    <text x="132" y="156" font-size="10.5" fill="#8b93a1">继续冒泡</text>
+
+    <rect x="14" y="166" width="220" height="36" rx="8" fill="#ffffff" stroke="#cfd4dd"/>
+    <text x="28" y="188" font-size="12" fill="#1c2026" font-weight="700">document 监听器</text>
+
+    <rect x="268" y="86" width="398" height="116" rx="8" fill="#fdeceb" stroke="#f3c9c5"/>
+    <text x="284" y="108" font-size="12" fill="#c0392b" font-weight="700">15-bind-events.js:1939 / 1956 也命中</text>
+    <text x="284" y="131" font-size="11.5" fill="#1c2026">· <tspan font-family="monospace" font-size="10.5">copyText()</tspan> 第 2 次（剪贴板写两遍）</text>
+    <text x="284" y="152" font-size="11.5" fill="#1c2026">· 代码块：按钮文字被改成「已复制」+ toast「已复制代码」</text>
+    <text x="284" y="173" font-size="11.5" fill="#1c2026">· 消息：toast「已复制回复」（crew 侧那条是静默的）</text>
+    <text x="284" y="192" font-size="10.5" fill="#5b6472">根因：两套 handler 都没有 stopPropagation，也没有互斥判据</text>
+  </svg>
+  <figcaption>图 3 · 同一事件被 #crewBody 与 document 两层各处理一次</figcaption>
+  </figure>
+
+  <p>附带一个更隐蔽的问题：crew 的<b>用户气泡</b>没有操作区（<code>crewAuthor</code> 存在时
+  <code>actions</code> 为空串），但 crew 的 <b>assistant 卡片</b>有。若将来给 crew 用户气泡也加复制，
+  <code>15-bind-events.js:1958</code> 读 <code>row?.__copyText</code>——而 <code>__copyText</code> 只在
+  <code>memberActions</code> 为真时才被赋值（<code>04-messages.js:260</code>），crew 场景下
+  <code>memberActions</code> 恒为 false，会回落到 <code>.answer-content</code>，用户行没有这个节点，
+  <b>复制到空串</b>。</p>
+
+  <div class="fix">
+    <b>修复方向：</b>二选一，不要两处都留。要么 <code>35-crew-chat.js</code> 侧对
+    <code>copyMessage</code> / <code>copyCode</code> 调 <code>event.stopPropagation()</code>；
+    要么直接删掉 crew 侧这两行、统一交给 document 监听器（推荐：一致性更好，且 toast 逻辑已经在那边）。
+    另建议 <code>messageElement</code> 在 <code>crewAuthor</code> 场景下也给 user 行设
+    <code>__copyText</code>，避免未来踩空。
+  </div>
+</div>
+
+<div class="card sev1">
+  <h3><span class="tag t1">必修 3</span>队列面板强制滚到底，打断用户翻历史；且会被空渲染路径抹掉</h3>
+
+  <p><b>位置：</b><code>public/js/04-messages.js:1483-1505</code></p>
+
+  <p><code>renderMemberQueue</code> 末尾 <code>if (items.length) scrollToBottom();</code>。
+  而 <code>renderMessages</code> 为了「用户上滑时不把他拽回底部」做了整套保护
+  （<code>keepScroll = !switched &amp;&amp; !stickToBottom</code> + <code>withInstantScroll</code> +
+  <code>stickToBottom</code> 判定）。<code>renderMemberQueue</code> 完全绕过了这套判据——
+  只要队列非空，<b>每次刷新都强制滚到底</b>。成员模式下队列刷新很频繁
+  （宿主 <code>send()</code> 成功会给每个收件人 iframe 派 <code>member-inbox-refresh</code>，
+  外加 <code>syncCurrentConversation</code> 轮询），用户正在往上翻历史时会被反复拽回底部。</p>
+
+  <figure>
+  <svg viewBox="0 0 680 180" role="img" aria-label="消息区 DOM 归属冲突示意图">
+    <rect x="14" y="14" width="652" height="152" rx="10" fill="#f7f8fa" stroke="#e3e6ec"/>
+    <text x="28" y="36" font-size="12" fill="#5b6472" font-weight="700">#messages 容器 · 两个渲染器争夺同一个容器</text>
+
+    <rect x="28" y="50" width="296" height="100" rx="8" fill="#ffffff" stroke="#cfd4dd"/>
+    <text x="42" y="72" font-size="12" fill="#1c2026" font-weight="700">renderMessages</text>
+    <text x="42" y="92" font-size="11" fill="#5b6472">container.replaceChildren() 全量重建</text>
+    <text x="42" y="110" font-size="11" fill="#5b6472">保留 empty / 首轮卡 / liveRunRow</text>
+    <text x="42" y="128" font-size="11" fill="#2d7a4f">滚动：keepScroll + stickToBottom 保护</text>
+
+    <rect x="356" y="50" width="296" height="100" rx="8" fill="#fdf3e2" stroke="#e8d3a8"/>
+    <text x="370" y="72" font-size="12" fill="#1c2026" font-weight="700">renderMemberQueue</text>
+    <text x="370" y="92" font-size="11" fill="#5b6472">host 挂在 #messages 末尾</text>
+    <text x="370" y="110" font-size="11" fill="#c0392b">滚动：无条件 scrollToBottom()</text>
+    <text x="370" y="128" font-size="11" fill="#c0392b">签名：整段 JSON 写进 dataset.version</text>
+  </svg>
+  <figcaption>图 4 · 队列面板寄生在消息容器里，两个渲染器的滚动策略互相打架</figcaption>
+  </figure>
+
+  <p>同一函数还有两个次级问题：</p>
+  <ul>
+    <li><b>会被抹掉且不恢复。</b><code>renderMessages</code> 里有 4 个调用点<b>不</b>跟
+      <code>renderMemberQueue</code>（<code>08-conversations.js:42 / 1048 / 1436 / 2298</code>）。
+      <code>container.replaceChildren()</code> 会把 <code>[data-member-inbox]</code> 连根拔掉，
+      而这些路径之后没人补渲染。成员模式下 <code>createConversation</code> 已提前 return，
+      但「删除最后一个会话」（2298）、「切换失败回落」（1048）仍可能走到。</li>
+    <li><b>签名用整段 JSON 塞 DOM 属性。</b><code>const signature = JSON.stringify(items); host.dataset.version = signature;</code>
+      ——队列项含 <code>content</code> / <code>attachments</code>，长文本整个写进 HTML 属性，
+      内存翻倍，且每次比较都要读一次属性字符串。同类写法在
+      <code>35-crew-chat.js:232 / 261</code>（<code>dataset.markup</code> 存整段 HTML）、
+      <code>:455</code>（<code>dataset.approvalState</code> 存 JSON）重复出现，是一致风格但代价偏高。</li>
+  </ul>
+
+  <div class="fix">
+    <b>修复方向：</b>① <code>scrollToBottom()</code> 前加 <code>stickToBottom</code> 判据（复用
+    <code>04-messages.js</code> 已有的 <code>setStickToBottom</code> / <code>isNearBottom</code>）；
+    ② 把队列面板从 <code>#messages</code> 里挪出去（放到 <code>.composer-wrap</code> 上方，
+    与现有「插话队列面板」同一位置——<code>renderRunGuidance</code> 已经是这么做的），
+    一次性解决「被 replaceChildren 抹掉」和「滚动打架」两个问题；
+    ③ 签名改用 <code>seq + status</code> 短指纹或长度+末项 seq。
+  </div>
+</div>
+
+<h2 id="p1">三、建议修（6 项）</h2>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 1</span>群聊卡片的刷新签名漏掉内容字段，后端就地改消息不会更新</h3>
+  <p><b>位置：</b><code>public/js/35-crew-chat.js:449</code>（<code>renderStream</code>）</p>
+  <p>签名是 <code>nativeVersion + ':' + approvalJSON</code>。<code>nativeVersion</code> 只在
+  <code>applyNativeUpdates</code> 里自增（<code>:144</code>），也就是<b>只覆盖 <code>native_updates</code> 回写</b>。
+  而 <code>m.content</code>、<code>m.attachments</code>、<code>m.metadata.delivery_note</code>、
+  <code>m.member_snapshot</code>（改名 / 换头像）变化都不会 bump 版本号；
+  <code>renderStream</code> 又只在 <code>cardsChanged || next.length || updated</code> 时才被调用（<code>:124</code>）。
+  结果：后端就地补一条 <code>delivery_note</code> 或改成员名，卡片<b>永远不刷新</b>。</p>
+  <div class="fix"><b>修复方向：</b>签名里补 <code>m.content.length</code> + <code>m.attachments.length</code> +
+    <code>JSON.stringify(m.member_snapshot)</code> + <code>m.metadata?.delivery_note</code>，或干脆在
+    <code>applyNativeUpdates</code> 之外再加一个「就地变更」检测。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 2</span>成员 iframe 拿到整个原生桥，权限面扩大</h3>
+  <p><b>位置：</b><code>public/js/05-bootstrap.js:60</code></p>
+  <p><code>if (!window.pywebview &amp;&amp; window.parent.pywebview) window.pywebview = window.parent.pywebview;</code>
+  ——把宿主的 <code>pywebview.api</code>（原生文件读写、另存为等）<b>整个对象</b>交给 iframe。
+  iframe 里渲染的是模型输出的 markdown/HTML，一旦这条渲染链存在 XSS，攻击面直接到达原生桥，
+  而不只是当前页面。建议改成白名单代理，只转发成员模式真正用到的两三个方法
+  （另存为、剪贴板、文件选择）。</p>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 3</span>用按钮 <code>title</code> 文案当控制流判据</h3>
+  <p><b>位置：</b><code>public/js/15-bind-events.js:1616</code></p>
+  <p><code>if (state.memberConversationId &amp;&amp; $('#sendButton').title === '加入成员队列') { void sendMessage(); return; }</code>
+  ——文案一改（或做多语言）就静默失效；而且 <code>title</code> 由
+  <code>updateSendButtonState</code> 异步维护，存在滞后窗口（按钮已显示「停止」但 title 还是旧值，
+  或反之）。同时 <code>03-media.js:1454-1456</code> 的 <code>memberSend</code> 判据
+  （要求 <code>pendingFiles.some(f =&gt; f.path)</code>）与 <code>sendChatMessage</code>
+  内部判据（<code>state.chatRunId || state.abortController</code>）<b>不同源</b>，
+  按钮显示与实际行为可能不一致。</p>
+  <div class="fix"><b>修复方向：</b>在 <code>state</code> 上放一个显式布尔（如
+    <code>state.memberQueueSendReady</code>）或 <code>sendButton.dataset.mode</code>，
+    两处都读它。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 4</span>幂等指纹在失败后不重置，用户主动重发同样内容会被吞</h3>
+  <p><b>位置：</b><code>public/js/11-run-stream.js:23-27</code></p>
+  <p><code>memberRetry</code> 是模块级单例，<code>fingerprint</code> 相同就复用同一个
+  <code>request_id</code>。成功路径会清（<code>:657</code> / <code>:879</code>），
+  但 <b>catch 分支没清</b>。于是：一次网络失败 → 用户改了主意<b>再发一次完全相同的内容</b>
+  → 复用旧 <code>request_id</code> → 后端按幂等去重把它当重复请求丢弃，用户看不到任何反馈。
+  「失败重试幂等」和「用户主动重发」在这里冲突了。</p>
+  <div class="fix"><b>修复方向：</b>区分两种场景——<code>request_id</code> 只在
+    「同一次用户意图的重试」内复用；一旦用户重新触发发送（新的一次 <code>sendChatMessage</code> 入口），
+    就生成新 id。可用「入口调用计数 + fingerprint」组合，或在 catch 里清 <code>memberRetry</code>
+    并接受丢失自动重试的幂等性。</div>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 5</span>分支会话绕开了「成员配置由协作对话绑定」的约束</h3>
+  <p><b>位置：</b><code>public/js/35-crew-chat.js:326-332</code> ↔ <code>naiba/storage/store.py:2612</code> ↔ <code>naiba/app.py:1379-1385</code></p>
+  <p>已核对：<code>branch_conversation</code> 把新会话 <code>conv_kind</code> <b>硬编码为
+  <code>'main'</code></code>，同时<b>继承</b>源会话的 <code>agent_id</code> / <code>model_key</code> /
+  <code>permission_mode</code> / <code>reasoning_effort</code>。而
+  <code>api_update_conversation_settings</code> 里那组「crew_member 不许改 Agent/模型/权限/工作区」的锁
+  <b>只按 <code>conv_kind</code> 判定</b>。所以从成员页点「分支」后，用户在分支会话里可以随意改
+  Agent、换模型、放开权限——策略约束被绕过。这是产品语义问题，不是渲染 bug，但值得你确认是否有意。</p>
+</div>
+
+<div class="card sev2">
+  <h3><span class="tag t2">建议 6</span>调试日志留在生产渲染路径上</h3>
+  <p><b>位置：</b><code>public/js/04-messages.js</code> 的 <code>renderMessages</code> 里
+  <code>console.log('[naiba] renderMessages 调用, 消息数=', ...)</code></p>
+  <p>每次渲染打一行完整角色序列。成员模式下 N 个 iframe 各打各的，控制台噪声按
+  「iframe 数 × 渲染次数」放大。建议删除或挂到已有的 <code>NAIBA_DEBUG_*</code> 开关下。</p>
+</div>
+
+<h2 id="ok">四、已核验无问题（4 项）</h2>
+
+<p>这几处我一开始怀疑有问题，对着后端/样式核过后确认是对的，列出来免得你重复排查：</p>
+
+<table>
+  <thead><tr><th>疑点</th><th>核验结论</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>成员壳把 <code>.chat-main</code> 改成 <code>grid-template-rows: 0 minmax(0,1fr) min-content</code>，消息区会不会被压成 0 高度</td>
+      <td><span class="tag tok">无问题</span><code>.messages</code> 是 <code>grid-area: 2/1/3/2</code>（<code>styles.css:1168</code>），落在第 2 行 = <code>minmax(0,1fr)</code>；<code>.composer-wrap</code> 显式 <code>grid-row:3</code>；<code>.chat-status-bar</code> 也是 <code>grid-row:2</code>。分配正确。</td>
+    </tr>
+    <tr>
+      <td>新增的 <code>@container task-workspace</code> 断点（940px / 700px）会不会不生效</td>
+      <td><span class="tag tok">无问题</span>容器已在 <code>styles.css:9130</code> 声明：<code>.super-agent-view { container: task-workspace / inline-size; }</code>，名字对得上，<code>.crew-page</code> 是它的后代。</td>
+    </tr>
+    <tr>
+      <td><code>loadTasks</code> / <code>syncCurrentConversation</code> 加的 <code>window.frameElement?.hidden</code> 早退，隐藏的 iframe 会不会仍在轮询</td>
+      <td><span class="tag tok">无问题</span>两个早退都加在函数入口（<code>06-tasks-plans.js:442</code>、<code>08-conversations.js:598</code>），定时器还在但每次直接返回；<code>memberFrames</code> 切换成员只设 <code>hidden</code> 不销毁（<code>35-crew-chat.js:301</code>）与这套判据配套，设计自洽。</td>
+    </tr>
+    <tr>
+      <td>灯箱在协作卡片里能不能用</td>
+      <td><span class="tag tok">无问题</span><code>03-media.js:79</code> 已把 <code>#crewLog</code> / <code>#crewArchive</code> 加进 <code>mediaPreviewContainer</code>；crew 附件在 <code>messageCard</code> 里用绝对 URL 塞进 <code>metadata.attachments[].source</code>（<code>35-crew-chat.js:470-471</code>），<code>fileUrl</code> 能正常解析。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="order">五、修复优先级</h2>
+
+<table>
+  <thead><tr><th>序</th><th>问题</th><th>影响</th><th>建议动作</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>202 早退状态泄漏</td><td>消息发出去又消失 + 重复显示 + <code>state.messages</code> 污染</td><td>必修，先修这个</td></tr>
+    <tr><td>2</td><td>复制双通道</td><td>剪贴板写两遍、按钮状态错乱</td><td>必修，删一处即可</td></tr>
+    <tr><td>3</td><td>队列面板强滚 + 会被抹掉</td><td>翻历史被打断、面板偶发消失</td><td>必修，挪出 <code>#messages</code> 一并解决</td></tr>
+    <tr><td>4</td><td>群聊签名漏字段</td><td>后端就地改消息不刷新</td><td>建议本轮带上</td></tr>
+    <tr><td>5</td><td>幂等指纹失败后不重置</td><td>用户重发同样内容被静默吞</td><td>建议本轮带上</td></tr>
+    <tr><td>6</td><td>原生桥整个交给 iframe</td><td>权限面扩大</td><td>建议改成白名单代理</td></tr>
+    <tr><td>7</td><td>title 当判据 / 分支绕过成员锁 / 调试日志</td><td>脆弱性、策略逃逸、噪声</td><td>可排到下一轮</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+  <b>说明：</b>以上全部为静态代码审查 + 后端契约核对，<b>未运行应用、未截图验证</b>。
+  「必修 1/2/3」的因果链在代码上是确定的（执行顺序、事件冒泡、容器归属都能从源码直接读出），
+  但具体表现（气泡是否真被抹掉、复制是否真写两遍）建议你在真实桌面按第 1 条走一遍成员队列路径确认。
+  按项目铁律，我<b>没有改任何代码</b>，等你明确指示再动手。
+</div>
+
+<footer>
+  评审范围：<code>public/js/{01,03,04,05,06,07,08,11,15,21,31,35,35a}-*.js</code> ·
+  <code>public/index.html</code> · <code>public/styles.css</code><br>
+  对照契约：<code>naiba/http.py</code> · <code>naiba/app.py</code> · <code>naiba/storage/store.py</code> ·
+  <code>naiba/run/manager.py</code><br>
+  生成时间：2026-12-04 12:3x · 基线提交 e583757（4.8.9-beta）
+</footer>
+
+</div>
+</body>
+</html>

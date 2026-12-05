@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cat Chat 冻结版前端优化审查报告 · 2026-12-01</title>
+  <style>
+    :root {
+      --bg:#f3f5f9; --paper:#fff; --ink:#1e2333; --muted:#596174; --line:#dfe3ec;
+      --brand:#5b4ee6; --brand-soft:#efedff; --red:#b42318; --red-soft:#fff1f0;
+      --amber:#9a5b00; --amber-soft:#fff8e8; --green:#0e7465; --green-soft:#eaf8f5;
+      --shadow:0 12px 32px rgba(35,41,64,.08);
+    }
+    *{box-sizing:border-box} html{scroll-behavior:smooth}
+    body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.72 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+    a{color:var(--brand)} a:focus-visible,summary:focus-visible{outline:3px solid rgba(91,78,230,.35);outline-offset:2px}
+    .skip{position:absolute;left:12px;top:-60px;z-index:20;padding:8px 14px;border-radius:8px;background:var(--brand);color:#fff}.skip:focus{top:12px}
+    .wrap{width:min(1180px,calc(100% - 36px));margin:0 auto}
+    header.cover{padding:54px 0 32px;background:linear-gradient(135deg,#232847,#3c3480 55%,#6558e8);color:#fff}
+    .eyebrow{display:inline-flex;padding:5px 12px;border:1px solid rgba(255,255,255,.3);border-radius:999px;font-size:12px;letter-spacing:.08em;background:rgba(255,255,255,.08)}
+    h1{margin:18px 0 10px;font-size:clamp(27px,4vw,44px);line-height:1.22}
+    .subtitle{margin:0;max-width:850px;color:rgba(255,255,255,.84);font-size:16px}
+    .meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+    .meta span{padding:7px 12px;border-radius:9px;background:rgba(255,255,255,.1);font-size:13px}
+    nav.toc{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.95);border-bottom:1px solid var(--line);backdrop-filter:blur(10px)}
+    nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding:9px 0}
+    nav.toc a{flex:0 0 auto;padding:6px 11px;border-radius:8px;color:var(--muted);font-size:13px;text-decoration:none}
+    nav.toc a:hover{background:var(--brand-soft);color:var(--brand)}
+    main{padding:34px 0 80px} section{margin:0 0 30px;scroll-margin-top:68px}
+    .panel{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:var(--shadow)}
+    h2{margin:0 0 16px;font-size:23px} h3{margin:24px 0 10px;font-size:17px} p{margin:9px 0}
+    ul,ol{margin:9px 0 9px 22px;padding:0} li{margin:5px 0}
+    .lead{color:var(--muted)}
+    .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+    .stat{padding:16px;border:1px solid var(--line);border-radius:13px;background:#fbfcfe}
+    .stat b{display:block;font-size:25px;line-height:1.2}.stat span{color:var(--muted);font-size:12px}
+    table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+    th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+    th{color:var(--muted);font-weight:650;background:#fafbfe} tr:last-child td{border-bottom:0}
+    code,pre{font-family:"Cascadia Code",Consolas,"Courier New",monospace}
+    code{padding:1px 5px;border-radius:5px;background:#f0f2f7;font-size:12.5px}
+    pre{margin:10px 0;padding:14px 16px;overflow:auto;border:1px solid #d9deea;border-radius:10px;background:#f8f9fc;font-size:12.5px;line-height:1.62}
+    .tag{display:inline-block;margin-right:6px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700}
+    .p1{color:var(--red);background:var(--red-soft)}.p2{color:var(--amber);background:var(--amber-soft)}.p3{color:var(--green);background:var(--green-soft)}
+    .confirmed{color:#0b6a5d;background:#e7f7f3}.static{color:#3e5598;background:#edf1ff}.profile{color:#7a4aa0;background:#f6edff}
+    .issue{border-left:5px solid var(--brand)}.issue.p1-issue{border-left-color:#d92d20}.issue.p2-issue{border-left-color:#dc6803}.issue.p3-issue{border-left-color:#0e9384}
+    .issue-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}.issue-head h2{margin:0}.issue-id{color:var(--muted);font-size:13px;font-weight:700}
+    .shots{display:grid;gap:14px;margin:15px 0}.shots.two{grid-template-columns:repeat(2,minmax(0,1fr))}.shots.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+    figure{margin:0} figure a{display:block;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:#fff} figure img{display:block;width:100%;height:auto}
+    figcaption{margin-top:6px;color:var(--muted);font-size:12px}
+    .note{margin:14px 0;padding:13px 15px;border-radius:10px;background:#f7f8fc;border:1px solid var(--line);color:var(--muted)}
+    .danger-note{border-left:4px solid var(--red);background:var(--red-soft);color:#7d271e}
+    .callout{padding:16px 18px;border-radius:12px;background:var(--brand-soft);border:1px solid #dcd7ff;color:#3c3480}
+    .good{border-left:4px solid var(--green);background:var(--green-soft);color:#205d55}
+    .warn{border-left:4px solid var(--amber);background:var(--amber-soft);color:#74501d}
+    .checklist{list-style:none;margin-left:0}.checklist li{position:relative;padding-left:27px}
+    .checklist li::before{content:"✓";position:absolute;left:0;top:0;width:19px;height:19px;border-radius:50%;background:#e7f7f3;color:#0b6a5d;text-align:center;line-height:19px;font-size:12px;font-weight:800}
+    .footer{color:var(--muted);font-size:12px;text-align:center}
+    @media(max-width:900px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.shots.three{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:18px}}
+    @media(max-width:620px){.wrap{width:min(100% - 20px,1180px)}header.cover{padding:36px 0 26px}.stats,.shots.two,.shots.three{grid-template-columns:1fr}table{display:block;overflow-x:auto;white-space:nowrap}th,td{min-width:110px}}
+    @media print{@page{size:A4;margin:12mm}html{scroll-behavior:auto}body{background:#fff;font-size:11pt}nav.toc,.skip{display:none!important}header.cover{padding:0 0 18px;background:#fff;color:#111;border-bottom:2px solid #333}.eyebrow,.subtitle,.meta span{color:#333;background:transparent;border-color:#aaa}.panel{box-shadow:none;break-inside:avoid-page}section,figure{break-inside:avoid-page}a{color:inherit;text-decoration:none}}
+  </style>
+</head>
+<body>
+<a class="skip" href="#main">跳到报告正文</a>
+<header class="cover"><div class="wrap">
+  <span class="eyebrow">Frozen Build Audit · 2026-12-01</span>
+  <h1>Cat Chat 冻结版前端优化审查报告</h1>
+  <p class="subtitle">所有截图与实测数据均来自你确认的当前冻结版运行实例：<code>127.0.0.1:8765</code>。不再使用隔离源码实例，也不沿用上一批旧截图。</p>
+  <div class="meta">
+    <span>截图来源：当前冻结版 8765</span>
+    <span>实例版本：4.8.5-beta</span>
+    <span>commit：75c4bc1</span>
+    <span>资源版本：6d077619da88</span>
+    <span>桌面 1440×900 / 手机 390×844</span>
+  </div>
+</div></header>
+
+<nav class="toc" aria-label="报告目录"><div class="wrap">
+  <a href="#summary">结论</a><a href="#source">版本口径</a><a href="#baseline">实测基线</a>
+  <a href="#p1-error">P1 错误正文</a><a href="#p1-contrast">P1 对比度</a><a href="#p1-live">P1 直播区域</a><a href="#p1-touch">P1 触控</a>
+  <a href="#p2-empty">P2 空状态</a><a href="#p2-dialog">P2 弹窗命名</a><a href="#p2-perf">P2 资源与结构</a>
+  <a href="#p3-motion">P3 动态效果</a><a href="#roadmap">执行顺序</a><a href="#limits">边界</a>
+</div></nav>
+
+<main id="main" class="wrap">
+<section id="summary" class="panel">
+  <h2>结论摘要</h2>
+  <div class="note danger-note"><strong>重要更正：</strong>上一版报告与 <code>assets/frontend-audit-2026-12-01/</code> 中的截图全部作废。它们来自隔离源码实例、旧临时配置和人为异常态，不能代表你当前使用的冻结版。</div>
+  <p class="lead">本次按当前冻结版重新审查后，结论调整为：布局和整体视觉已经形成稳定体系，手机端没有页面级横向溢出；真正需要优先处理的，是当前会话里超长错误/调试正文缺少摘要折叠、浅色主题若干 token 对比度不足、<code>#messages</code> 整块直播区域过大，以及手机底部元信息控件只有 24–26px 高。</p>
+  <div class="stats">
+    <div class="stat"><b>4</b><span>P1 · 冻结版已复现</span></div>
+    <div class="stat"><b>5</b><span>P2 · 结构性问题</span></div>
+    <div class="stat"><b>1</b><span>P3 · 规范完善</span></div>
+    <div class="stat"><b>0</b><span>修改的业务代码</span></div>
+  </div>
+  <div class="callout" style="margin-top:18px"><strong>优先级：</strong>先缩短并折叠错误正文、修浅色对比度、缩小 aria-live 范围、放大手机触点；再补空状态主行动、弹窗名称、错误堆栈边界和模块化；最后做样式与加载结构收敛。</div>
+</section>
+
+<section id="source" class="panel">
+  <h2>版本与截图来源口径</h2>
+  <table>
+    <thead><tr><th>项目</th><th>本次采用</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>程序</td><td><code>D:\naiba-chatexe\cat-chat.exe</code></td><td>你当前运行的冻结版</td></tr>
+      <tr><td>地址</td><td><code>http://127.0.0.1:8765/</code></td><td>截图和实测均来自此实例</td></tr>
+      <tr><td>实例自报版本</td><td><strong>4.8.5-beta</strong></td><td><code>/api/bootstrap</code> 返回，commit <code>75c4bc1</code></td></tr>
+      <tr><td>资源版本</td><td><code>6d077619da88</code></td><td><code>styles.css</code> 与 <code>main.js</code> 的查询参数</td></tr>
+      <tr><td>仓库 HEAD</td><td><code>314805c</code></td><td>发布元数据为 4.8.6-beta，但本次不用源码实例作为截图证据</td></tr>
+      <tr><td>用户确认</td><td>已确认首张冻结版截图就是当前界面</td><td>随后才继续重截其余页面</td></tr>
+    </tbody>
+  </table>
+  <p class="note">说明：本报告只以你确认的当前运行实例为准。实例自报版本与仓库发布元数据不一致时，如实分列，不用源码 HEAD 替代运行版本。</p>
+</section>
+
+<section id="baseline" class="panel">
+  <h2>冻结版实测基线</h2>
+  <table>
+    <thead><tr><th>指标</th><th>实测</th><th>解读</th></tr></thead>
+    <tbody>
+      <tr><td>资源请求</td><td>76 个，约 6.1 MB transfer</td><td>含真实用户数据触发的资源；是否构成首屏瓶颈仍需 profiling</td></tr>
+      <tr><td>DOM 元素</td><td>7465 个，可见约 1377 个</td><td>隐藏视图、长会话与弹窗常驻</td></tr>
+      <tr><td>按钮</td><td>1099 个</td><td>比旧隔离实例显著更多，说明旧基线不能复用</td></tr>
+      <tr><td>对话框</td><td>52 个原生 <code>&lt;dialog&gt;</code> + 2 个 <code>role="dialog"</code></td><td>其中 25 个缺少显式可访问名称（不含 toast）</td></tr>
+      <tr><td><code>aria-live</code></td><td>29 个节点；<code>#messages</code> 文本长度约 197,735 字符</td><td>整块消息流直播会显著放大读屏负担</td></tr>
+      <tr><td>手机 390px</td><td><code>scrollWidth = 390</code></td><td>无页面级横向溢出</td></tr>
+      <tr><td>手机底部控件</td><td>实测 24–26px 高</td><td>相邻间距紧，低于舒适触控目标</td></tr>
+      <tr><td>CSS</td><td>11773 行 / 817,217 B</td><td>样式集中且后置覆盖较多</td></tr>
+      <tr><td>悬浮卡</td><td><code>tray_card.html</code> 2 处 transition，0 处 reduced-motion</td><td>系统减少动态效果偏好未覆盖</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="p1-error" class="panel issue p1-issue">
+  <div class="issue-head"><span class="issue-id">P1-01</span><h2>长错误与调试正文直接铺满消息卡，手机端没有摘要折叠</h2><span class="tag p1">P1</span><span class="tag confirmed">冻结版已复现</span></div>
+  <p>当前会话中的一条回答把异常说明、字段名、代码块、token 统计和重试动作全部展开显示。桌面端已经占据大块消息卡；手机端几乎占满首屏，用户要滚动很久才能看到后续操作。</p>
+  <div class="shots two">
+    <figure><a href="assets/frontend-audit-2026-12-01-frozen/p1-error-chat-desktop.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p1-error-chat-desktop.png" alt="冻结版桌面对话中的长错误正文" loading="lazy"></a><figcaption>图 ① 桌面：异常说明与代码块完全展开。</figcaption></figure>
+    <figure><a href="assets/frontend-audit-2026-12-01-frozen/p1-error-chat-mobile.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p1-error-chat-mobile.png" alt="冻结版手机对话中的长错误正文" loading="lazy"></a><figcaption>图 ① 手机：长正文占据绝大部分可视区域。</figcaption></figure>
+  </div>
+  <h3>建议改法</h3>
+  <ol>
+    <li>错误/调试类消息拆成三层：一句结论、关键字段、可展开详情。默认只展开前两层。</li>
+    <li>代码块和 trace 默认折叠，提供“展开完整错误”按钮；折叠态也要可复制。</li>
+    <li>token 统计和耗时放到次级元信息行，不混在错误解释正文里。</li>
+  </ol>
+  <div class="note"><strong>验收：</strong>390 × 844 下，错误消息折叠态不超过 6 行；用户可一键展开、复制和重试。</div>
+</section>
+
+<section id="p1-contrast" class="panel issue p1-issue">
+  <div class="issue-head"><span class="issue-id">P1-02</span><h2>浅色主题语义色与 muted 文字对比度不足</h2><span class="tag p1">P1</span><span class="tag confirmed">冻结版 CSS 实测</span></div>
+  <figure><a href="assets/frontend-audit-2026-12-01-frozen/p1-contrast-settings.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p1-contrast-settings.png" alt="冻结版设置弹窗中的低对比度文字" loading="lazy"></a><figcaption>图 ② 设置弹窗标题、副标题与左侧次级导航使用低对比度前景色。</figcaption></figure>
+  <table>
+    <thead><tr><th>token</th><th>当前值</th><th>白底对比度</th><th>浅灰底对比度</th></tr></thead>
+    <tbody>
+      <tr><td><code>--muted</code></td><td><code>#7A8099</code></td><td>3.91</td><td>3.71</td></tr>
+      <tr><td>warning</td><td><code>#E8930C</code></td><td>2.44</td><td>2.32</td></tr>
+      <tr><td>success</td><td><code>#12A594</code></td><td>3.07</td><td>2.92</td></tr>
+      <tr><td>accent</td><td><code>#7C5CFF</code></td><td>4.35</td><td>4.13</td></tr>
+      <tr><td>danger</td><td><code>#DC4A46</code></td><td>4.11</td><td>3.90</td></tr>
+    </tbody>
+  </table>
+  <p>冻结版 DOM 中还实测到“审批 高”的 <code>reasoning-value</code> 约 2.32:1，“已执行”状态约 2.92:1。普通文字目标应为 4.5:1。</p>
+  <h3>建议改法</h3>
+  <ol><li>拆分背景色和前景色 token，新增 <code>--warning-fg</code>、<code>--success-fg</code> 等。</li><li>浅色主题优先修 muted 与四个语义前景色，暗色主题不动。</li><li>补对比度守门脚本，避免后置覆盖再次拉低。</li></ol>
+</section>
+
+<section id="p1-live" class="panel issue p1-issue">
+  <div class="issue-head"><span class="issue-id">P1-03</span><h2><code>#messages</code> 整块消息流仍设为 aria-live</h2><span class="tag p1">P1</span><span class="tag confirmed">冻结版 DOM 实测</span></div>
+  <figure><a href="assets/frontend-audit-2026-12-01-frozen/p1-live-chat.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p1-live-chat.png" alt="冻结版聊天消息区直播范围" loading="lazy"></a><figcaption>图 ③ 当前 <code>#messages</code> 覆盖完整消息流，实测文本长度约 197,735 字符。</figcaption></figure>
+  <p>冻结版共有 29 个 <code>aria-live</code> 节点，其中 <code>#messages</code> 是最大的一块。流式回答每增加一段正文或工具状态，都可能让读屏重新播报整区内容。</p>
+  <h3>建议改法</h3>
+  <ol><li><code>#messages</code> 改为 <code>aria-live="off"</code>，生成中设置 <code>aria-busy</code>。</li><li>用独立的一行状态节点播报“正在生成 / 生成完成 / 生成失败”。</li><li>长结果完成后播报摘要，不逐块朗读正文。</li></ol>
+</section>
+
+<section id="p1-touch" class="panel issue p1-issue">
+  <div class="issue-head"><span class="issue-id">P1-04</span><h2>手机底部元信息控件高度只有 24–26px</h2><span class="tag p1">P1</span><span class="tag confirmed">冻结版 DOM 实测</span></div>
+  <figure><a href="assets/frontend-audit-2026-12-01-frozen/p1-touch-mobile.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p1-touch-mobile.png" alt="冻结版手机底部元信息控件触控目标" loading="lazy"></a><figcaption>图 ④ custom_nodes、API、模型、审批、思考、快捷消息均为 24–26px 高。</figcaption></figure>
+  <table>
+    <thead><tr><th>控件</th><th>实测高度</th><th>建议</th></tr></thead>
+    <tbody>
+      <tr><td>custom_nodes / 工作区</td><td>24px</td><td>36–40px 视觉高度，44px 命中区</td></tr>
+      <tr><td>API 供应商</td><td>26px</td><td>同上</td></tr>
+      <tr><td>模型</td><td>26px</td><td>同上</td></tr>
+      <tr><td>审批 / 思考</td><td>26px</td><td>同上</td></tr>
+      <tr><td>快捷消息</td><td>26px</td><td>同上</td></tr>
+    </tbody>
+  </table>
+  <p>旁边的发送、添加附件等主按钮是 44×44px，说明问题集中在次级元信息行，不是整个输入区都小。</p>
+</section>
+
+<section id="p2-empty" class="panel issue p2-issue">
+  <div class="issue-head"><span class="issue-id">P2-01</span><h2>工作台空状态的主行动层级仍不一致</h2><span class="tag p2">P2</span><span class="tag confirmed">冻结版已复现</span></div>
+  <p>当前冻结版已经比旧版本有更多引导文字，但三个页面的起点仍不统一：造梦机几乎只有一句空提示；拆书匠左栏有小号“导入 TXT”入口；织书台明确要求“点击右上角「⋯」”。首次使用者仍需要学习隐藏入口。</p>
+  <div class="shots three">
+    <figure><a href="assets/frontend-audit-2026-12-01-frozen/p2-empty-comfyui.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p2-empty-comfyui.png" alt="冻结版造梦机空状态" loading="lazy"></a><figcaption>图 ⑤-1 造梦机：中央提示很弱，右侧连接状态是重要前置条件。</figcaption></figure>
+    <figure><a href="assets/frontend-audit-2026-12-01-frozen/p2-empty-novel.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p2-empty-novel.png" alt="冻结版拆书匠空状态" loading="lazy"></a><figcaption>图 ⑤-2 拆书匠：导入入口存在但视觉权重偏低。</figcaption></figure>
+    <figure><a href="assets/frontend-audit-2026-12-01-frozen/p2-empty-writer.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p2-empty-writer.png" alt="冻结版织书台空状态" loading="lazy"></a><figcaption>图 ⑤-3 织书台：明确要求点右上角「⋯」。</figcaption></figure>
+  </div>
+  <h3>建议改法</h3>
+  <ol><li>三个空态统一为“说明 → 主按钮 → 次级说明”。</li><li>造梦机把“连接 ComfyUI / 选择工作流”变成显式入口，而不是只显示状态。</li><li>保留右上角「⋯」，但不再把它作为唯一主行动。</li></ol>
+</section>
+
+<section id="p2-dialog" class="panel issue p2-issue">
+  <div class="issue-head"><span class="issue-id">P2-02</span><h2>25 个对话框缺少显式可访问名称</h2><span class="tag p2">P2</span><span class="tag static">冻结版 DOM 实测</span></div>
+  <figure><a href="assets/frontend-audit-2026-12-01-frozen/p2-dialog-settings.png" target="_blank"><img src="assets/frontend-audit-2026-12-01-frozen/p2-dialog-settings.png" alt="冻结版设置弹窗标题区域" loading="lazy"></a><figcaption>图 ⑥ 设置弹窗有可见“设置 / 外观”标题，但对话框本身没有显式名称。</figcaption></figure>
+  <p>冻结版 DOM 实测 52 个原生 <code>&lt;dialog&gt;</code> 与 2 个 <code>role="dialog"</code>。排除 toast 后，仍有 25 个对话框没有 <code>aria-label</code> 或 <code>aria-labelledby</code>。可见标题不会自动成为可访问名称。</p>
+  <h3>建议改法</h3>
+  <ol><li>用 <code>aria-labelledby</code> 指向内部标题；无标题的轻量弹窗用 <code>aria-label</code>。</li><li>自定义 <code>role="dialog"</code> 节点补焦点管理与 Esc 关闭。</li><li>把“打开后读屏听到什么名称”纳入验收。</li></ol>
+</section>
+
+<section id="p2-perf" class="panel issue p2-issue">
+  <div class="issue-head"><span class="issue-id">P2-03</span><h2>资源、DOM 与样式体量集中，但性能结论仍需 profiling</h2><span class="tag p2">P2</span><span class="tag static">冻结版实测</span><span class="tag profile">收益待 profiling</span></div>
+  <p>冻结版当前实测 76 个资源、约 6.1MB transfer、7465 个 DOM 元素、1099 个按钮；CSS 单文件 11773 行 / 817,217 B。由于这是带真实数据的运行实例，不能把全部元素数归因于代码结构。</p>
+  <h3>建议改法</h3>
+  <ol><li>用网络瀑布与 Performance 面板区分：传输、解析、脚本执行、长会话 DOM 各自占多少。</li><li>按视图动态加载模块和模板，减少非当前视图的常驻成本。</li><li>样式按 token / base / components / views / media 分层，逐步替换后置覆盖。</li><li>保留现有按轮渲染、虚拟列表和图片懒加载，不重复造轮子。</li></ol>
+</section>
+
+<section id="p3-motion" class="panel issue p3-issue">
+  <div class="issue-head"><span class="issue-id">P3-01</span><h2>减少动态效果偏好未全局覆盖</h2><span class="tag p3">P3</span><span class="tag static">冻结版资源实测</span></div>
+  <p>冻结版 <code>styles.css</code> 只有 4 处 <code>prefers-reduced-motion</code>；<code>tray_card.html</code> 有 2 处 transition、0 处减少动态效果规则。</p>
+  <h3>建议改法</h3><ul><li>公共样式层加全局降级规则。</li><li>悬浮卡独立文档单独接入同一偏好。</li><li>只关闭装饰性位移与淡入淡出，保留加载状态本身。</li></ul>
+</section>
+
+<section class="panel good">
+  <h2>已有优点：不要误伤</h2>
+  <ul>
+    <li>390px 下无页面级横向溢出，当前冻结版消息卡片能自然换行。</li>
+    <li>主输入按钮与附件按钮实测为 44×44px，符合舒适触控目标。</li>
+    <li>工作台已有右侧说明面板，拆书匠与织书台也在逐步补“这次做什么”。</li>
+    <li>设置页有统一搜索、分区导航和显式主题模式卡片。</li>
+    <li>浅色与当前紫色皮肤整体一致，暗色主题此前表现良好；不需要整体换视觉体系。</li>
+  </ul>
+</section>
+
+<section id="roadmap" class="panel">
+  <h2>建议执行顺序</h2>
+  <table>
+    <thead><tr><th>轮次</th><th>范围</th><th>原因</th></tr></thead>
+    <tbody>
+      <tr><td>第 1 轮</td><td>P1-01 错误正文折叠、P1-02 对比度、P1-03 aria-live、P1-04 触控目标</td><td>当前冻结版直接复现，用户收益明确</td></tr>
+      <tr><td>第 2 轮</td><td>P2-01 空状态主行动、P2-02 弹窗名称</td><td>补齐首次使用和无障碍路径</td></tr>
+      <tr><td>第 3 轮</td><td>P2-03 模块化与样式分层、P3-01 减少动态效果</td><td>需要 profiling 与截图回归保护</td></tr>
+    </tbody>
+  </table>
+  <h3>验收清单</h3>
+  <ul class="checklist">
+    <li>错误消息折叠态不超过 6 行，可展开、可复制。</li>
+    <li>浅色主题普通文字全部 ≥ 4.5:1。</li>
+    <li>读屏生成过程中只播报状态，不重复播报正文。</li>
+    <li>手机底部元信息控件命中区 ≥ 40px，重点 ≥ 44px。</li>
+    <li>三个工作台空态都有直接可见的主行动。</li>
+    <li>所有对话框打开后都有明确可访问名称。</li>
+    <li>profiling 后再决定拆包范围，不先凭体积下结论。</li>
+  </ul>
+</section>
+
+<section id="limits" class="panel warn">
+  <h2>边界与限制</h2>
+  <ul>
+    <li>本次只使用当前冻结版运行实例；未修改其配置、会话或业务代码。</li>
+    <li>截图含真实会话名、供应商名和本地路径，仅供本地审查，外发前必须脱敏。</li>
+    <li>实例自报版本 4.8.5-beta；仓库 HEAD 的 4.8.6-beta 元数据未作为截图来源。</li>
+    <li>无障碍结论基于 DOM 与可访问名称检查，未做真实读屏用户测试。</li>
+    <li>性能数据来自带真实数据的实例，不能当作纯净基准。</li>
+  </ul>
+  <h3>证据索引</h3>
+  <table>
+    <thead><tr><th>编号</th><th>问题</th><th>文件</th></tr></thead>
+    <tbody>
+      <tr><td>①</td><td>P1-01 长错误正文</td><td><code>p1-error-chat-desktop.png</code>、<code>p1-error-chat-mobile.png</code></td></tr>
+      <tr><td>②</td><td>P1-02 对比度</td><td><code>p1-contrast-settings.png</code></td></tr>
+      <tr><td>③</td><td>P1-03 直播区域</td><td><code>p1-live-chat.png</code></td></tr>
+      <tr><td>④</td><td>P1-04 触控目标</td><td><code>p1-touch-mobile.png</code></td></tr>
+      <tr><td>⑤</td><td>P2-01 空状态</td><td><code>p2-empty-comfyui.png</code>、<code>p2-empty-novel.png</code>、<code>p2-empty-writer.png</code></td></tr>
+      <tr><td>⑥</td><td>P2-02 弹窗名称</td><td><code>p2-dialog-settings.png</code></td></tr>
+    </tbody>
+  </table>
+</section>
+<p class="footer">冻结版前端审查报告 · 来自当前运行实例 127.0.0.1:8765 · 业务代码未修改</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交接窗口 UI 方案预览 · 2026-12-04</title>
+<style>
+:root{
+  --brand-50:#F3F0FF; --brand-100:#EDECFF; --brand-200:#DCD3FF; --brand-300:#BCA8FF;
+  --brand-400:#9B82FF; --brand-500:#7C5CFF; --brand-600:#6D5AE6; --brand-700:#5A47C4;
+  --n0:#FFFFFF; --n50:#F8F9FC; --n100:#F1F2F7; --n200:#E6E8F0; --n300:#D2D6E3;
+  --n400:#A9AFC2; --n500:#7A8099; --n600:#5A6079; --n700:#3D4257; --n800:#2A2E40; --n900:#1E2138;
+  --bg:var(--n50); --surface:var(--n0); --surface-2:var(--n100); --surface-inset:var(--n50);
+  --line:var(--n200); --line-strong:var(--n300); --text:var(--n800); --muted:var(--n500);
+  --accent:var(--brand-500); --accent-solid:var(--brand-600); --accent-soft:var(--brand-100);
+  --success:#12A594; --warning:#E8930C; --danger:#DC4A46;
+  --success-soft:#DCF4F0; --warning-soft:#FCF0E0; --danger-soft:#FCE8E7;
+  --r-xs:4px; --r-sm:6px; --r-md:8px; --r-lg:12px; --r-xl:16px;
+  --shadow-1:0 1px 2px rgba(30,33,56,.06), 0 1px 3px rgba(30,33,56,.04);
+  --shadow-2:0 4px 12px rgba(30,33,56,.08), 0 2px 4px rgba(30,33,56,.04);
+  --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:36px 22px 90px}
+header{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:30px}
+h1{font-size:25px;line-height:1.35;margin:0 0 10px}
+.sub{color:var(--muted);font-size:13.5px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--muted)}
+h2{font-size:19px;margin:46px 0 6px}
+h2 .num{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;border-radius:8px;
+  background:var(--accent-soft);color:var(--accent-solid);font-size:13px;font-weight:700;margin-right:9px}
+.lead{color:var(--muted);font-size:13.5px;margin:0 0 18px}
+code{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+
+/* ── 对比布局 ── */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+@media(max-width:980px){.compare{grid-template-columns:1fr}}
+.col-label{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:10px}
+.col-label .badge{font-size:11px;border-radius:5px;padding:2px 8px}
+.b-bad{background:var(--danger-soft);color:var(--danger)}
+.b-good{background:var(--success-soft);color:var(--success)}
+
+/* ── 仿消息卡片外壳（复刻产品 .message-card 观感） ── */
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow-1)}
+.msg-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.avatar{width:30px;height:30px;border-radius:9px;background:var(--accent-solid);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.author{font-size:13px;font-weight:650}
+.time{font-size:11.5px;color:var(--muted);margin-left:auto}
+
+/* ── 现状：裸 pre ── */
+.tool-run-old{border:1px solid color-mix(in oklab,var(--danger) 42%,var(--line));border-radius:10px;
+  background:color-mix(in oklab,var(--danger-soft) 45%,var(--surface-2));font-size:12px;overflow:hidden}
+.tool-run-old summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:32px;padding:5px 28px 5px 11px;cursor:pointer;position:relative}
+.tool-run-old summary::-webkit-details-marker{display:none}
+.tool-run-old summary::after{content:"";position:absolute;right:11px;top:50%;width:6px;height:6px;
+  border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);opacity:.65;transform:translateY(-60%) rotate(45deg)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--danger);flex:none}
+.st{font-size:11.5px;font-weight:600;color:var(--danger);flex:none}
+.tname{padding:1px 7px;border-radius:5px;border:1px solid var(--line);background:var(--surface);font-family:var(--mono);font-size:11.5px;flex:none}
+.tool-run-old pre{margin:0;padding:10px 12px;border-top:1px solid var(--line);max-height:230px;overflow:auto;
+  font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all;color:var(--muted);font-family:var(--mono)}
+
+/* ── 方案：交接卡 ── */
+.handoff{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 13px 13px 13px;
+  background:var(--surface);overflow:hidden;box-shadow:var(--shadow-1)}
+.handoff.is-return{border-left-color:var(--warning)}
+.handoff.is-fail{border-left-color:var(--danger)}
+.ho-top{display:flex;align-items:center;gap:8px;padding:10px 13px 8px;flex-wrap:wrap}
+.ho-verb{font-size:11.5px;font-weight:700;border-radius:6px;padding:2px 8px;background:var(--accent-soft);color:var(--accent-solid)}
+.handoff.is-return .ho-verb{background:var(--warning-soft);color:#a8690b}
+.ho-route{display:flex;align-items:center;gap:6px;font-size:12.5px;min-width:0}
+.ho-who{display:inline-flex;align-items:center;gap:5px;font-weight:600;white-space:nowrap}
+.ho-who i{width:18px;height:18px;border-radius:6px;display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:700;color:#fff;flex:none}
+.ho-arrow{color:var(--muted);font-size:12px;flex:none}
+.ho-when{margin-left:auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ho-body{padding:0 13px 11px;font-size:13.5px;line-height:1.72}
+.ho-body p{margin:0 0 8px}
+.ho-body p:last-child{margin-bottom:0}
+.ho-body ol{margin:4px 0 8px;padding-left:20px}
+.ho-body li{margin:3px 0}
+.ho-kv{display:grid;grid-template-columns:auto 1fr;gap:5px 10px;margin:8px 0;padding:9px 11px;
+  background:var(--surface-inset);border:1px solid var(--line);border-radius:9px;font-size:12.5px}
+.ho-kv dt{color:var(--muted);white-space:nowrap}
+.ho-kv dd{margin:0;min-width:0;word-break:break-all}
+.ho-path{font-family:var(--mono);font-size:11.5px;color:var(--text);overflow-wrap:anywhere}
+.ho-foot{display:flex;align-items:center;gap:6px;padding:8px 13px;border-top:1px solid var(--line);
+  background:var(--surface-inset);flex-wrap:wrap}
+.ho-btn{font:inherit;font-size:11.5px;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface);
+  color:var(--text);padding:4px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.ho-btn:hover{border-color:var(--accent);color:var(--accent-solid)}
+.ho-btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:650}
+.ho-btn[disabled]{opacity:.5;cursor:not-allowed}
+.ho-stat{margin-left:auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ho-fail{display:flex;align-items:flex-start;gap:7px;margin:0 13px 11px;padding:8px 10px;border-radius:8px;
+  background:var(--danger-soft);color:var(--danger);font-size:12px;line-height:1.5}
+.ho-fail b{flex:none}
+
+/* ── 折叠原始 JSON ── */
+.raw{margin:0 13px 11px;border:1px dashed var(--line-strong);border-radius:8px;background:var(--surface-inset)}
+.raw summary{list-style:none;cursor:pointer;padding:6px 10px;font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.raw summary::-webkit-details-marker{display:none}
+.raw summary::before{content:"▸";font-size:10px;transition:transform var(--t-fast,120ms)}
+.raw[open] summary::before{transform:rotate(90deg)}
+.raw pre{margin:0;padding:8px 10px;border-top:1px dashed var(--line-strong);font-family:var(--mono);font-size:11px;
+  line-height:1.5;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--muted)}
+
+/* ── 规格表 ── */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px;background:var(--surface)}
+th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+th{background:var(--surface-2);font-weight:650;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.note{background:var(--accent-soft);border:1px solid #cfe0fa;border-radius:9px;padding:13px 15px;font-size:13.5px;margin:16px 0}
+.note b{color:var(--accent-solid)}
+.warn{background:var(--warning-soft);border:1px solid #ecd9b4;border-radius:9px;padding:13px 15px;font-size:13.5px;margin:16px 0}
+.warn b{color:#a8690b}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:980px){.grid2{grid-template-columns:1fr}}
+.phone{max-width:390px;margin:0 auto;border:10px solid var(--n900);border-radius:34px;background:var(--bg);overflow:hidden}
+.phone-in{padding:14px}
+.phone .handoff{border-radius:4px 12px 12px 12px}
+.phone .ho-body{font-size:13px}
+.phone .ho-top{padding:9px 11px 7px}
+.phone .ho-body{padding:0 11px 10px}
+.phone .ho-foot{padding:7px 11px}
+.phone .ho-btn{padding:5px 9px;min-height:32px}
+.phone .ho-kv{grid-template-columns:1fr;gap:2px}
+.phone .ho-kv dt{font-size:11px}
+.phone .ho-kv dt:not(:first-child){margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)}
+.phone .ho-when{display:none}
+.phone .ho-top{gap:6px}
+.spec{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.spec h3{font-size:14.5px;margin:0 0 10px}
+.spec ul{margin:0;padding-left:20px;font-size:13.5px}
+.spec li{margin:5px 0}
+footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--n400);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>交接窗口 UI 方案预览</h1>
+  <div class="sub">针对截图中「执行失败 job_status」那一大坨裸 JSON——把它变成一张能读的交接卡。<b>只做 mockup，未改任何真实代码。</b></div>
+  <div class="chips">
+    <span class="chip">现状渲染点：<code>public/js/03-media.js:958 toolRunMarkup</code></span>
+    <span class="chip">数据来源：<code>run.arguments</code> + <code>run.result</code></span>
+    <span class="chip">配色：复用产品 token，零新增色</span>
+    <span class="chip">含手机视觉预览</span>
+  </div>
+</header>
+
+<h2><span class="num">1</span>先说清这块到底是什么</h2>
+<p class="lead">截图那个块不是「交接窗口」本身，而是<b>一次工具调用的原始回显</b>。它之所以看起来像交接，是因为这次调用恰好把一段 <code>assign</code> 派单 JSON 塞进了 <code>result</code>。</p>
+
+<div class="note">
+  <b>为什么群聊里看不到、成员页里看得到：</b>群聊侧的 <code>tool_runs</code> 已被
+  <code>naiba/crew/native_messages.py:_public_metadata</code> 清洗过——只保留
+  <code>tool</code> / <code>success</code> / <code>media</code>，<b>主动丢掉 arguments 与 result</b>
+  （注释写明「不是私有工具参数」）。所以截图这块只可能出现在<b>成员 iframe 内的普通对话</b>里，
+  那条链路走的是未经清洗的完整 <code>tool_runs</code>。
+</div>
+
+<h2><span class="num">2</span>现状 vs 方案</h2>
+<p class="lead">左边是你截图里的样子（我用真实文案复刻），右边是方案。数据完全相同，只换渲染方式。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>裸 <code>&lt;pre&gt;</code>，JSON 与正文糊在一起</div>
+    <div class="stage">
+      <div class="msg-head">
+        <div class="avatar">导</div>
+        <span class="author">导演</span>
+        <span class="time">12:04</span>
+      </div>
+      <details class="tool-run-old" open>
+        <summary><span class="dot"></span><span class="st">执行失败</span><code class="tname">job_status</code></summary>
+        <pre>图片已定位并放入交付目录（1024×1920，2.8MB），ComfyUI 仍离线（8188 无响应）。上一轮提示词 Agent 的 run 跑挂过两次，这次重发一版更短、路径更明确的派单：
+{"crew_action":"assign","member_id":"prompter","content":"【任务：反推图片提示词（只读这一张图），不要沿用任何先前描述】\n\n图片（请自己用看图工具打开，1024×1920，约 2.8MB）：\nD:\\naiba-chat\\workspace\\协作产物\\da5bf1ed8aff4d9085eee0794c2820c4\\e4df2c0bf5084479a9b44263bfe4a9fe\\ref_1024×1920.png\n\n产出：把一份 markdown 写到下面这个路径（目录已存在），写完把该路径回给我：\nD:\\naiba-chat\\workspace\\协作产物\\da5bf1ed8aff4d9085eee0794c2820c4\\e4df2c0bf5084479a9b44263bfe4a9fe\\reverse_prompt.md\n\n这是我们后面用 ComfyUI 做剧情图/高清重绘的底图。你只负责按需提示词，不判断用哪个工作流，不要提交任何 ComfyUI / RunningHub 任务。\n\n.md 按 5 节写：\n\n1.【英文正向提示词】120-200 词，纯英文，不出现中文，组织顺序固定：\n【主体与环境】→【服装与道具】→【镜头与构图】→【光线与色彩】→【质感与细节】→【画质与镜头】\n2.【负面提示词】中文长度中等，不做逐项枚举，写 85 词以上，描述错误状态即可。\n3.【负面提示词】…\n4.【反推依据】…\n5.【镜头建议参数】…"}</pre>
+      </details>
+    </div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>结构化交接卡，正文回到正文</div>
+    <div class="stage">
+      <div class="msg-head">
+        <div class="avatar">导</div>
+        <span class="author">导演</span>
+        <span class="time">12:04</span>
+      </div>
+      <div class="handoff is-fail">
+        <div class="ho-top">
+          <span class="ho-verb">派活</span>
+          <span class="ho-route">
+            <span class="ho-who"><i style="background:#277aae">导</i>导演</span>
+            <span class="ho-arrow">→</span>
+            <span class="ho-who"><i style="background:#387b68">提</i>提示词师</span>
+          </span>
+          <span class="ho-when">12:04</span>
+        </div>
+        <div class="ho-fail"><b>执行失败</b><span>工具 <code>job_status</code> 未成功返回，下面是它带回的内容。</span></div>
+        <div class="ho-body">
+          <p>图片已定位并放入交付目录（1024×1920，2.8MB），ComfyUI 仍离线（8188 无响应）。上一轮提示词 Agent 的 run 跑挂过两次，这次重发一版更短、路径更明确的派单：</p>
+          <p><b>【任务：反推图片提示词（只读这一张图），不要沿用任何先前描述】</b></p>
+          <dl class="ho-kv">
+            <dt>输入图片</dt><dd class="ho-path">D:\naiba-chat\workspace\协作产物\da5bf1ed8aff4d9085eee0794c2820c4\e4df2c0bf5084479a9b44263bfe4a9fe\ref_1024×1920.png</dd>
+            <dt>产出路径</dt><dd class="ho-path">D:\naiba-chat\workspace\协作产物\da5bf1ed8aff4d9085eee0794c2820c4\e4df2c0bf5084479a9b44263bfe4a9fe\reverse_prompt.md</dd>
+          </dl>
+          <p>这是我们后面用 ComfyUI 做剧情图/高清重绘的底图。你只负责按需提示词，不判断用哪个工作流，不要提交任何 ComfyUI / RunningHub 任务。</p>
+          <p><b>.md 按 5 节写：</b></p>
+          <ol>
+            <li>【英文正向提示词】120–200 词，纯英文，不出现中文，组织顺序固定：【主体与环境】→【服装与道具】→【镜头与构图】→【光线与色彩】→【质感与细节】→【画质与镜头】</li>
+            <li>【负面提示词】中文长度中等，不做逐项枚举，写 85 词以上，描述错误状态即可。</li>
+            <li>【反推依据】</li>
+            <li>【镜头建议参数】</li>
+          </ol>
+        </div>
+        <details class="raw">
+          <summary>查看原始数据（arguments + result）</summary>
+          <pre>{"crew_action":"assign","member_id":"prompter","content":"【任务：反推图片提示词…"}</pre>
+        </details>
+        <div class="ho-foot">
+          <button class="ho-btn">复制正文</button>
+          <button class="ho-btn">复制路径</button>
+          <span class="ho-stat">本轮 26,516 tokens · 缓存命中 98.8%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">3</span>关键设计决定</h2>
+
+<div class="grid2">
+  <div class="spec">
+    <h3>① 什么时候用交接卡渲染</h3>
+    <ul>
+      <li>只当 <code>run.result</code> 里<b>能解析出含 <code>crew_action</code> 的 JSON 对象</b>时启用（与后端 <code>crew/activity.py:_call</code> 的识别口径完全一致：<code>output.lstrip().startswith('{')</code> → <code>json.loads</code> → 必须是 dict 且 <code>crew_action</code> 是 str）。</li>
+      <li>解析失败 / 不是 dict / 没有 <code>crew_action</code> → <b>原样退回裸 pre</b>，一字不动。其他工具（<code>job_output</code>、<code>read_file</code>…）完全不受影响。</li>
+      <li>只认白名单动作：<code>assign</code> / <code>return</code> / <code>history</code> / <code>tool_proposal</code>。未知动作退裸 pre。</li>
+    </ul>
+  </div>
+  <div class="spec">
+    <h3>② 原始数据永远留着</h3>
+    <ul>
+      <li>JSON 原文收进一个默认折叠的「查看原始数据」里，<b>不丢任何信息</b>——这是调试凭据，不能因为好看就吃掉。</li>
+      <li>正文与 JSON 之间的那截自然语言（截图里「图片已定位并放入交付目录…」）提升为卡片正文首段，<b>不被当成 JSON 的一部分丢掉</b>。</li>
+      <li><code>\n</code> 还原成真换行、<code>\"</code> 还原成引号，编号列表还原成 <code>&lt;ol&gt;</code>——这是「糊成一坨」的根因。</li>
+    </ul>
+  </div>
+  <div class="spec">
+    <h3>③ 失败态要诚实</h3>
+    <ul>
+      <li>截图这个块 <code>data-state="failed"</code>。方案<b>保留红色左边框 + 显式「执行失败」条</b>，并写明是哪个工具失败，不让好看的卡片把失败藏起来。</li>
+      <li>「派活」徽标仍按 <code>crew_action</code> 显示——即使工具失败了，<b>它想做的动作</b>和<b>它有没有成功</b>是两件事，分开展示。</li>
+    </ul>
+  </div>
+  <div class="spec">
+    <h3>④ 配色与外壳</h3>
+    <ul>
+      <li>零新增色值：全部用产品 token（<code>--accent</code> / <code>--line</code> / <code>--surface-inset</code> / <code>--danger</code>）。</li>
+      <li>左边框 3px + <code>4px 13px 13px 13px</code> 圆角，与协作群聊里 <code>.crew-card</code> 的语言一致（截图这块是成员页，视觉上仍归对话流）。</li>
+      <li>操作区按钮沿用 <code>.crew-page button</code> 的描边规格，不引入新控件类型。</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="num">4</span>其他动作类型长什么样</h2>
+<p class="lead">同一套骨架，按 <code>crew_action</code> 换徽标与主色。</p>
+
+<div class="grid2">
+  <div class="stage">
+    <div class="handoff is-return">
+      <div class="ho-top">
+        <span class="ho-verb">退回修改</span>
+        <span class="ho-route">
+          <span class="ho-who"><i style="background:#277aae">导</i>导演</span>
+          <span class="ho-arrow">→</span>
+          <span class="ho-who"><i style="background:#387b68">提</i>提示词师</span>
+        </span>
+        <span class="ho-when">12:31</span>
+      </div>
+      <div class="ho-body">
+        <p>第 3 节的负面提示词写成了逐项枚举，和第 1 节一样长。请压到 85 词以内，只描述错误状态，不要重复正向内容。</p>
+      </div>
+      <div class="ho-foot">
+        <button class="ho-btn">复制正文</button>
+        <span class="ho-stat">已退回 1 次</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="handoff">
+      <div class="ho-top">
+        <span class="ho-verb">查记录</span>
+        <span class="ho-route"><span class="ho-who"><i style="background:#92612e">提</i>提示词师</span></span>
+        <span class="ho-when">12:18</span>
+      </div>
+      <div class="ho-body">
+        <dl class="ho-kv">
+          <dt>关键词</dt><dd>灯塔 分镜</dd>
+          <dt>起始序号</dt><dd>0</dd>
+          <dt>偏移</dt><dd>0</dd>
+        </dl>
+      </div>
+      <div class="ho-foot">
+        <button class="ho-btn">复制正文</button>
+        <span class="ho-stat">命中 4 条</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">5</span>手机视觉预览（390px）</h2>
+<p class="lead">窄屏下：键值对由两列变单列（每项之间加虚线分隔）、按钮加高到 32px 以上保证可点、卡片内时间戳隐藏（消息头已有，避免重复）、路径按字符断行不撑破容器。</p>
+
+<div class="phone">
+  <div class="phone-in">
+    <div class="msg-head">
+      <div class="avatar">导</div>
+      <span class="author">导演</span>
+      <span class="time">12:04</span>
+    </div>
+    <div class="handoff is-fail">
+      <div class="ho-top">
+        <span class="ho-verb">派活</span>
+        <span class="ho-route">
+          <span class="ho-who"><i style="background:#277aae">导</i>导演</span>
+          <span class="ho-arrow">→</span>
+          <span class="ho-who"><i style="background:#387b68">提</i>提示词师</span>
+        </span>
+        <span class="ho-when">12:04</span>
+      </div>
+      <div class="ho-fail"><b>执行失败</b><span>工具 <code>job_status</code> 未成功返回。</span></div>
+      <div class="ho-body">
+        <p>图片已定位并放入交付目录（1024×1920，2.8MB），ComfyUI 仍离线。这次重发一版更短、路径更明确的派单：</p>
+        <p><b>【任务：反推图片提示词（只读这一张图）】</b></p>
+        <dl class="ho-kv">
+          <dt>输入图片</dt><dd class="ho-path">D:\naiba-chat\workspace\协作产物\…\ref_1024×1920.png</dd>
+          <dt>产出路径</dt><dd class="ho-path">D:\naiba-chat\workspace\协作产物\…\reverse_prompt.md</dd>
+        </dl>
+        <p>你只负责按需提示词，不判断用哪个工作流，不要提交任何 ComfyUI / RunningHub 任务。</p>
+        <ol>
+          <li>【英文正向提示词】120–200 词，纯英文</li>
+          <li>【负面提示词】85 词以内</li>
+          <li>【反推依据】</li>
+          <li>【镜头建议参数】</li>
+        </ol>
+      </div>
+      <details class="raw">
+        <summary>查看原始数据</summary>
+        <pre>{"crew_action":"assign","member_id":"prompter",…}</pre>
+      </details>
+      <div class="ho-foot">
+        <button class="ho-btn">复制正文</button>
+        <button class="ho-btn">复制路径</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2><span class="num">6</span>改动范围（若你点头）</h2>
+
+<table>
+  <thead><tr><th>文件</th><th>位置</th><th>改什么</th><th>风险</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>public/js/03-media.js</code></td>
+      <td><code>toolRunMarkup</code>（:958）</td>
+      <td>新增 <code>handoffMarkup(run)</code>：探测 result 里的 <code>crew_action</code> JSON → 命中则走交接卡，否则<b>原样返回现有 pre</b></td>
+      <td>低·纯增量，失败路径完全不变</td>
+    </tr>
+    <tr>
+      <td><code>public/js/03-media.js</code></td>
+      <td>同文件新增辅助</td>
+      <td><code>splitResult()</code> 拆「前置自然语言 + JSON」；<code>prettyContent()</code> 还原 <code>\n</code> / 编号列表 / 抽路径进键值表</td>
+      <td>低</td>
+    </tr>
+    <tr>
+      <td><code>public/styles.css</code></td>
+      <td>追加</td>
+      <td><code>.handoff</code> 系列样式 + <code>@container</code> 窄屏降级（沿用协作页已有写法）</td>
+      <td>低·新类名，不碰现有规则</td>
+    </tr>
+    <tr>
+      <td><code>public/js/35-crew-chat.js</code></td>
+      <td><code>memberCall</code>（:389）</td>
+      <td>成员记录里的 <code>item.output</code> 同样套一层（可选，二期）</td>
+      <td>低</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="warn">
+  <b>一个要你拍板的边界：</b>成员名怎么来？截图里 <code>member_id</code> 是 <code>"prompter"</code>（ID，不是「提示词师」）。
+  卡片要显示中文名，需要<b>成员表</b>——而 <code>toolRunMarkup</code> 在成员 iframe 内运行，
+  那里的 <code>state.bootstrap</code> 没有 crew 成员表（成员页是独立会话）。
+  三个选项：<b>(a)</b> 卡片先显示 ID，等宿主把成员名通过事件传进来再替换；
+  <b>(b)</b> 成员页初始化时向宿主要一次成员表缓存进 <code>state</code>；
+  <b>(c)</b> 不显示名字，只显示 ID 徽标（最省事，但可读性打折）。
+  我倾向 <b>(b)</b>，但这会新增一条跨文档请求，需要你确认。
+</div>
+
+<div class="note">
+  <b>状态：</b>纯 mockup，<b>未改任何真实代码</b>。按项目铁律等你明确说「开工」再落地。
+  上面第 2 节两张卡片的文案是照你截图逐字复刻的，方便对照；实际渲染会从真实
+  <code>run.result</code> 解析，不会写死。
+</div>
+
+<footer>
+  现状渲染点：<code>public/js/03-media.js:958 toolRunMarkup</code> ·
+  识别口径对齐：<code>naiba/crew/activity.py:_call</code> ·
+  群聊清洗点：<code>naiba/crew/native_messages.py:_public_metadata</code><br>
+  生成时间：2026-12-04 13:5x · 配色全部取自 <code>public/styles.css :root</code> token
+</footer>
+
+</div>
+</body>
+</html>

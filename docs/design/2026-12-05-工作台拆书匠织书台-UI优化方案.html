@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台 · 拆书匠与织书台 UI 优化方案 · 2026-12-05</title>
+<style>
+/* 产品深色 token（取自 public/styles.css 的 html[data-theme="dark"]），mockup 与真机同色 */
+:root{
+  --bg:#111522; --surface:#171a24; --surface-2:#1d2130; --surface-inset:#121620;
+  --line:#2b3143; --line-strong:#3d455c; --text:#e3e7ef; --muted:#8d96ad;
+  --sidebar:#0d1019; --accent:#7c5cff; --accent-solid:#6d5ae6; --accent-soft:#2a2550;
+  --success:#12a594; --success-soft:#163c3b; --warning:#e8930c; --warning-soft:#46351a;
+  --danger:#dc4a46; --danger-soft:#452322;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0e17;color:var(--text);
+  font:14.5px/1.75 "Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:38px 22px 100px}
+header{border-bottom:1px solid var(--line);padding-bottom:24px;margin-bottom:34px}
+h1{font-size:26px;line-height:1.35;margin:0 0 12px}
+.sub{color:var(--muted);font-size:14px}
+.sub b{color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--muted)}
+h2{font-size:20px;margin:54px 0 8px;display:flex;align-items:center;gap:10px}
+h2 .num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:#b9a8ff;font-size:13px;font-weight:700;flex:none}
+h2 .pri{font-size:11px;font-weight:700;border-radius:5px;padding:2px 8px;letter-spacing:.02em}
+.p0{background:var(--danger-soft);color:#ff9a96}
+.p1{background:var(--warning-soft);color:#f3b55a}
+.p2{background:var(--surface-2);color:var(--muted)}
+h3{font-size:15px;margin:26px 0 8px}
+.lead{color:var(--muted);margin:0 0 18px}
+.lead b{color:var(--text)}
+p{margin:10px 0}
+code{font-family:var(--mono);font-size:12.5px;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:#c9d2e6}
+.note{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 10px 10px 10px;background:var(--surface);padding:12px 15px;margin:16px 0;font-size:13.5px}
+.note.warn{border-left-color:var(--warning)}
+.note b{color:var(--text)}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+
+/* ── 截图 + 标注 ── */
+.shot{margin:18px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.shot-img{position:relative;line-height:0;background:#0b0e17}
+.shot-img img{width:100%;height:auto;display:block}
+.pin{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;background:var(--danger);color:#fff;
+  font-size:11px;font-weight:700;display:grid;place-items:center;line-height:1;
+  box-shadow:0 0 0 3px rgba(220,74,70,.3),0 2px 6px rgba(0,0,0,.55)}
+.pin.warn{background:var(--warning);box-shadow:0 0 0 3px rgba(232,147,12,.3),0 2px 6px rgba(0,0,0,.55)}
+.pin.ok{background:var(--success);box-shadow:0 0 0 3px rgba(18,165,148,.3),0 2px 6px rgba(0,0,0,.55)}
+.shot figcaption{padding:12px 16px 14px;font-size:13px}
+.shot figcaption > b{color:var(--text);font-size:13.5px}
+.shot .src{color:var(--muted);font-size:12px;margin-top:8px}
+.pins{margin:8px 0 0;padding-left:22px;font-size:13px;color:#c8ceda}
+.pins li{margin:5px 0}
+.pins li b{color:var(--text)}
+.crops{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+@media(max-width:900px){.crops{grid-template-columns:1fr}}
+.crops .shot{margin:0}
+.crops .shot-img img{max-height:560px;width:auto;margin:0 auto}
+
+/* ── 现状 / 方案 并排 ── */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:22px;align-items:start;margin:18px 0 8px}
+@media(max-width:1000px){.compare{grid-template-columns:1fr}}
+.col-label{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;margin-bottom:10px;color:var(--muted)}
+.badge{font-size:11px;border-radius:5px;padding:2px 8px}
+.b-bad{background:var(--danger-soft);color:#ff9a96}
+.b-good{background:var(--success-soft);color:#5fd3c0}
+.stage{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;overflow:hidden}
+.caption{color:var(--muted);font-size:12.5px;margin:10px 2px 0}
+.caption b{color:var(--text)}
+.spacer{flex:1}
+
+/* ── 工作台 mockup 零件（结构按实测尺寸复刻，比例压缩） ── */
+.wb{background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:12px;line-height:1.6}
+.wb-frame{display:grid;grid-template-columns:112px minmax(0,1fr)}
+.wb-side{background:var(--sidebar);border-right:1px solid var(--line);padding:7px 6px;display:flex;flex-direction:column;gap:3px}
+.wb-mode{display:flex;gap:2px;margin-bottom:5px;flex-wrap:wrap}
+.wb-mode span{font-size:10px;padding:1px 6px;border-radius:999px;color:var(--muted)}
+.wb-mode span[aria-pressed="true"]{background:var(--accent-soft);color:#b9a8ff}
+.wb-nav{display:flex;align-items:center;gap:6px;padding:3px 7px;border-radius:999px;color:var(--muted);font-size:11px}
+.wb-nav i{width:12px;height:12px;border-radius:4px;background:var(--surface-2);flex:none}
+.wb-nav[aria-current="page"]{background:var(--surface);color:#b9a8ff;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.wb-void-side{margin-top:6px;border:1px dashed var(--line);border-radius:8px;padding:8px 4px;text-align:center;font-size:9.5px;color:var(--muted)}
+.wb-head{display:flex;align-items:center;gap:7px;padding:6px 9px;border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.wb-title{font-size:14px;font-weight:700}
+.wb-state{color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.wb-stages{display:flex;gap:2px;padding:2px;background:var(--surface-2);border-radius:8px}
+.wb-stages span{font-size:11px;padding:2px 8px;border-radius:999px;color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+.wb-stages span[aria-pressed="true"]{background:var(--surface);color:#b9a8ff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.wb-stages span[aria-disabled="true"]{opacity:.42}
+.wb-stages .n{font-size:9.5px;width:14px;height:14px;border-radius:50%;background:var(--surface-inset);display:inline-grid;place-items:center;color:var(--muted)}
+.wb-stages .d{width:6px;height:6px;border-radius:50%;background:var(--line-strong)}
+.wb-stages .d.ok{background:var(--success)}
+.wb-stages .d.wait{background:var(--warning)}
+.wb-mon{font-size:10px;color:var(--muted);background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:2px 7px;white-space:nowrap}
+.wb-cols{display:grid;grid-template-columns:132px minmax(0,1fr) 178px}
+.wb-cols.two{grid-template-columns:minmax(0,1fr) 178px}
+.wb-cols.one{grid-template-columns:minmax(0,1fr)}
+.wb-panel{padding:8px 9px;border-right:1px solid var(--line);min-width:0;display:flex;flex-direction:column;gap:7px}
+.wb-panel:last-child{border-right:0}
+.wb-phead{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.wb-phead b{font-size:11.5px}
+.wb-phead small{color:var(--muted);font-size:10px}
+.wb-block{display:flex;flex-direction:column;gap:4px}
+.wb-block h5{margin:0;font-size:11px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding-bottom:3px;border-bottom:1px solid var(--line)}
+.wb-block h5 small{font-weight:400;color:var(--muted);font-size:9.5px}
+.wb-sub{font-size:10.5px;font-weight:700;margin-top:2px}
+.wb-note{color:var(--muted);font-size:10.5px;margin:0}
+.wb-li{font-size:10.5px;color:#c8ceda;margin:0;padding-left:12px;position:relative}
+.wb-li::before{content:"·";position:absolute;left:3px;color:var(--muted)}
+.wb-path{font-family:var(--mono);font-size:10px;background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:4px 6px;overflow-wrap:anywhere;color:#c9d2e6}
+.wb-void{border:1px dashed var(--line-strong);border-radius:8px;display:grid;place-items:center;color:var(--muted);font-size:10px;text-align:center;padding:8px}
+.wb-empty{border:1px dashed var(--line-strong);border-radius:8px;padding:10px;color:var(--muted);font-size:11px;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center}
+.wb-btn{font-size:10.5px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--text);padding:2px 8px;white-space:nowrap}
+.wb-btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
+.wb-btn.tiny{padding:1px 6px;font-size:10px}
+.wb-btn[aria-disabled="true"]{opacity:.45}
+.wb-dock{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 9px;border-top:1px solid var(--line);background:var(--surface)}
+.wb-hint{flex:1 0 100%;color:var(--muted);font-size:10px}
+.wb-missing{display:flex;flex-wrap:wrap;gap:4px;flex:1 0 100%}
+.wb-missing span{font-size:10px;border:1px solid color-mix(in srgb,var(--warning) 55%,var(--line));background:var(--warning-soft);color:#f3b55a;border-radius:999px;padding:1px 7px}
+.wb-field{display:grid;gap:2px;font-size:10.5px;color:var(--muted)}
+.wb-ctl{background:var(--surface);border:1px solid var(--line-strong);border-radius:6px;padding:3px 6px;color:var(--text);font-size:10.5px;display:flex;justify-content:space-between;gap:6px}
+.wb-ctl.sel::after{content:"▾";color:var(--muted)}
+.wb-ctl.dim{opacity:.5}
+.wb-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:6px;background:var(--surface);font-size:10.5px}
+.wb-row.active{background:var(--accent-soft)}
+.wb-row .m{margin-left:auto;color:var(--muted);font-size:10px;white-space:nowrap}
+.wb-fold{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:4px 8px;font-size:10.5px}
+.wb-fold .spacer{flex:1}
+.wb-steps{display:grid;gap:5px}
+.wb-steps div{display:flex;gap:7px;align-items:flex-start;font-size:11px}
+.wb-steps div b{width:16px;height:16px;border-radius:50%;background:var(--accent-soft);color:#b9a8ff;display:grid;place-items:center;font-size:9.5px;flex:none;margin-top:2px}
+.wb-chip{font-size:9.5px;border-radius:5px;padding:1px 6px;background:var(--surface-2);color:var(--muted);white-space:nowrap}
+.wb-chip.ok{background:var(--success-soft);color:#5fd3c0}
+.wb-chip.wait{background:var(--warning-soft);color:#f3b55a}
+.wb-chip.bad{background:var(--danger-soft);color:#ff9a96}
+.wb-mark{font-family:var(--mono);font-size:9.5px;color:#f3b55a;white-space:nowrap}
+.wb-cut{position:relative}
+.wb-cut::after{content:attr(data-cut);position:absolute;left:0;right:0;bottom:0;height:22px;background:linear-gradient(transparent,var(--bg) 75%);display:grid;place-items:end center;font-size:9.5px;color:#f3b55a;padding-bottom:1px}
+.wb-pre{font-family:var(--mono);font-size:10px;background:var(--surface-inset);border:1px solid var(--line);border-radius:6px;padding:6px 7px;white-space:pre-wrap;color:#c8ceda;max-height:96px;overflow:hidden;position:relative}
+.wb-group{border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:6px 8px;display:flex;flex-direction:column;gap:4px}
+.wb-group h6{margin:0;font-size:10.5px;display:flex;align-items:center;gap:6px}
+.wb-group h6 .spacer{flex:1}
+.wb-anchors{display:flex;gap:4px;flex-wrap:wrap;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--surface)}
+.wb-anchors span{font-size:10px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--muted)}
+.wb-anchors span[aria-current="true"]{background:var(--accent-soft);color:#b9a8ff;border-color:transparent}
+
+/* ── 表格 / 规格 / 流程 ── */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--surface);font-size:12px;color:var(--muted);font-weight:600}
+td code{font-size:12px}
+.tbl-wrap{overflow-x:auto}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+.spec{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:12px 15px}
+.spec h4{margin:0 0 6px;font-size:13.5px}
+.spec ul{margin:0;padding-left:20px;font-size:13px;color:#c8ceda}
+.flow{font-family:var(--mono);font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow-x:auto;line-height:1.9;color:#c8ceda;white-space:pre}
+footer{margin-top:60px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>工作台 · 拆书匠与织书台 UI 优化方案</h1>
+  <div class="sub">你截图里那两块空白、藏在「⋯」里的导入入口、右栏把最大版面给了「复制路径」——都在这里。<b>只做方案和 mockup，没改任何代码。</b>文中每条都配了实机截图与标注。</div>
+  <div class="chips">
+    <span class="chip">依据：<code>public/index.html</code> · <code>public/styles.css</code>（wb-books 段 8820–8875）· <code>public/js/25-novel.js</code> · <code>27-writer.js</code> · <code>22a-workbench-ui.js</code></span>
+    <span class="chip">截图：源码版实机（<code>start.bat</code> · 127.0.0.1:8794）· 1280×720 · 浅色 · skin 17_qwen</span>
+    <span class="chip">图片：<code>docs/design/assets/2026-12-05-workbench/</code>（10 张）</span>
+    <span class="chip">配色：mockup 用产品深色 token，结构按实测尺寸复刻</span>
+    <span class="chip">优先级：P0 先做，P2 可延后</span>
+  </div>
+</header>
+
+<h2><span class="num">0</span>先说清这两页为什么「空」</h2>
+<p class="lead">不是渲染漏了，是三件事叠加：<b>右栏把最大版面给了与主任务无关的保存路径</b>；<b>路径块只有拆书匠被 <code>margin-top:auto</code> 顶到底</b>；<b>两页都没有按高度的适配</b>，矮窗口只会溢出不会重排。你给的两张图就是前两件事的直接结果。</p>
+
+<div class="crops">
+  <figure class="shot">
+    <div class="shot-img">
+      <img src="assets/2026-12-05-workbench/09-fig1-novel-empty-aside.png" alt="拆书匠右栏空态：中部空洞、路径块沉底">
+      <span class="pin" style="left:50%;top:62%">1</span>
+      <span class="pin" style="left:50%;top:84%">2</span>
+    </div>
+    <figcaption>
+      <b>图 A · 拆书匠右栏（你提供的裁剪，621×1106）</b>
+      <ol class="pins">
+        <li><b>中部空洞约 320–350px。</b>「保存状态」和「作品保存在哪里」之间什么都没有——<code>styles.css:6670</code> 的 <code>#novelLocationBlock { margin-top: auto }</code> 把路径块顶到了面板底部。</li>
+        <li><b>最大的版面给了路径块。</b>说明文字 96px + 路径框 53px + 「复制路径」按钮，合计 256px，占右栏可视区 47%；而它与「开始使用」毫无关系。</li>
+      </ol>
+      <div class="src">实测：右栏内容 639px / 可视 541px；「复制路径」在 y=755，视口底 720，<b>实际看不见</b>。</div>
+    </figcaption>
+  </figure>
+
+  <figure class="shot">
+    <div class="shot-img">
+      <img src="assets/2026-12-05-workbench/10-fig2-writer-empty-aside.png" alt="织书台右栏空态：内容挤在顶部、底部空洞">
+      <span class="pin" style="left:50%;top:42%">1</span>
+      <span class="pin" style="left:50%;top:75%">2</span>
+    </div>
+    <figcaption>
+      <b>图 B · 织书台右栏（你提供的裁剪，620×1086）</b>
+      <ol class="pins">
+        <li><b>两个按钮，拆书匠只有一个。</b>「打开保存位置」在织书台只看 <code>can_open_folder</code>（<code>27-writer.js:2991</code>），拆书匠还要 <code>pywebview</code>（<code>25-novel.js:1916-1920</code>）——同一能力两套判定。</li>
+        <li><b>底部空洞约 455px。</b><code>#writerLocationBlock</code>（<code>index.html:2114</code>）在 styles.css 里没有任何规则，所以内容全靠上、空白全留在下面。</li>
+      </ol>
+      <div class="src">两页右栏的滚动容器规则逐字相同（<code>styles.css:6664</code> / <code>7248</code>），差别只有「路径块有没有被推到底」。</div>
+    </figcaption>
+  </figure>
+</div>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/01-novel-split.jpg" alt="拆书匠拆章阶段实机截图：侧栏、页头、三栏">
+    <span class="pin" style="left:39%;top:4%">1</span>
+    <span class="pin warn" style="left:62%;top:10%">2</span>
+    <span class="pin warn" style="left:29%;top:44%">3</span>
+    <span class="pin" style="left:56%;top:84%">4</span>
+    <span class="pin" style="left:89%;top:94%">5</span>
+  </div>
+  <figcaption>
+    <b>图 C · 拆书匠 · 拆章阶段（工作态，1280×720 实机）</b>
+    <ol class="pins">
+      <li><b>页头把书名和「已保存」粘在一起。</b>实际渲染成「《恐怖副本：大BOSS是恋爱脑》作者：姜乐你<b>已保存</b> · 拆章」——<code>25-novel.js:1757</code> 把书名和「已保存」直接相连，中间没有分隔符；织书台是「《大boss》 · 设定」，有「·」。</li>
+      <li><b>阶段条右侧约 700px 全空。</b>5 个页签只占左侧 240px，整条却是 976px 宽（<code>styles.css:8827-8828</code>）。</li>
+      <li><b>章节行信息密度高。</b>181×32px 里塞两行：标题 + 「2487 字 · 2 份稿件」，右侧还有重复的序号「01」。</li>
+      <li><b>正文区两层嵌套滚动。</b>原文在 441×317 的 <code>pre</code> 里（内容高 3893px），外层 <code>#novelEditorFields</code> 自己也滚动（863 / 541）。</li>
+      <li><b>右栏「作品保存在哪里」被截断。</b>工作态右栏内容 754px、可视 541px，路径块整块在折叠线以下。</li>
+    </ol>
+    <div class="src">侧栏 272px + 页面 1008px；三栏 224 / 504 / 280；页头 99px；阶段条 38px。截图原始 1600×900，已缩到 1280 宽。</div>
+  </figcaption>
+</figure>
+
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:210px">现象</th><th style="width:250px">实测（1280×720）</th><th>源码</th></tr>
+  <tr><td>图 A 中部空洞、路径块沉底</td><td>拆书匠右栏内容 639px / 可视 541px</td><td><code>styles.css:6670</code> <code>#novelLocationBlock { margin-top: auto; }</code></td></tr>
+  <tr><td>图 B 底部空洞</td><td>织书台右栏内容 540px = 可视 540px</td><td><code>#writerLocationBlock</code>（<code>index.html:2114</code>）在 styles.css 里没有任何规则</td></tr>
+  <tr><td>空态「复制路径」看不见</td><td>按钮 y=755，视口底 720</td><td>右栏溢出 98px；全文件没有任何按高度的媒体查询</td></tr>
+  <tr><td>空态没有主行动按钮</td><td>页头只有 39×32 的「⋯」，导入/新建在菜单第 2 项</td><td><code>index.html</code> 页头 + 两页菜单渲染</td></tr>
+  <tr><td>工作态右栏变文字墙</td><td>754 / 781 / 829 / 958 / 1016px（拆章→分镜）</td><td><code>25-novel.js:1741-1906</code> <code>renderPlan()</code></td></tr>
+  <tr><td>页头状态粘连 / 被截断</td><td>「作者：姜乐你已保存 · 拆章」；长书名时阶段名被截成「分镜…」</td><td><code>25-novel.js:1757-1758</code> + <code>.novel-page-state</code> 的 <code>text-overflow: ellipsis</code></td></tr>
+</table>
+</div>
+
+<div class="note">
+  <b>关键的一条：</b>图 A 和图 B 不是两个 bug，是<b>同一个设计决策只做了一半</b>——拆书匠做了「路径沉底」，织书台没做。方案里两页统一成同一套右栏结构。
+</div>
+
+<h2><span class="num">1</span>空态：把主行动从「⋯」里拿出来 <span class="pri p0">P0</span></h2>
+<p class="lead">现在要开始用，必须先猜到「⋯」里第 2 项是「导入 TXT 新建作品」；占位文案自己都在教用户找菜单（织书台：「点击右上角『⋯』新建作品或打开已保存的作品」）。方案是<b>页头给主按钮</b>，左栏和中栏的空态卡各带一个入口，右栏空态换成三步引导。</p>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/02-novel-more-menu.jpg" alt="拆书匠更多菜单展开态">
+    <span class="pin" style="left:97%;top:4%">1</span>
+    <span class="pin" style="left:92%;top:14%">2</span>
+    <span class="pin warn" style="left:92%;top:37%">3</span>
+  </div>
+  <figcaption>
+    <b>图 D · 拆书匠「⋯」菜单展开（实机）</b>
+    <ol class="pins">
+      <li><b>页头唯一的操作就是它。</b>39×32px，<code>aria-label="更多作品操作"</code>；空态时页头里除它之外只有 RAM/VRAM 胶囊是实心的。</li>
+      <li><b>主任务排在第 2 项。</b>「导入 TXT 新建作品」和「切换作品…」都在菜单里；菜单 180×254、每项 162×32。</li>
+      <li><b>菜单里混着低频项。</b>资源监控 / 刷新工作台 / 作品系统提示词 / 管理记录 / 导出（禁用）——7 项里只有 2 项是「开始用」。</li>
+    </ol>
+    <div class="src">织书台同位置是 10 项（多「新建作品 / 导入存档 / 从已有小说续写」），主任务同样排在第 2–4 项。</div>
+  </figcaption>
+</figure>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>三栏全是文字，唯一入口在「⋯」里</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-frame">
+          <div class="wb-side">
+            <div class="wb-mode"><span>对话</span><span aria-pressed="true">工作台</span><span>任务总管</span></div>
+            <div class="wb-nav"><i></i>提词库</div>
+            <div class="wb-nav"><i></i>贴签匠</div>
+            <div class="wb-nav"><i></i>造梦机</div>
+            <div class="wb-nav" aria-current="page"><i></i>拆书匠</div>
+            <div class="wb-nav"><i></i>织书台</div>
+            <div class="wb-void-side">侧栏下方<br>约 426px 空白</div>
+          </div>
+          <div>
+            <div class="wb-head">
+              <span class="wb-title">拆书匠</span><span class="wb-state">未打开作品 · 拆章</span>
+              <span class="spacer"></span>
+              <span class="wb-mon">RAM 49% · VRAM 3%</span>
+              <span class="wb-btn">⋯</span>
+            </div>
+            <div style="padding:6px 9px;border-bottom:1px solid var(--line)">
+              <div class="wb-stages"><span aria-pressed="true">拆章</span><span>要素</span><span>大纲</span><span>剧本</span><span>分镜</span></div>
+            </div>
+            <div class="wb-cols">
+              <div class="wb-panel">
+                <div class="wb-phead"><b>作品与章节</b><small>共 0 章</small></div>
+                <div class="wb-row"><span class="wb-chip">创</span><span>还没有打开作品</span></div>
+                <p class="wb-note">导入一本 TXT 即可开始</p>
+                <div class="wb-ctl">筛选章节</div>
+                <div class="wb-void" style="height:104px">章节列表 398px<br>完全空白、无空态</div>
+              </div>
+              <div class="wb-panel">
+                <div class="wb-phead"><b>章节与稿件</b><small>选一章开始</small></div>
+                <div class="wb-empty">还没有打开章节<br><span style="font-size:10px">导入一本 TXT 小说，自动拆章后勾选要保留的章节，保存为作品…</span></div>
+              </div>
+              <div class="wb-panel">
+                <div class="wb-phead"><b>本次生成说明</b><small>拆章</small></div>
+                <div class="wb-block"><h5>这次会做什么<small>未打开作品</small></h5><p class="wb-li">原文只读…</p><p class="wb-li">先导入一本 TXT 并保存为作品。</p></div>
+                <div class="wb-block"><h5>保存状态<small>—</small></h5><p class="wb-note">打开或导入作品后…</p></div>
+                <div class="wb-block"><h5>作品保存在哪里<small>本机路径</small></h5><div class="wb-path">D:\naiba-chat\data\studio\novel</div><span class="wb-btn tiny">复制路径</span><span class="wb-mark">▲ 256px，占右栏 47%</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">三栏都在解释「你应该去做什么」，但没有一处能点。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>页头主按钮 + 三处入口 + 右栏三步引导</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-frame">
+          <div class="wb-side">
+            <div class="wb-mode"><span>对话</span><span aria-pressed="true">工作台</span><span>任务总管</span></div>
+            <div class="wb-nav"><i></i>提词库</div>
+            <div class="wb-nav"><i></i>贴签匠</div>
+            <div class="wb-nav"><i></i>造梦机</div>
+            <div class="wb-nav" aria-current="page"><i></i>拆书匠</div>
+            <div class="wb-nav"><i></i>织书台</div>
+            <div class="wb-void-side" style="border-style:solid">当前作品<br>（空）</div>
+          </div>
+          <div>
+            <div class="wb-head">
+              <span class="wb-title">拆书匠</span><span class="wb-state">未打开作品</span>
+              <span class="spacer"></span>
+              <span class="wb-btn primary">导入 TXT 新建作品</span>
+              <span class="wb-btn">切换作品</span>
+              <span class="wb-btn">⋯</span>
+            </div>
+            <div style="padding:6px 9px;border-bottom:1px solid var(--line)">
+              <div class="wb-stages"><span aria-pressed="true">拆章</span><span aria-disabled="true">要素</span><span aria-disabled="true">大纲</span><span aria-disabled="true">剧本</span><span aria-disabled="true">分镜</span></div>
+            </div>
+            <div class="wb-cols">
+              <div class="wb-panel">
+                <div class="wb-phead"><b>作品与章节</b><small>共 0 章</small></div>
+                <div class="wb-empty">还没有作品
+                  <span class="wb-btn primary tiny">导入 TXT</span>
+                  <span class="wb-btn tiny">打开已保存的作品</span>
+                </div>
+              </div>
+              <div class="wb-panel">
+                <div class="wb-phead"><b>章节与稿件</b><small>选一章开始</small></div>
+                <div class="wb-empty" style="align-items:flex-start;text-align:left">
+                  <div class="wb-steps">
+                    <div><b>1</b><span>导入一本 TXT（最大 60 MB）</span></div>
+                    <div><b>2</b><span>自动拆章，勾选要保留的章节</span></div>
+                    <div><b>3</b><span>保存为作品，再按章改编或生成要素 / 大纲 / 剧本</span></div>
+                  </div>
+                  <span class="wb-btn primary">导入 TXT 新建作品</span>
+                </div>
+              </div>
+              <div class="wb-panel">
+                <div class="wb-phead"><b>本次生成说明</b><small>拆章</small></div>
+                <div class="wb-block"><h5>这次会做什么<small>未打开作品</small></h5><p class="wb-note">打开作品后，这里按当前阶段说明会带上哪些素材、调用哪个模型、保存后变成什么。</p></div>
+                <div class="wb-fold"><span>保存在本机</span><span class="spacer"></span><span class="wb-btn tiny">复制路径</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">「⋯」只留低频项（资源监控 / 刷新 / 系统提示词 / 管理记录 / 导出）。路径块折叠成一行「保存在本机 + 复制」，展开才显示完整路径与说明文字。空态时资源监控胶囊不显示。</div>
+  </div>
+</div>
+
+<h3>三个入口各自放什么</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:120px">位置</th><th style="width:230px">现状</th><th>方案</th><th style="width:210px">理由</th></tr>
+  <tr><td>页头</td><td>39×32 的「⋯」，7–10 项菜单</td><td>主按钮「导入 TXT 新建作品」+ 次按钮「切换作品」，「⋯」只留低频项</td><td>主任务是「开始用」，不是「管理」</td></tr>
+  <tr><td>左栏</td><td>「还没有打开作品 / 导入一本 TXT 即可开始」纯文字</td><td>空态卡 + 两个按钮；0 章时隐藏筛选框</td><td>左栏是用户第一眼落点</td></tr>
+  <tr><td>中栏</td><td>居中 340px 占位文字</td><td>三步引导 + 一个主按钮（与页头同动作）</td><td>把「下一步做什么」写清楚</td></tr>
+  <tr><td>右栏</td><td>256px 的路径块 + 96px 说明文字</td><td>一句「打开作品后会说明什么」+ 一行折叠路径</td><td>右栏空态的价值是解释，不是给路径</td></tr>
+</table>
+</div>
+
+<div class="note">
+  <b>为什么不是右下角一个悬浮大按钮：</b>那会盖住中栏内容，而且空态时中栏本来就是空的——把按钮放进中栏空态卡里，既不挡内容，又让「下一步」和「说明」在同一处。页头再放一个，是为了用户从别的页面切回来时也能立刻开始。
+</div>
+
+<h2><span class="num">2</span>右栏：路径块降级，两页统一 <span class="pri p0">P0</span></h2>
+<p class="lead">两页右栏统一成三段：<b>状态徽标（吸顶）→ 这次会做什么（一句结论 + 可展开明细）→ 保存位置（折叠成一行）</b>。拆书匠的 <code>margin-top:auto</code> 和织书台的「没有规则」都去掉，改成同一套。</p>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/08-writer-draft.jpg" alt="织书台正文阶段实机截图：右栏路径折行、未选章节仍渲染表单">
+    <span class="pin" style="left:89%;top:45%">1</span>
+    <span class="pin warn" style="left:89%;top:82%">2</span>
+    <span class="pin" style="left:60%;top:33%">3</span>
+    <span class="pin warn" style="left:57%;top:77%">4</span>
+    <span class="pin" style="left:50%;top:96%">5</span>
+  </div>
+  <figcaption>
+    <b>图 E · 织书台 · 正文阶段（未选章节，1280×720 实机）</b>
+    <ol class="pins">
+      <li><b>右栏文案与事实不符。</b>「输入来源：先打开作品并选一章…」而同一屏「保存状态：已打开 ·《大boss》已打开（第 15 版）」——写死的兜底文案（<code>27-writer.js:1749-1754</code>）。</li>
+      <li><b>路径在 248px 宽的框里从单词中间折行。</b>「D:\naiba-chat\data\studio\writ / er」，可读性差；两个按钮（复制路径 / 打开保存位置）在这里可见，拆书匠只有一个。</li>
+      <li><b>未选章节仍渲染整套表单。</b>供应商 / 模型 / 补充要求照常显示。</li>
+      <li><b>458×349 的空正文框。</b>没有任何内容，却占掉中栏可视区的一大半。</li>
+      <li><b>三个禁用按钮没有原因。</b>「写这一章 / 保存为新版本 / 更多操作」全灰，旁边的提示是「整章生成调用一次模型，保存为本章新版本」，没说「先选一章」。</li>
+    </ol>
+    <div class="src">同一张图也说明：右栏内容 540px 正好等于可视高，所以织书台不溢出——但代价是内容全靠上、底部留白（图 B）。</div>
+  </figcaption>
+</figure>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>工作态：文字墙 + 路径块在折叠线以下</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-phead"><b>本次生成说明</b><small>拆章</small></div>
+            <div class="wb-block">
+              <h5>这次会做什么<small>已保存为作品</small></h5>
+              <div class="wb-sub">这一步做什么</div><p class="wb-li">原文只读。手动编辑与 AI 润色都会新增一份改编稿，原文逐字保留…</p>
+              <div class="wb-sub">作品与模型</div><p class="wb-li">作品《《恐怖副本…》作者：姜乐你》已保存。</p><p class="wb-li">使用的模型：qwen3.8-27b</p>
+              <div class="wb-sub">这一章怎么用</div><p class="wb-li">当前第 1 章，共 2 份稿件。AI 润色固定只改这一份稿件…</p>
+              <div class="wb-sub">保存后会怎样</div><p class="wb-li">手动编辑与 AI 润色的结果都要点「保存」…</p><p class="wb-li">保存状态只是状态信息，不是按钮。</p>
+            </div>
+            <div class="wb-block"><h5>保存状态<small>已读取</small></h5><p class="wb-note">已打开第 1 章（2487 字，2 份稿件）。</p></div>
+            <div class="wb-block wb-cut" data-cut="▼ 折叠线 y=704：下面整块要滚动才看得到" style="padding-bottom:24px">
+              <h5>作品保存在哪里<small>本机路径</small></h5>
+              <p class="wb-note">作品保存在这台电脑的数据目录下…</p>
+              <div class="wb-path">D:\naiba-chat\data\studio\novel</div>
+              <span class="wb-btn tiny">复制路径</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">实测拆章阶段右栏 754px、可视 541px；分镜阶段 1016px。4 小节纯文字 407px，其中「作品与模型」这一节和左侧表单里的信息重复。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>状态吸顶 + 一句结论 + 路径折叠</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-fold" style="border-color:var(--line-strong)"><span class="wb-chip ok">已保存</span><span class="wb-chip">第 1 章 · 2 份稿件</span><span class="wb-chip">已读取</span><span class="spacer"></span><span class="wb-btn tiny">管理记录</span></div>
+            <div class="wb-block">
+              <h5>这次会做什么<small>拆章</small></h5>
+              <p class="wb-note" style="color:var(--text)">原文只读；手动编辑与 AI 润色都会<b>新增一份改编稿</b>，保存后才成为素材。</p>
+              <div class="wb-fold" style="background:transparent"><span class="wb-note">明细 4 项：这一步 / 作品与模型 / 这一章怎么用 / 保存后会怎样</span><span class="spacer"></span><span class="wb-btn tiny">展开</span></div>
+            </div>
+            <div class="wb-fold"><span>保存在本机 · <code>studio/novel</code></span><span class="spacer"></span><span class="wb-btn tiny">复制路径</span><span class="wb-btn tiny">打开保存位置</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">状态做成一行徽标（不再像按钮，也不需要「这不是按钮」的说明）；「这次会做什么」先给结论，明细折叠；保存位置固定成一行，展开才显示完整路径与导出说明。织书台用同一套结构（多一个「生成进度」块，单独吸顶）。</div>
+  </div>
+</div>
+
+<h3>折叠行长什么样</h3>
+<div class="flow">空态：      保存在本机                                   [复制路径]
+有作品：    保存在本机 · studio/novel            [复制路径] [打开保存位置]
+展开后：    作品保存在这台电脑的数据目录下（studio/novel/&lt;作品ID&gt;）。
+            导出由浏览器发起下载，通常进入浏览器默认下载目录；
+            如果系统弹出保存位置选择，会按你选的位置保存。
+            D:\naiba-chat\data\studio\novel</div>
+
+<h3>右栏每个区块怎么处理</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:130px">区块</th><th style="width:230px">现状</th><th>方案</th></tr>
+  <tr><td>状态</td><td>独立区块，参与滚动；带标题与「—」占位</td><td>吸顶一行徽标（保存状态 / 当前章 / 读取状态），不参与滚动</td></tr>
+  <tr><td>这次会做什么</td><td>4–5 小节、356–407px 纯文字</td><td>一句结论（≤ 2 行）+「展开」明细；与左侧表单重复的项（作品名、模型、上限）不再重复</td></tr>
+  <tr><td>保存位置</td><td>拆书匠 256px 沉底 / 织书台 199px 随内容；路径在窄框里从单词中间折行</td><td>两页统一折叠成一行；路径整段不折行（横向滚动或省略号 + 悬浮全路径）；「打开保存位置」两页同一判定</td></tr>
+  <tr><td>生成进度（织书台）</td><td>与说明混在同一滚动列；已完成的任务也常驻</td><td>运行中吸顶在状态行右侧；已完成后收成「上次：拆分章节 · 已完成」</td></tr>
+</table>
+</div>
+
+<h2><span class="num">3</span>阶段表单：必填项上移，禁用原因贴在按钮旁 <span class="pri p0">P0</span></h2>
+<p class="lead">1280×720 下阶段主体可视窗口只有 461px（<code>styles.css:8846-8851</code>），而拆书匠要素阶段表单高到 y=1231、织书台设定阶段到 y=3269。结果是<b>选模型、选素材这些必填项在折叠线以下</b>，而主按钮已经禁用、原因写在 116px 之外。</p>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/03-novel-elements-toast.jpg" alt="拆书匠要素阶段：报错 toast 压住表单底部">
+    <span class="pin" style="left:49%;top:90%">1</span>
+    <span class="pin warn" style="left:50%;top:81%">2</span>
+    <span class="pin" style="left:89%;top:78%">3</span>
+  </div>
+  <figcaption>
+    <b>图 F · 拆书匠 · 要素阶段（实机，含一次真实报错）</b>
+    <ol class="pins">
+      <li><b>报错 toast 压在表单底部。</b>「模型目录读取失败：无法连接模型列表接口 http://127.0.0.1:18200/v1/models …」——这条提示正好盖住「补充要求」输入框和底部操作栏，切到别的页面再回来还会再弹一次。</li>
+      <li><b>供应商 / 模型不在视口里。</b>表单内容底边 y=1231，可视窗口只到 y=624；两个下拉在 y=670–710，默认滚动位置看不到（图里只到「补充要求」）。</li>
+      <li><b>右栏还在解释「这不是按钮」。</b>「保存状态只是状态信息，不是按钮。」（<code>25-novel.js:1889</code>）</li>
+    </ol>
+    <div class="src">报错本身是环境问题（本地 18200 端口的模型服务没起），但「长文案 toast 盖住操作区」是界面问题：应该收成一行、可关闭、不遮挡操作栏。</div>
+  </figcaption>
+</figure>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/04-novel-elements-disabled.jpg" alt="拆书匠要素阶段：主按钮禁用但原因在折叠线以下">
+    <span class="pin" style="left:74%;top:96%">1</span>
+    <span class="pin warn" style="left:48%;top:91%">2</span>
+    <span class="pin warn" style="left:89%;top:53%">3</span>
+    <span class="pin warn" style="left:24%;top:45%">4</span>
+  </div>
+  <figcaption>
+    <b>图 G · 拆书匠 · 要素阶段（toast 消失后）</b>
+    <ol class="pins">
+      <li><b>主按钮禁用，但旁边没有原因。</b>「生成要素」是灰的。</li>
+      <li><b>紧挨着的提示是通用的。</b>「按当前素材与模型生成，结果确认后保存」；真正原因「在左侧勾选至少一章作为素材。」在 y=740，被折叠线挡住。</li>
+      <li><b>右栏 5 小节文字墙。</b>这一步做什么 / 作品与模型 / 本次素材 / 实际输入与限制 / 保存后会怎样，合计 356px，其中「作品与模型」「实际输入与限制」和左侧表单重复。</li>
+      <li><b>章节行多出复选框与「另有 1 份…」。</b>切阶段后行内信息密度变化，但行高仍是 32px。</li>
+    </ol>
+    <div class="src">右栏内容 781px / 可视 541px；表单内容底边 y=1231 / 可视窗口 461px。</div>
+  </figcaption>
+</figure>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/05-novel-storyboard.jpg" alt="拆书匠分镜阶段：页头状态被截断、主按钮可点但提示在折叠线以下">
+    <span class="pin" style="left:53%;top:4%">1</span>
+    <span class="pin" style="left:72%;top:96%">2</span>
+    <span class="pin warn" style="left:50%;top:88%">3</span>
+    <span class="pin warn" style="left:89%;top:95%">4</span>
+  </div>
+  <figcaption>
+    <b>图 H · 拆书匠 · 分镜阶段（实机）</b>
+    <ol class="pins">
+      <li><b>页头状态被截断。</b>长书名把阶段名挤成「…已保存 · 分镜…」，「分镜生图」四个字看不全；页签上写的却是「分镜」。</li>
+      <li><b>主按钮可点，提示却说没有模型。</b>「生成分镜提示词」是亮的，而「还没有可用模型，请到设置里检查模型。」在 y=1026。</li>
+      <li><b>「保存分镜设置」在折叠线以下。</b>按钮在 y=686–718，可视窗口到 624。</li>
+      <li><b>右栏内容 1016px。</b>五个小节一路铺到视口外，是五个阶段里最长的。</li>
+    </ol>
+    <div class="src">左栏此时多了一段说明「分镜生图按所选剧本第 1 版的 2 场生成，章节不参与勾选；要改场次请到「剧本」阶段。」——这条是有用的，位置也对。</div>
+  </figcaption>
+</figure>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>必填项在折叠线以下，禁用原因看不见</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-group"><h6>生成参数<span class="spacer"></span><span class="wb-mark">256px</span></h6>
+              <div class="wb-field">作品<div class="wb-ctl">《恐怖副本…》作者：姜乐你</div></div>
+              <div class="wb-field">素材章节<div class="wb-ctl dim">未选择</div></div>
+              <div class="wb-field">上限<div class="wb-ctl">最多 6 章 · 每章 3000 字</div></div>
+            </div>
+            <div class="wb-group wb-cut" data-cut="▼ 可视窗口底 y=624" style="padding-bottom:26px"><h6>生成设置<span class="spacer"></span><span class="wb-mark">290px</span></h6>
+              <div class="wb-field">结构化字段输出<div class="wb-ctl">JSON</div></div>
+              <div class="wb-field">补充要求<div class="wb-ctl">（可选）</div></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div class="wb-field">供应商<div class="wb-ctl sel dim">mimo</div></div>
+                <div class="wb-field">模型<div class="wb-ctl sel dim">正在读取模型目录…</div></div>
+              </div>
+              <span class="wb-mark">▲ 供应商 / 模型在 y=670–710，默认看不到</span>
+            </div>
+            <div class="wb-dock">
+              <span class="wb-hint">按当前素材与模型生成，结果确认后保存</span>
+              <span class="spacer"></span>
+              <span class="wb-btn primary" aria-disabled="true">生成要素</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">主按钮禁用，但紧挨着的提示是通用的；真正原因在 y=740。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>必填项置顶 + 缺失项清单 + 按钮旁原因</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-group" style="border-color:color-mix(in srgb,var(--warning) 45%,var(--line))"><h6>生成前先补齐<span class="spacer"></span><span class="wb-chip wait">2 项</span></h6>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div class="wb-field">素材章节<div class="wb-ctl sel">去左侧勾选 ›</div></div>
+                <div class="wb-field">模型<div class="wb-ctl sel">选择模型</div></div>
+              </div>
+              <p class="wb-note">这两项决定生成结果，固定放在最上面；其余参数（上限、补充要求、结构化输出）收进下面的「生成设置」。</p>
+            </div>
+            <div class="wb-group"><h6>生成设置<span class="spacer"></span><span class="wb-btn tiny">展开</span></h6>
+              <p class="wb-note">上限 · 结构化字段输出 · 补充要求（可选）</p>
+            </div>
+            <div class="wb-dock">
+              <div class="wb-missing"><span>未选素材章节</span><span>未选模型</span></div>
+              <span class="spacer"></span>
+              <span class="wb-btn primary" aria-disabled="true">生成要素</span>
+              <span class="wb-note" style="flex:0 0 auto">先补齐上面 2 项</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">必填项固定在首屏；操作栏把「还差什么」列成清单，主按钮旁写原因。分镜阶段「没有可用模型」时主按钮改为禁用，原因同样贴在按钮旁。报错 toast 收成一行、可关闭、不遮挡操作栏。</div>
+  </div>
+</div>
+
+<h3>各阶段怎么改</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:150px">阶段</th><th style="width:260px">现状（实测）</th><th>方案</th></tr>
+  <tr><td>拆书匠 · 要素/大纲/剧本</td><td>表单底边 y=1231 / 838 / 1100；供应商与模型在 y=670–710；禁用原因在 y=740</td><td>必填项（素材章节、模型）置顶；操作栏列缺失项；主按钮旁写原因</td></tr>
+  <tr><td>拆书匠 · 分镜</td><td>「保存分镜设置」在 y=686；「还没有可用模型」在 y=1026；主按钮可点</td><td>无模型 → 主按钮禁用 + 原因在按钮旁；「保存分镜设置」移进操作栏左侧</td></tr>
+  <tr><td>织书台 · 设定</td><td>8 组、底边 y=3269；供应商/模型在 y=2707 之后的组里</td><td>组导航 + 「生成前先补齐」置顶；供应商/模型移到首屏</td></tr>
+  <tr><td>织书台 · 正文（未选章节）</td><td>渲染供应商/模型 + 458×349 空正文框 + 3 个禁用按钮</td><td>空态卡：「点左侧目录选一章」+ 一个「选第 1 章」按钮；不渲染表单</td></tr>
+</table>
+</div>
+
+<h2><span class="num">4</span>阶段条：一名一态，空态不渲染表单 <span class="pri p1">P1</span></h2>
+<p class="lead">页签现在是纯文字胶囊，没有序号、锁定态、完成态；同一个阶段在页签写「大纲」、在页头和右栏写「改编大纲」。未打开作品时点「要素」，会渲染出 40 个可见节点的整套表单。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>五个同款文字胶囊，空态点进去是整套表单</div>
+    <div class="stage">
+      <div class="wb">
+        <div style="padding:8px 9px;border-bottom:1px solid var(--line)">
+          <div class="wb-stages"><span aria-pressed="true">拆章</span><span>要素</span><span>大纲</span><span>剧本</span><span>分镜</span></div>
+        </div>
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-group"><h6>生成参数</h6><div class="wb-ctl dim">作品 · 未打开</div><div class="wb-ctl dim">素材章节 · 未选择</div></div>
+            <div class="wb-group"><h6>生成设置</h6><div class="wb-ctl sel">mimo</div><div class="wb-ctl sel">正在读取模型目录…</div></div>
+            <div class="wb-dock"><span class="wb-hint">先打开或保存一个作品。</span><span class="spacer"></span><span class="wb-btn primary" aria-disabled="true">生成要素</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">点「要素」后的样子：整套表单 + 17 项供应商 + 占位模型 + 禁用主按钮。空态下这四个阶段都不可用，但界面没有一处说明。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>序号 + 状态点 + 不可用禁用 + 引导卡</div>
+    <div class="stage">
+      <div class="wb">
+        <div style="padding:8px 9px;border-bottom:1px solid var(--line)">
+          <div class="wb-stages">
+            <span aria-pressed="true"><span class="n">1</span>拆章<span class="d wait"></span></span>
+            <span aria-disabled="true"><span class="n">2</span>要素</span>
+            <span aria-disabled="true"><span class="n">3</span>大纲</span>
+            <span aria-disabled="true"><span class="n">4</span>剧本</span>
+            <span aria-disabled="true"><span class="n">5</span>分镜</span>
+          </div>
+        </div>
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-empty" style="align-items:flex-start;text-align:left">
+              <b style="font-size:11.5px;color:var(--text)">要素阶段要等作品</b>
+              <span style="font-size:10.5px">先导入一本 TXT 并保存为作品，再勾选章节生成人物、场景和道具。</span>
+              <span class="wb-btn primary">导入 TXT 新建作品</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">状态点：灰=未开始、橙=进行中、绿=已完成、红=失败。不可用阶段禁用（<code>aria-disabled</code> + 灰化），点不动也不会渲染表单。页签名与页头、右栏、按钮、任务标题共用同一份映射。</div>
+  </div>
+</div>
+
+<h3>阶段命名统一</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:110px">阶段</th><th style="width:150px">页签（现状）</th><th style="width:190px">页头 / 右栏（现状）</th><th>方案</th></tr>
+  <tr><td>拆书匠 3</td><td>大纲</td><td>改编大纲</td><td>页签用全名「改编大纲」；页头只显示作品名 + 保存状态，阶段名交给页签（顺带解决长书名把阶段名截断的问题）</td></tr>
+  <tr><td>拆书匠 5</td><td>分镜</td><td>分镜生图</td><td>同上，统一「分镜生图」</td></tr>
+  <tr><td>织书台 2</td><td>大纲</td><td>全书大纲</td><td>统一「全书大纲」</td></tr>
+</table>
+</div>
+
+<h2><span class="num">5</span>状态与文案：不再自相矛盾 <span class="pri p1">P1</span></h2>
+<p class="lead">这一节都是「文案在骗用户」的问题：书名被套成双书名号、右栏同时说「还没打开作品」和「已打开」、状态块长得像按钮所以要专门写一句「这不是按钮」、页头把书名和状态粘在一起。</p>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/07-writer-chapter.jpg" alt="织书台章节阶段：右栏同时写还没打开作品与已打开">
+    <span class="pin" style="left:89%;top:46%">1</span>
+    <span class="pin" style="left:89%;top:58%">2</span>
+    <span class="pin warn" style="left:29%;top:45%">3</span>
+    <span class="pin ok" style="left:60%;top:68%">4</span>
+  </div>
+  <figcaption>
+    <b>图 I · 织书台 · 章节阶段（实机）</b>
+    <ol class="pins">
+      <li><b>「还没打开作品」。</b>右栏「输入来源」写死这句（<code>27-writer.js:1752</code>），不区分「没打开作品 / 没选章节 / 没有大纲」。</li>
+      <li><b>同一屏下面写着「已打开」。</b>「保存状态：已打开 ·《大boss》已打开（第 15 版）」——两句互相矛盾。</li>
+      <li><b>左栏 191px 塞 5000+ 字。</b>「大纲汇总 · 逐章大纲（旧版）」约 14 字/行，读起来像在窄缝里看长文。</li>
+      <li><b>正面例子：供应商 / 模型在首屏。</b>章节阶段的表单把这两个下拉放在可视区内，值得其它阶段照抄。</li>
+    </ol>
+    <div class="src">同一张图右栏还留着「生成进度：拆分章节 · 已完成 · deepseek-v4-pro」——上一轮已完成的任务常驻在说明列顶部。</div>
+  </figcaption>
+</figure>
+
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:150px">问题</th><th style="width:300px">实测文案</th><th style="width:210px">源码</th><th>方案</th></tr>
+  <tr><td>书名双书名号</td><td>作品《《恐怖副本：大BOSS是恋爱脑》作者：姜乐你》已保存。</td><td><code>25-novel.js:1778</code> 直接拼「作品《」+ title +「》」，绕过 <code>bookTitleLabel()</code>（70-73）</td><td>所有拼书名的位置统一走 <code>bookTitleLabel()</code>（含 1778、任务标题、删除确认 3807）</td></tr>
+  <tr><td>页头状态粘连</td><td>《恐怖副本…》作者：姜乐你<b>已保存</b> · 拆章</td><td><code>25-novel.js:1757</code> 把书名与「已保存」直接相连，无分隔符</td><td>与织书台一致：《书名》 · 已保存，或干脆只显示书名</td></tr>
+  <tr><td>页头状态被截断</td><td>…已保存 · 分镜…（阶段名看不全）</td><td><code>.novel-page-state</code> 单行 + 省略号</td><td>页头不再重复阶段名（交给页签），或状态行允许换行</td></tr>
+  <tr><td>自相矛盾</td><td>输入来源：还没打开作品…　／　保存状态：已打开</td><td><code>27-writer.js:1749-1754</code> <code>PLAN_EMPTY_TEXT</code> 四句写死</td><td>按「缺什么」分档：缺作品 / 缺大纲 / 缺章节 / 缺模型 / 缺素材</td></tr>
+  <tr><td>解释界面</td><td>保存状态只是状态信息，不是按钮。</td><td><code>25-novel.js:1889</code></td><td>删掉；状态改成无边框徽标，视觉上就不像按钮</td></tr>
+  <tr><td>按钮判定不一致</td><td>织书台有「打开保存位置」，拆书匠没有</td><td>拆书匠 <code>25-novel.js:1916-1920</code> 要 <code>pywebview</code>；织书台 <code>27-writer.js:2991</code> 只看 <code>can_open_folder</code></td><td>两页共用同一段判定，并明确「浏览器端是否允许打开本机文件夹」</td></tr>
+  <tr><td>模型信息不一致</td><td>右栏「生成进度：deepseek-v4-pro」与「模型：未选择」同屏</td><td>生成进度块常驻 + 阶段模型未选</td><td>生成进度只在运行中显示；已完成后收成一行「上次」</td></tr>
+</table>
+</div>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>状态块像按钮，所以要写一句「这不是按钮」</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-block"><h5>保存状态<small>—</small></h5><p class="wb-note">打开或导入作品后，这里显示保存与读取状态。</p></div>
+            <div class="wb-block"><h5>保存后会怎样</h5><p class="wb-li">手动编辑与 AI 润色的结果都要点「保存」才会成为新的改编稿卡片。</p><p class="wb-li">保存状态只是状态信息，不是按钮。</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">标题 + 右侧状态值 + 一段说明，形态和下面的按钮区一样；用户点过几次没反应之后，界面才补上这句解释。</div>
+  </div>
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>状态是徽标，说明只讲「保存后会怎样」</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-fold"><span class="wb-chip">未打开作品</span><span class="spacer"></span><span class="wb-chip idle">未读取</span></div>
+            <div class="wb-block"><h5>保存后会怎样</h5><p class="wb-li">手动编辑与 AI 润色的结果都要点「保存」才会成为新的改编稿卡片。</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">状态收成一行小徽标（无边框、无底色、无 hover），不再需要解释；空态与工作态用同一行，只是徽标内容不同。</div>
+  </div>
+</div>
+
+<h2><span class="num">6</span>长表单与长列表：分段、定位、按需渲染 <span class="pri p1">P1</span></h2>
+<p class="lead">织书台设定阶段 8 组、底边 y=3269；章节阶段「章节简述」30 行 × 113px = 3430px，每行 3 个控件一次性渲染；拆书匠章节列表 157 行全部渲染（5493px）。都是「一次全铺开」，没有分段和定位。</p>
+
+<figure class="shot">
+  <div class="shot-img">
+    <img src="assets/2026-12-05-workbench/06-writer-setup.jpg" alt="织书台设定阶段实机截图">
+    <span class="pin warn" style="left:89%;top:30%">1</span>
+    <span class="pin" style="left:89%;top:62%">2</span>
+    <span class="pin" style="left:49%;top:90%">3</span>
+    <span class="pin warn" style="left:89%;top:96%">4</span>
+    <span class="pin warn" style="left:30%;top:60%">5</span>
+  </div>
+  <figcaption>
+    <b>图 J · 织书台 · 设定阶段（实机）</b>
+    <ol class="pins">
+      <li><b>已完成的生成进度常驻。</b>「生成进度：拆分章节 · 已完成 · deepseek-v4-pro」占着右栏顶部。</li>
+      <li><b>同屏又写「模型：未选择」。</b>两处模型信息互相打架。</li>
+      <li><b>报错 toast 再次压住底部。</b>和图 F 同一条「模型目录读取失败」。</li>
+      <li><b>路径折行。</b>「D:\naiba-chat\data\studio\wr / er」。</li>
+      <li><b>设定版本 11 条平铺。</b>左栏「设定版本」把 v11…v6 全部列出来，没有折叠也没有「只看当前」。</li>
+    </ol>
+    <div class="src">中栏首屏只到「故事创意」组的三个输入框；后面还有参考作品 120px、基本设定 862px、标签 312px、写作风格 114px、角色 341px、世界观 193px、生成整套设定 562px。</div>
+  </figcaption>
+</figure>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>设定阶段：8 组一路铺到 y=3269</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-group"><h6>故事创意<span class="spacer"></span><span class="wb-mark">490px</span></h6><div class="wb-ctl">一句话创意</div><div class="wb-ctl">雷区（负面提示词）</div><div class="wb-ctl">参考气质</div></div>
+            <div class="wb-group"><h6>参考作品<span class="spacer"></span><span class="wb-mark">120px</span></h6><p class="wb-note">还没有参考作品。</p></div>
+            <div class="wb-group"><h6>基本设定<span class="spacer"></span><span class="wb-mark">862px</span></h6><div class="wb-ctl">书名</div><div class="wb-ctl">基调</div><p class="wb-note">题材 20+ 个胶囊…</p></div>
+            <div class="wb-group wb-cut" data-cut="▼ 后面还有 标签 312 / 写作风格 114 / 角色 341 / 世界观 193 / 生成整套设定 562" style="padding-bottom:26px"><h6>标签<span class="spacer"></span><span class="wb-mark">312px</span></h6><p class="wb-note">24+ 个平铺胶囊，无分组</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">主操作的参数（供应商 / 模型）在最后一组，y=2707 之后；用户要滚 2.5k px 才能选模型。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>组导航 + 折叠 + 必填项置顶</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-anchors"><span aria-current="true">生成前先补齐</span><span>故事创意</span><span>基本设定</span><span>标签</span><span>写作风格</span><span>角色</span><span>世界观</span><span>参考作品</span></div>
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-group" style="border-color:color-mix(in srgb,var(--warning) 45%,var(--line))"><h6>生成前先补齐<span class="spacer"></span><span class="wb-chip wait">1 项</span></h6>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div class="wb-field">供应商<div class="wb-ctl sel">mimo</div></div>
+                <div class="wb-field">模型<div class="wb-ctl sel">选择模型</div></div>
+              </div>
+            </div>
+            <div class="wb-group"><h6>故事创意<span class="spacer"></span><span class="wb-btn tiny">收起</span></h6><div class="wb-ctl">一句话创意</div><div class="wb-ctl">雷区（负面提示词）</div></div>
+            <div class="wb-group"><h6>基本设定<span class="spacer"></span><span class="wb-btn tiny">展开</span></h6><p class="wb-note">书名 · 基调 · 题材（20+ 胶囊按「男生类 / 女生类」分组）</p></div>
+            <div class="wb-group"><h6>标签<span class="spacer"></span><span class="wb-btn tiny">展开</span></h6><p class="wb-note">已选 5 / 20 · 搜索框</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">顶部组导航点哪跳哪；默认只展开「生成前先补齐」和「故事创意」，其余折叠成一行摘要。标签与题材胶囊按分类分组。左栏「设定版本」只显示当前版本 + 「历史 11 个」。</div>
+  </div>
+</div>
+
+<h3>列表类</h3>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:160px">位置</th><th style="width:230px">实测规模</th><th>方案</th></tr>
+  <tr><td>织书台 · 章节简述</td><td>30 行 × 113px = 3430px，每行 1 按钮 + 1 输入 + 1 文本域</td><td>每行只显示「第 N 章 + 标题 + 字数」，点开再编辑；或虚拟列表（只渲染可视 8–10 行）</td></tr>
+  <tr><td>织书台 · 逐章大纲（旧版）</td><td>只读块 1625px，与当前编辑区混排</td><td>默认折叠成一行「逐章大纲（旧版）· 30 章 · 升级为文字大纲」，展开在浮层里看</td></tr>
+  <tr><td>织书台 · 左栏汇总</td><td>设定汇总 / 大纲汇总把 5000+ 字放进 191px 列（≈14 字/行）</td><td>改成可展开的浮层或抽屉，默认只显示标题与前 3 行</td></tr>
+  <tr><td>拆书匠 · 章节列表</td><td>157 行全部渲染，5493px；0 章时筛选框仍显示</td><td>虚拟滚动（可视 398px ≈ 12 行）；保留筛选框；0 章时隐藏筛选框并给空态</td></tr>
+  <tr><td>拆书匠 · 稿件正文</td><td>441×317 的 <code>pre</code>，scrollHeight 3893，外层也滚动</td><td>见第 7 节</td></tr>
+</table>
+</div>
+
+<h2><span class="num">7</span>阅读区：正文给宽度，去掉嵌套滚动 <span class="pri p1">P1</span></h2>
+<p class="lead">拆书匠拆章阶段的原文放在 441×317 的 <code>pre</code> 里（内容高 3893px），外层 <code>#novelEditorFields</code> 自己也滚动（863 / 541）——两层嵌套滚动，14px / 23.8px 行高、约 31 字/行（见图 C 标注 4）。</p>
+
+<div class="compare">
+  <div>
+    <div class="col-label"><span class="badge b-bad">现状</span>441px 宽、31 字/行、两层滚动</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols two">
+          <div class="wb-panel">
+            <div class="wb-group"><h6>稿件与任务<span class="spacer"></span><span class="wb-chip">原文 · 3386 字</span></h6>
+              <div style="display:flex;gap:5px"><span class="wb-btn tiny">编辑</span><span class="wb-btn tiny">AI 润色</span><span class="wb-btn tiny">用于后续生成</span></div>
+              <div class="wb-pre">　　TAG：悬疑脑洞,穿越,灵异,直播
+　　【悬疑鬼怪副本世界×双洁×又乖又粘人
+NPC大BOSS男友×甜宠】
+　　下定决心要分手重新生活的秦西西…
+　　江归：“呜呜呜，媳妇儿，我错了…”</div>
+              <span class="wb-mark">▲ 内层滚动 3893px / 外层 863px</span>
+            </div>
+            <div class="wb-group"><h6>改编稿 1<span class="spacer"></span><span class="wb-chip">y=857，折叠线以下</span></h6></div>
+          </div>
+          <div class="wb-panel">
+            <div class="wb-phead"><b>本次生成说明</b><small>拆章</small></div>
+            <div class="wb-block"><h5>这次会做什么</h5><p class="wb-li">原文只读…</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">正文和「说明」并排，中间还夹着两层滚动条；第二份稿件卡片在折叠线以下，要先滚外层再滚内层。</div>
+  </div>
+
+  <div>
+    <div class="col-label"><span class="badge b-good">方案</span>阅读态：加宽、单滚动、60 字/行</div>
+    <div class="stage">
+      <div class="wb">
+        <div class="wb-cols one">
+          <div class="wb-panel">
+            <div class="wb-fold"><b>第 1 章 恐怖副本：冷静离婚</b><span class="wb-chip">原文 · 3386 字</span><span class="wb-chip ok">默认素材</span><span class="spacer"></span><span class="wb-btn tiny">编辑</span><span class="wb-btn tiny">AI 润色</span><span class="wb-btn tiny">加宽阅读</span></div>
+            <div class="wb-pre" style="max-height:132px;font-size:11px;line-height:1.9">　　TAG：悬疑脑洞,穿越,灵异,直播
+　　【悬疑鬼怪副本世界×双洁×又乖又粘人NPC大BOSS男友×甜宠】
+　　下定决心要分手重新生活的秦西西，在分手消息刚发的下一秒，莫名其妙进入了一个恐怖副本世界《冷静离婚》。怎么回事？为什么恐怖的鬼怪NPC在讨好她？在众玩家惊恐万分的注视下，她扒拉开抱着她大腿委屈哭泣的江归。</div>
+            <div class="wb-fold" style="background:transparent"><span class="wb-note">单一滚动容器 · 每行 60 字左右 · 稿件之间用顶部切换而不是上下堆叠</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="caption">「加宽阅读」把右栏收起、中栏占满；稿件用顶部切换（原文 / 改编稿 1 / …）而不是纵向堆叠，页面只剩一个滚动容器。织书台左栏的「设定汇总 / 大纲汇总」同样改成可展开的浮层。</div>
+  </div>
+</div>
+
+<h2><span class="num">8</span>细节清单 <span class="pri p2">P2</span></h2>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:150px">项</th><th style="width:290px">实测</th><th>方案</th></tr>
+  <tr><td>点击目标</td><td>阶段页签 46×32、菜单项 162×32、章节行 181×32、<code>.control-button.tiny</code> 基础 24px（<code>styles.css:3728</code>）</td><td>宽屏也统一到 ≥ 36px（触屏 ≥ 44px）；窄屏已抬到 40px（<code>8866</code> / <code>8873</code>）</td></tr>
+  <tr><td>重复信息</td><td>页头「未打开作品 · 拆章」+ 页签「拆章」+ 右栏「拆章」；左栏「共 157 章」与统计「157 章节」；章节行「第1章」与序号「01」</td><td>页头只留作品名 + 保存状态；左栏只留一处章节总数；章节行去掉重复序号</td></tr>
+  <tr><td>阶段条留白</td><td>5 个页签占 240px，整条 976px，右侧约 700px 全空（图 C 标注 2）</td><td>阶段条按内容宽度收缩，右侧让给「当前阶段说明」或直接留白收窄</td></tr>
+  <tr><td>字号层级</td><td>页头 20px、面板头 13px、注释 12px（行高 19.2px）、正文 13px；<code>.novel-block-title small</code> 基础 9.5px（<code>6673</code>）</td><td>右栏正文 13–14px；注释保持 12px 但提高对比；标题与注释之间拉开 2px 以上</td></tr>
+  <tr><td>原生下拉</td><td>供应商 17 项、写作风格 35 项，均为原生 <code>select</code>，无搜索 / 分组 / 最近使用</td><td>可搜索分组选择器，或至少用 <code>optgroup</code> 分组 + 置顶「最近使用」</td></tr>
+  <tr><td>侧栏空白</td><td>工作台导航块 185px，侧栏可用 611px，下方约 426px 空白</td><td>补「当前作品」卡片或「最近任务」列表</td></tr>
+  <tr><td>资源监控</td><td>RAM/VRAM 胶囊 155×36 固定在页头中部，空态下比主操作更显眼</td><td>空态隐藏；工作态降为图标 + 悬浮详情</td></tr>
+  <tr><td>报错提示位置</td><td>长文案 toast 盖住表单底部与操作栏（图 F、图 J），切页后重复弹出</td><td>收成一行、可关闭、位于操作栏上方；同一错误不重复弹</td></tr>
+  <tr><td>路径折行</td><td>248px 框里「…studio\writ / er」从单词中间断开</td><td>整段不折行 + 横向滚动，或省略号 + 悬浮显示全路径</td></tr>
+  <tr><td>断点脆弱</td><td><code>wide ≥ 1000</code>（<code>22a-workbench-ui.js:7-14</code>）；1280 窗口下页面正好 1008px，再窄 9px 掉到 medium</td><td>阈值下调到常见笔记本宽度之下；补按高度的降级（压缩页头、右栏改抽屉）</td></tr>
+  <tr><td>失效声明</td><td><code>.novel-action-bar</code> 的 <code>position: sticky</code>（<code>styles.css:6601</code>）当前没有滚动祖先，不生效，与注释描述不符</td><td>清理声明与注释，或把操作栏真正放进滚动容器</td></tr>
+</table>
+</div>
+
+<h2><span class="num">9</span>落地清单</h2>
+<div class="tbl-wrap">
+<table>
+  <tr><th style="width:56px">序</th><th style="width:250px">改什么</th><th style="width:270px">主要文件</th><th>后端</th></tr>
+  <tr><td>P0</td><td>空态主行动：页头主按钮 + 左栏 / 中栏空态卡按钮 + 右栏三步引导；路径块折叠成一行</td><td><code>index.html</code>（页头、右栏结构）+ <code>25-novel.js</code> / <code>27-writer.js</code>（空态渲染、<code>renderLocation</code>）+ <code>styles.css</code></td><td>不需要</td></tr>
+  <tr><td>P0</td><td>右栏两页统一：状态徽标吸顶、这次会做什么「结论 + 展开」、去掉 <code>#novelLocationBlock</code> 的 <code>margin-top:auto</code>、路径不折行</td><td><code>styles.css:6664-6670</code>、<code>7248</code>、<code>11526-11539</code>；<code>25-novel.js:1741-1935</code>；<code>27-writer.js</code> 右栏渲染</td><td>不需要</td></tr>
+  <tr><td>P0</td><td>阶段表单：必填项置顶、操作栏缺失项清单、主按钮旁原因、无模型时禁用</td><td><code>25-novel.js</code>（阶段面板渲染、按钮禁用逻辑）、<code>27-writer.js</code>（同）+ <code>styles.css:8846-8856</code></td><td>不需要（<code>can_open_folder</code> 等接口不变）</td></tr>
+  <tr><td>P1</td><td>阶段条：序号 + 状态点 + 不可用禁用；空态非首个阶段显示引导卡；阶段名统一映射</td><td><code>index.html:1190-1194</code>、<code>1610-1613</code>；<code>25-novel.js:217-242</code>、<code>315-318</code>；<code>styles.css:8827-8830</code></td><td>不需要</td></tr>
+  <tr><td>P1</td><td>文案修正：书名双括号、页头状态分隔与截断、右栏分档空态文案、删除「这不是按钮」、「打开保存位置」两页统一判定</td><td><code>25-novel.js:70-73</code>、<code>1757-1758</code>、<code>1778</code>、<code>1885-1890</code>、<code>1916-1920</code>；<code>27-writer.js:1749-1754</code>、<code>2974-2991</code></td><td>不需要</td></tr>
+  <tr><td>P1</td><td>长表单 / 长列表：组导航 + 折叠、章节简述按需展开、章节列表虚拟滚动、只读旧版内容折叠、左栏汇总改浮层</td><td><code>27-writer.js</code>（设定 / 章节面板渲染）、<code>25-novel.js</code>（章节列表渲染）+ <code>styles.css</code></td><td>不需要</td></tr>
+  <tr><td>P1</td><td>阅读区：正文加宽态、单一滚动容器、稿件顶部切换</td><td><code>25-novel.js</code>（稿件卡）+ <code>styles.css</code>（<code>.novel-manuscript-body</code>、<code>#novelEditorFields</code>）</td><td>不需要</td></tr>
+  <tr><td>P2</td><td>细节：点击目标、重复信息、阶段条留白、字号、下拉分组、侧栏上下文、资源监控、报错提示位置、断点与矮窗口降级</td><td><code>styles.css</code> + <code>22a-workbench-ui.js:7-14</code></td><td>不需要</td></tr>
+</table>
+</div>
+
+<h2><span class="num">10</span>没验证的假设</h2>
+<p class="lead">下面几条是读代码或按 1280×720 推出来的，动手前建议在真机过一遍。</p>
+<ul>
+  <li><b>medium / narrow 两档的实际观感。</b>本方案只读了 CSS（<code>styles.css:8858-8874</code> 与 6723-6775 / 7782-7840 两套媒体查询叠加），没在实机渲染；「右栏改抽屉」「底部三段式切换」在窄屏下是否够用需要真机确认。</li>
+  <li><b>矮窗口的降级方案。</b>全文件没有按高度的媒体查询，方案里提的「压缩页头、右栏改抽屉」是新增能力，1080p 以下窗口的实际收益没测过。</li>
+  <li><b>暗色主题与其它皮肤。</b>截图与实测都在浅色 + skin 17_qwen 下；毛玻璃面板（<code>11526-11539</code>）在暗色下的对比度没核。</li>
+  <li><b>「打开保存位置」该不该在浏览器端出现。</b>这是产品决策：织书台现在允许、拆书匠不允许。统一成哪种需要你定。</li>
+  <li><b>冻结版与隔离实例的界面差异。</b>你提醒过两者可能不同；本方案全部基于源码版（<code>start.bat</code>），冻结版是否同样适用没验证。</li>
+  <li><b>截图里的报错（模型目录读取失败）。</b>本地 18200 端口的模型服务没起导致，属环境问题；本方案只改「报错提示不遮挡操作区」，不涉及接口本身。</li>
+  <li><b>空态整页截图。</b>浏览器 profile 记住了上次打开的作品，这次没拿到「未打开作品」的整页实机图；空态右栏用你提供的两张裁剪（图 A / 图 B），空态整页结构用 CSS 复刻。</li>
+</ul>
+
+<footer>
+  方案基于 2026-12-05 源码版（<code>start.bat</code> · 127.0.0.1:8794）在 1280×720 下的实测与实机截图（原始 1600×900，已缩到 1280 宽），以及你提供的两张右栏截图（621×1106 / 620×1086）。
+  图片保存在 <code>docs/design/assets/2026-12-05-workbench/</code>；逐条证据、实测数据表与完整源码行号索引另见 <code>docs/plans/2026-12-05-工作台拆书匠织书台-前端优化报告.html</code>，本方案只谈界面与落地顺序。
+</footer>
+
+</div>
+</body>
+</html>

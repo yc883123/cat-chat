@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>协作对话 · 并发 / 流水线 · 界面草图 · 2026-12-05</title>
+<style>
+/* 产品明暗两套 token（取自 public/styles.css），草图与真机同色 */
+:root{
+  color-scheme:light;
+  --bg:#F8F9FC; --surface:#FFFFFF; --surface-2:#F1F2F7; --surface-inset:#F8F9FC;
+  --line:#E6E8F0; --line-strong:#D2D6E3; --text:#2A2E40; --muted:#7A8099;
+  --accent:#7C5CFF; --accent-solid:#6D5AE6; --accent-soft:#EDECFF; --user-bubble:#EDECFF;
+  --accent-ink:#6D5AE6; --success-ink:#0F8F80; --warning-ink:#B8730A; --danger-ink:#C53D39;
+  --success:#12A594; --success-soft:#DCF4F0; --warning:#E8930C; --warning-soft:#FCF0E0; --danger:#DC4A46; --danger-soft:#FCE8E7;
+  --shadow-2:0 4px 12px rgba(30,33,56,.08), 0 2px 4px rgba(30,33,56,.04);
+  --shadow-3:0 12px 32px rgba(30,33,56,.12), 0 4px 8px rgba(30,33,56,.06);
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#111522; --surface:#171a24; --surface-2:#1d2130; --surface-inset:#121620;
+  --line:#2b3143; --line-strong:#3d455c; --text:#e3e7ef; --muted:#8d96ad;
+  --accent:#7C5CFF; --accent-solid:#6D5AE6; --accent-soft:color-mix(in srgb,var(--accent) 28%,var(--surface)); --user-bubble:#2b2848;
+  --accent-ink:#b9a8ff; --success-ink:#5fd3c0; --warning-ink:#f3b55a; --danger-ink:#ff9a96;
+  --success-soft:#163c3b; --warning-soft:#46351a; --danger-soft:#452322;
+  --shadow-2:0 6px 20px rgba(0,0,0,.45); --shadow-3:0 12px 32px rgba(0,0,0,.55);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14.5px/1.7 "Inter","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+
+/* 页面外壳 */
+.wrap{max-width:1180px;margin:0 auto;padding:34px 22px 90px}
+.doc-head{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:22px}
+h1{font-size:24px;line-height:1.35;margin:0 0 8px}
+.sub{color:var(--muted);font-size:14px}
+.sub b{color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.chip{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--muted)}
+.chip.warn{color:var(--warning-ink);border-color:color-mix(in srgb,var(--warning) 40%,var(--line))}
+.tool{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.tbtn{background:var(--surface);border:1px solid var(--line-strong);border-radius:999px;padding:3px 12px;font-size:12px;color:var(--text)}
+.tbtn[aria-pressed="true"]{background:var(--accent-soft);border-color:transparent;color:var(--accent-ink);font-weight:600}
+h2{font-size:18px;margin:44px 0 8px;display:flex;align-items:center;gap:10px}
+h2 .num{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--accent-soft);color:var(--accent-ink);font-size:12.5px;font-weight:700;flex:none}
+.lead{color:var(--muted);margin:0 0 14px}
+.lead b{color:var(--text)}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:5px 0}
+.caption{color:var(--muted);font-size:12.5px;margin:10px 2px 0}
+.caption b{color:var(--text)}
+.note{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 10px 10px 10px;background:var(--surface);padding:12px 15px;margin:16px 0;font-size:13.5px}
+
+/* 场景条 */
+.scnbar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.scnbtn{border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);border-radius:10px;padding:6px 11px;font-size:12.5px;display:flex;align-items:center;gap:7px}
+.scnbtn b{color:var(--text);font-weight:600}
+.scnbtn i{font-style:normal;display:inline-grid;place-items:center;width:18px;height:18px;border-radius:6px;background:var(--surface-2);font-size:11px;font-weight:700;flex:none}
+.scnbtn[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.scnbtn[aria-pressed="true"] i{background:var(--accent-solid);color:#fff}
+.scndesc{font-size:14px;margin-bottom:10px;color:var(--text)}
+.demo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px dashed var(--line-strong);border-radius:10px;background:var(--surface-inset);font-size:12px;color:var(--muted)}
+.demo b{color:var(--text)}
+.dbtn{border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;padding:3px 10px;font-size:12px;color:var(--text)}
+.dbtn:hover{background:var(--surface-2)}
+
+/* 应用骨架 */
+.vp{position:relative}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 340px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg);height:760px;position:relative}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.side{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-height:0;min-width:0}
+#overlay{position:absolute;inset:0;pointer-events:none}
+.gap{flex:1;min-width:0}
+.btn{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--text);padding:4px 11px;font-size:12px;white-space:nowrap}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff;font-weight:600}
+.btn.danger{color:var(--danger-ink);border-color:color-mix(in srgb,var(--danger) 55%,var(--line))}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.btn.sm{padding:2px 9px;font-size:11.5px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.link{border:0;background:transparent;color:var(--accent-ink);padding:0;font-size:12px;white-space:nowrap}
+.link:hover{text-decoration:underline}
+.link.bad{color:var(--danger-ink)}
+.av{width:28px;height:28px;flex:none;border-radius:8px;color:#fff;display:inline-grid;place-items:center;font-weight:700;font-size:12px;position:relative}
+.av.sm{width:20px;height:20px;font-size:10.5px;border-radius:6px}
+.av.lg{width:32px;height:32px;font-size:13px;border-radius:9px}
+.c0{background:var(--muted)}.c1{background:#277aae}.c2{background:#387b68}.c3{background:#92612e}.c4{background:#785080}
+.ring{position:absolute;right:-3px;bottom:-3px;width:9px;height:9px;border-radius:50%;border:1.5px solid var(--surface);background:var(--line-strong)}
+.ring.run{background:var(--success)}.ring.you,.ring.wait{background:var(--warning)}.ring.fail{background:var(--danger)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:var(--line-strong)}
+.dot.run{background:var(--success);animation:pulse 1.6s infinite}
+.dot.wait,.dot.you{background:var(--warning)}
+.dot.fail{background:var(--danger)}
+.dot.done{background:var(--success)}
+@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(18,165,148,0)}100%{box-shadow:0 0 0 0 rgba(18,165,148,0)}}
+.only{font-size:12px;color:var(--muted)}
+.only.bad{color:var(--danger-ink)}
+.only.warn{color:var(--warning-ink)}
+
+/* 头部：一行 */
+.chead{position:relative;z-index:3;display:flex;align-items:center;gap:9px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+.chead .title{margin:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pill{flex:none;display:inline-flex;align-items:center;gap:6px;padding:2px 11px;border-radius:30px;font-size:12px;line-height:1.7;background:var(--surface-2);color:var(--muted);border:0;white-space:nowrap}
+.pill[data-tone="run"]{background:var(--success-soft);color:var(--success-ink)}
+.pill[data-tone="you"]{background:var(--warning-soft);color:var(--warning-ink)}
+.pill[data-tone="fail"]{background:var(--danger-soft);color:var(--danger-ink)}
+.sw{display:flex;align-items:center;gap:6px;flex:none}
+.sw .grp{font-size:11.5px;border:1px solid var(--line-strong);border-radius:999px;padding:2px 10px;color:var(--muted);background:var(--surface)}
+.sw .grp[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-ink);border-color:transparent}
+.avbtn{border:0;background:transparent;padding:0;position:relative;display:inline-flex;border-radius:9px}
+.avbtn[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:2px}
+.pop{position:relative;display:inline-flex;flex:none}
+.menu{position:absolute;right:0;top:calc(100% + 6px);z-index:8;width:210px;padding:5px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-3);font-size:12.5px}
+.mi{display:block;width:100%;text-align:left;padding:7px 10px;border:0;border-radius:7px;background:transparent}
+.mi:hover{background:var(--surface-2)}
+
+/* 消息流 */
+.log{flex:1;min-height:0;overflow:auto;padding:16px 14px;display:flex;flex-direction:column;gap:12px}
+.log>*,.mlog>*,.loginner>*{flex:none}
+.loginner{max-width:820px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.compose>.crow,.compose>.hint,.compose>.inputbox,.compose>.ijbar{max-width:820px;margin-left:auto;margin-right:auto}
+.msg{display:flex;gap:9px;align-items:flex-start;min-width:0}
+.msg.me{flex-direction:row-reverse}
+.bub{min-width:0;max-width:min(84%,540px);border:1px solid var(--line);border-radius:4px 14px 14px 14px;background:var(--surface);padding:8px 12px;line-height:1.65;overflow-wrap:anywhere}
+.msg.me .bub{background:var(--user-bubble);border-color:transparent;border-radius:14px 4px 14px 14px}
+.who{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.who b{color:var(--text);font-size:12.5px}
+.who time{margin-left:auto}
+.sys{align-self:center;font-size:12px;color:var(--muted);text-align:center;max-width:92%;line-height:1.6}
+.thing{border:1px solid var(--line);border-radius:14px;background:var(--surface);max-width:min(92%,560px);padding:10px 12px}
+.thing .meta{font-size:12px;color:var(--muted);margin-bottom:5px}
+.thing .say{font-size:14px;line-height:1.75}
+.thing .say b{font-weight:600}
+.thing .say .dot{margin:0 5px 0 0;vertical-align:1px}
+.thing .plan{font-size:13px;line-height:1.75;margin-bottom:2px}
+.tag{display:inline-block;margin-right:7px;font-size:11.5px;font-weight:600;color:var(--muted);border:1px solid var(--line-strong);border-radius:5px;padding:0 5px;line-height:1.6;vertical-align:1px}
+.bar{height:6px;border-radius:6px;background:var(--surface-2);overflow:hidden;display:flex;margin:8px 0 6px}
+.bar i{display:block;height:100%}
+.bar .b-done{background:var(--success)}
+.bar .b-run{background:color-mix(in srgb,var(--success) 40%,var(--surface))}
+.bar .b-fail{background:var(--danger)}
+.bar .b-cancel{background:var(--line-strong)}
+.thing .foot{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.relay{margin:2px 0 2px}
+.rrow{display:grid;grid-template-columns:22px 3.2em minmax(0,1fr) auto;align-items:center;column-gap:9px;padding:4px 0;font-size:13px}
+.rk{width:18px;height:18px;border-radius:5px;background:var(--surface-2);color:var(--muted);display:grid;place-items:center;font-size:10.5px;font-weight:700}
+.rrow b{font-weight:600;white-space:nowrap}
+.rw{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rs{color:var(--muted);font-size:12.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.live{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);min-width:0}
+.live b{color:var(--text);font-weight:600;white-space:nowrap}
+.live .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.live .el{font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ask{border:1px solid color-mix(in srgb,var(--warning) 45%,var(--line));border-radius:14px;background:var(--surface);max-width:min(92%,560px);padding:10px 12px}
+.ask h6{margin:0 0 3px;font-size:13.5px;font-weight:600}
+.ask .sub{font-size:12px;color:var(--muted);line-height:1.6}
+.ask .acts{display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap}
+.ask[data-st="expired"]{opacity:.7}
+.ask .done{font-size:12px;color:var(--muted)}
+
+/* 发送区 */
+.compose{flex:none;border-top:1px solid var(--line);background:var(--surface);padding:9px 12px 11px;position:relative}
+.crow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px}
+.tochip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-strong);border-radius:999px;background:var(--surface);padding:2px 8px 2px 3px;color:var(--text);font-size:12px}
+.tochip i{font-style:normal;color:var(--muted)}
+.tochip.add{border-style:dashed;color:var(--muted);padding:2px 9px}
+.tochip.pipe{padding:2px 10px;background:var(--accent-soft);border-color:transparent;color:var(--accent-ink)}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:9px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:transparent;padding:4px 11px;font-size:12px;color:var(--muted);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.seg button + button{border-left:1px solid var(--line)}
+.hint{font-size:12px;color:var(--muted);margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hint.warn{color:var(--warning-ink)}
+.ijbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px}
+.ijchip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-strong);border-radius:999px;background:var(--surface);padding:3px 10px 3px 6px;color:var(--text);font-size:12px}
+.chk{width:15px;height:15px;flex:none;border-radius:5px;border:1.5px solid var(--line-strong);display:inline-grid;place-items:center;font-size:10px;line-height:1;color:transparent;background:var(--surface)}
+.chk[data-on="1"]{background:var(--accent-solid);border-color:var(--accent-solid);color:#fff}
+.inputbox{border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);padding:8px 10px}
+.inputbox textarea{width:100%;border:0;outline:0;resize:none;background:transparent;font-size:14px;line-height:1.6;color:var(--text);display:block}
+.iacts{display:flex;align-items:center;gap:8px;margin-top:6px}
+.picker{position:absolute;left:12px;bottom:calc(100% - 4px);z-index:8;width:min(280px,calc(100% - 24px));border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);box-shadow:var(--shadow-3);padding:6px;font-size:12.5px}
+.picker h5{margin:4px 8px 5px;font-size:11.5px;color:var(--muted);font-weight:600}
+.picker button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;border-radius:8px;background:transparent;padding:6px 8px}
+.picker button:hover{background:var(--surface-2)}
+.picker .pk{margin-left:auto;color:var(--muted);font-size:11px}
+
+/* 右栏：进行中的事 */
+.panel-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex:none;font-size:13.5px}
+.panel-body{flex:1;min-height:0;overflow:auto;padding:10px 12px;font-size:12.5px}
+.pitem{border:1px solid var(--line);border-radius:12px;padding:9px 11px;margin-bottom:8px}
+.pitem .meta{font-size:11.5px;color:var(--muted)}
+.pitem .plan{font-size:12px;line-height:1.7;color:var(--muted);margin-top:3px}
+.pitem .say{font-size:13px;line-height:1.7;margin-top:2px}
+.pitem .say b{font-weight:600}
+.pitem .foot{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:11.5px;color:var(--muted);flex-wrap:wrap}
+.grp{margin-top:6px}
+.grp summary{cursor:pointer;font-size:12px;color:var(--muted);padding:3px 0;display:flex;align-items:center;gap:6px}
+.iline{display:flex;align-items:center;gap:7px;width:100%;text-align:left;border:0;background:transparent;padding:5px 4px 5px 16px;border-radius:7px;font-size:12.5px}
+.iline:hover{background:var(--surface-2)}
+.iline .iw{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.iline .im{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.iline .is{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.empty{color:var(--muted);font-size:12.5px;padding:18px 4px;text-align:center}
+.filelist{margin:0;padding:0;list-style:none}
+.filelist li{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12.5px}
+.filelist .fn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.filelist .fm{color:var(--muted);font-size:11.5px;white-space:nowrap}
+
+/* 详情 */
+.detail{display:flex;flex-direction:column;height:100%;min-height:0}
+.dhead{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex:none}
+.dhead b{font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.dbody{flex:1;min-height:0;overflow:auto;padding:14px 12px;font-size:13px}
+.dsec{margin-bottom:14px}
+.dsec h6{margin:0 0 4px;font-size:11.5px;color:var(--muted);font-weight:600}
+.dsec p{margin:0;line-height:1.7}
+.dacts{display:flex;gap:8px;flex-wrap:wrap;padding:9px 12px;border-top:1px solid var(--line);background:var(--surface);flex:none}
+
+/* 弹层 */
+.mask{position:absolute;inset:0;z-index:9;background:rgba(8,10,18,.5);display:grid;place-items:center;padding:14px;pointer-events:auto}
+.dlg{width:min(420px,100%);max-height:100%;overflow:auto;border:1px solid var(--line-strong);border-radius:16px;background:var(--surface);box-shadow:var(--shadow-3);padding:16px 18px}
+.dlg.wide{width:min(520px,100%)}
+.dlg h5{margin:0 0 6px;font-size:15px}
+.dlg p{margin:6px 0;font-size:13px;color:var(--muted);line-height:1.7}
+.dlg-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap}
+.dlg-row{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin:8px 0;flex-wrap:wrap}
+.dlg-row select,.dlg-row input{flex:1;min-width:0;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:5px 8px;font-size:12.5px}
+.stepper{display:inline-flex;align-items:center;gap:6px}
+.stepper b{min-width:2em;text-align:center;font-variant-numeric:tabular-nums;color:var(--text)}
+.stage-row{display:grid;grid-template-columns:22px 110px minmax(0,1fr) auto;gap:6px;align-items:center;margin:6px 0;font-size:12px}
+.stage-row select,.stage-row input{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);padding:5px 8px;font-size:12px;min-width:0;width:100%}
+.stage-row .sk{width:22px;height:22px;border-radius:6px;background:var(--surface-2);display:grid;place-items:center;font-size:11px;font-weight:700}
+.pipe-item{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:12.5px;flex-wrap:wrap}
+.pipe-item[aria-current="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.pipe-item small{color:var(--muted);font-size:11.5px}
+
+/* 成员页 */
+.mview{display:flex;flex-direction:column;flex:1;min-height:0}
+.mstrip{display:flex;align-items:center;gap:9px;padding:9px 12px;border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+.mn{min-width:0}
+.mn b{display:block;font-size:13.5px}
+.mn small{display:block;color:var(--muted);font-size:11.5px}
+.mnow{padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface-inset);font-size:12.5px;color:var(--muted);line-height:1.7}
+.mnow b{color:var(--text)}
+.mlog{flex:1;min-height:0;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.toast{position:absolute;left:50%;bottom:104px;transform:translateX(-50%);z-index:12;max-width:86%;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-3);padding:7px 12px;font-size:12.5px}
+.mobonly{display:none}
+
+/* 手机 375 */
+.vp[data-vp="mobile"]{display:grid;place-items:start center}
+.vp[data-vp="mobile"] .app{width:375px;height:760px;grid-template-columns:minmax(0,1fr);border-radius:28px;border:8px solid #0b0e17;box-shadow:var(--shadow-3)}
+.vp[data-vp="mobile"] .side{position:absolute;left:0;right:0;bottom:0;height:82%;z-index:6;border-left:0;border-top:1px solid var(--line-strong);border-radius:16px 16px 0 0;box-shadow:var(--shadow-3);visibility:hidden}
+.vp[data-vp="mobile"] .side.open{visibility:visible}
+.vp[data-vp="mobile"] .mobonly{display:inline-flex}
+.vp[data-vp="mobile"] .chead .btn[data-act="pauseDlg"]{display:none}
+.vp[data-vp="mobile"] .mask{place-items:end center;padding:0}
+.vp[data-vp="mobile"] .dlg{width:100%;max-width:none;border-radius:16px 16px 0 0;max-height:90%}
+.vp[data-vp="mobile"] .bub,.vp[data-vp="mobile"] .thing,.vp[data-vp="mobile"] .ask{max-width:100%}
+.vp[data-vp="mobile"] .stage-row{grid-template-columns:22px 92px minmax(0,1fr) auto}
+.app{grid-template-columns:minmax(0,1fr)}
+.app.open{grid-template-columns:minmax(0,1fr) 340px}
+.side{display:none}
+.app.open .side{display:flex}
+.vp[data-vp="mobile"] .app.open{grid-template-columns:minmax(0,1fr)}
+.vp[data-vp="mobile"] .side{display:flex}
+.vp[data-vp="mobile"] .app.open .side{visibility:visible}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="doc-head">
+  <h1>协作对话 · 并发 / 流水线 · 界面草图</h1>
+  <div class="sub">这是给你看界面长什么样的，<b>不是产品</b>：数据是假的，没接后端，产品代码一行没动。要加的是两件事——<b>并发</b>（互不依赖的活同时开工）和<b>流水线</b>（A 做完交给 B，自己接着做下一件）。</div>
+  <div class="chips">
+    <span class="chip warn">示例数据 · 未接后端</span>
+    <span class="chip">未改产品代码</span>
+    <span class="chip">9 个例子</span>
+    <span class="tool">
+      <button type="button" class="tbtn" data-act="vp" data-id="desktop" aria-pressed="true">桌面</button>
+      <button type="button" class="tbtn" data-act="vp" data-id="mobile" aria-pressed="false">手机 375</button>
+      <button type="button" class="tbtn" data-act="theme" id="themeBtn">浅色</button>
+    </span>
+  </div>
+</header>
+
+<h2><span class="num">1</span>界面草图</h2>
+<p class="lead">点下面的例子切换。每个例子只讲一件事；<b>虚线框里的按钮是演示用的</b>，用来推进假数据，不属于产品界面。界面里能点的地方都能点：成员头像、事情卡、「看看安排」、确认卡上的按钮。</p>
+<div class="scnbar" id="scnBar"></div>
+<div class="scndesc" id="scnDesc"></div>
+<div class="demo" id="demoBar"></div>
+<div class="vp" id="vp" data-vp="desktop">
+  <div class="app" id="app">
+    <div class="main" id="main"></div>
+    <aside class="side" id="side"></aside>
+    <div id="overlay"></div>
+    <div class="toast" id="toast" hidden></div>
+  </div>
+</div>
+<div class="caption" id="stageCaption"></div>
+
+<h2><span class="num">2</span>设计想法</h2>
+<ol>
+  <li><b>聊天就是主界面。</b>不另开仪表盘。你发的每条消息下面挂一张「事情卡」，两行：组长的安排、实际进度；想看细节再点「看看安排」。</li>
+  <li><b>发消息就是发消息。</b>顺序还是并发、同时最多几位，都放在设置里定，不用每次选；发送区上面那句话会告诉你这条会怎么跑。</li>
+  <li><b>等的时候说清楚等谁。</b>「在等导演做完」「排在第 2 个」「同时最多 4 位，等有人做完」——不出现状态码和编号。</li>
+  <li><b>要你拿主意的事最显眼。</b>确认、失败重试、取消，都在一张卡上给两三个按钮，并写明只影响这一件。</li>
+  <li><b>20 件事也只占一张卡。</b>一条进度线加一句「完成 12 · 4 件在做 · 1 件没做成」。要看细节再点开，按「没做成 / 在做 / 在等 / 做好了」分组列出来。</li>
+  <li><b>流水线是一条接力。</b>导演 → 剪辑 → 调色，每个阶段一行，写「谁在做第几章」。某一步卡住或失败，只影响那一章。</li>
+</ol>
+
+<h2><span class="num">3</span>还没定的事</h2>
+<ol>
+  <li>平时默认「并发」还是「顺序」。</li>
+  <li>并发名额（草图用 4）。</li>
+  <li>流水线每一步手上最多留几件（草图用 2）。</li>
+  <li>插话默认发给所有在忙的成员，还是每次都要选。</li>
+  <li>失败后直接给你「再试一次」，还是先让组长自己处理。</li>
+</ol>
+
+<h2><span class="num">4</span>定下来之后改哪里</h2>
+<p class="lead">发送区保持普通发消息，只留一句提示；你发的消息下面加「事情卡」（安排 + 进度）；头部状态改成一句话；右栏从「成员 / 产物 / 用量」改成「进行中的事」；新增流水线配置。这些都要等你点头才动代码。</p>
+<div class="note">这一版只管「让人一眼看懂」，没做接口、轮询、断线恢复这些后端细节。</div>
+</div>
+<script>
+(function(){
+'use strict';
+/* ───────── 示例数据（全是假的） ───────── */
+var MEM={
+  A:{name:'导演',short:'导',role:'组长',cls:'c1'},
+  B:{name:'剪辑',short:'剪',role:'组长',cls:'c2'},
+  A1:{name:'编剧',short:'编',role:'组员',cls:'c3'},
+  A2:{name:'分镜',short:'分',role:'组员',cls:'c4'},
+  A3:{name:'配乐',short:'配',role:'组员',cls:'c1'},
+  B1:{name:'调色',short:'调',role:'组员',cls:'c3'},
+  user:{name:'你',short:'你',role:'',cls:'c0'}
+};
+var ORDER=['A','A1','A2','A3','B','B1'];
+var ST={
+  running:{word:'在做',tone:'run',slot:true}, queued:{word:'排队',tone:'wait',slot:false}, waiting_dep:{word:'等前置',tone:'wait',slot:false},
+  waiting_delivery:{word:'等交付',tone:'wait',slot:false}, waiting_approval:{word:'等你确认',tone:'you',slot:false}, waiting_user:{word:'等你决定',tone:'you',slot:false},
+  stale:{word:'要重做',tone:'wait',slot:false}, pausing:{word:'正在停',tone:'wait',slot:true}, paused:{word:'已暂停',tone:'idle',slot:false},
+  cancelling:{word:'正在取消',tone:'fail',slot:true}, cancelled:{word:'已取消',tone:'idle',slot:false}, failed:{word:'失败',tone:'fail',slot:false}, done:{word:'已完成',tone:'done',slot:false}
+};
+var PIPES=[{id:'p1',name:'镜头表 → 剪辑 → 调色',ver:2,cap:2,stages:[
+  {key:'A',m:'A',need:'拆镜头表'},{key:'B',m:'B',need:'剪成 15 秒片段'},{key:'C',m:'B1',need:'调色并出片'}]}];
+
+function base(id){
+  return {id:id,clock:'12:15',roots:[],tasks:[],approvals:[],artifacts:[],log:[],
+    settings:{mode:'par',quota:4},group:{state:'run'},conn:true,pipe:'p1',pipes:JSON.parse(JSON.stringify(PIPES)),
+    manualRun:{},chats:{},draft:'',draftPipe:'',compose:null};
+}
+function T(o){o.tl=o.tl||[];o.since=o.since||0;o.attempt=o.attempt||1;o.ver=o.ver||1;return o;}
+function mkRoot(D,o){o.order=D.roots.length+1;o.quota=o.quota||D.settings.quota;o.cfg=o.cfg||'v3';D.roots.push(o);return o;}
+function mkPipe(D,root,pipe,rows){
+  pipe.stages.forEach(function(s,si){
+    rows.forEach(function(row){
+      D.tasks.push(T({id:row.biz+'/'+s.key,root:root.id,member:s.m,title:'第 '+row.biz+' 章',kind:'work',order:si*rows.length+row.biz,
+        status:row.st[si],since:row.since&&row.since[si]||0,step:row.step&&row.step[si]||'',pipe:true,biz:row.biz,si:si,chain:s.m,need:s.need,ver:1}));
+    });
+  });
+}
+function mk20(D){
+  var r=mkRoot(D,{id:'R1',text:'前 15 章拆成镜头表，再剪 5 段预告。',mode:'par',to:['A','A1','A2','A3','B','B1'],time:'12:10',plan:'镜头表 15 项给编剧、分镜、配乐；预告 5 项给调色；交齐了导演验收。'});
+  D.tasks.push(T({id:'T0',root:'R1',member:'A',title:'派活',kind:'note',order:0,status:'done',delivered:true,chain:'A'}));
+  var st={1:'done',2:'done',3:'done',4:'running',5:'queued',6:'done',7:'done',8:'running',9:'queued',10:'queued',11:'done',12:'running',13:'queued',14:'failed',15:'queued'};
+  var sn={4:205,8:150,12:95};
+  var mem={1:'A1',2:'A1',3:'A1',4:'A1',5:'A1',6:'A2',7:'A2',8:'A2',9:'A2',10:'A2',11:'A3',12:'A3',13:'A3',14:'A3',15:'A3'};
+  var step={4:'正在写文件',8:'正在调用模型',12:'正在调用模型'};
+  for(var i=1;i<=15;i++)D.tasks.push(T({id:'T'+i,root:'R1',member:mem[i],title:'第 '+i+' 章镜头表',kind:'work',order:i,status:st[i],since:sn[i]||0,step:step[i]||'',chain:mem[i],error:i===14?'工具超时（连续 3 次）':''}));
+  var s2={16:'running',17:'done',18:'queued',19:'queued',20:'waiting_dep'};
+  for(var j=16;j<=20;j++)D.tasks.push(T({id:'T'+j,root:'R1',member:'B1',title:'第 '+(j-15)+' 段预告',kind:'work',order:j,status:s2[j],since:j===16?60:0,step:j===16?'正在提交出片':'',chain:'B1',deps:j===20?['T16','T17','T18']:[]}));
+  D.tasks.push(T({id:'TA',root:'R1',member:'A',title:'验收',kind:'accept',order:21,status:'waiting_user',deliverTo:['A1','A2','A3'],chain:'A',userWhy:'还有 1 件没做成，等你拿主意'}));
+  D.log.push({t:'user',root:'R1',time:'12:10'},{t:'sys',text:'按「并发」开始 · 6 位成员 · 同时最多 4 位',time:'12:10'});
+  return r;
+}
+
+var SCN=[
+{id:'seq',title:'顺序',desc:'你选了「顺序」：导演先做，剪辑等导演全部做完再开始。',
+ compose:{kind:'task',to:['A','B'],mode:'seq'},
+ demo:[['a','让导演做完'],['reset','重置']],
+ build:function(){
+  var D=base('seq');
+  mkRoot(D,{id:'R1',text:'把第 3 章拆成分镜，再剪一版 15 秒预告。',mode:'seq',to:['A','B'],time:'12:03'});
+  D.tasks.push(T({id:'T1',root:'R1',member:'A',title:'拆第 3 章分镜',kind:'work',order:1,status:'running',since:130,step:'正在写分镜表',chain:'A'}));
+  D.tasks.push(T({id:'T2',root:'R1',member:'B',title:'剪 15 秒预告',kind:'work',order:2,status:'queued',chain:'B'}));
+  D.log.push({t:'user',root:'R1',time:'12:03'},{t:'sys',text:'按「顺序」开始 · 导演 → 剪辑 · 同时最多 4 位',time:'12:03'});
+  return D;
+ }},
+{id:'par',title:'并发',desc:'你选了「并发」：导演和剪辑各做各的，谁先做完谁先说话。',
+ compose:{kind:'task',to:['A','B'],mode:'par'},
+ demo:[['b','让剪辑先做完'],['reset','重置']],
+ build:function(){
+  var D=base('par');
+  mkRoot(D,{id:'R1',text:'把第 3 章拆成分镜，同时剪一版 15 秒预告。',mode:'par',to:['A','B'],time:'12:03'});
+  D.tasks.push(T({id:'T1',root:'R1',member:'A',title:'拆第 3 章分镜',kind:'work',order:1,status:'running',since:130,step:'正在写分镜表',chain:'A'}));
+  D.tasks.push(T({id:'T2',root:'R1',member:'B',title:'剪 15 秒预告',kind:'work',order:2,status:'running',since:120,step:'正在调用模型',chain:'B'}));
+  D.log.push({t:'user',root:'R1',time:'12:03'},{t:'sys',text:'按「并发」开始 · 导演、剪辑 · 同时最多 4 位',time:'12:03'});
+  return D;
+ }},
+{id:'assign',title:'组长派活给组员',desc:'导演把活拆给编剧和分镜，自己不占位置，等他们交齐了再验收。',
+ compose:{kind:'task',to:['A','A1'],mode:'par'},
+ demo:[['a1','编剧交活'],['a2','分镜交活'],['acc','导演验收完'],['reset','重置']],
+ build:function(){
+  var D=base('assign');
+  mkRoot(D,{id:'R1',text:'把第 3 章拆成分镜，再剪一版 15 秒预告。',mode:'par',to:['A','A1','A2','B'],time:'12:03'});
+  D.tasks.push(T({id:'T0',root:'R1',member:'A',title:'派活',kind:'note',order:0,status:'done',delivered:true,chain:'A'}));
+  D.tasks.push(T({id:'T1',root:'R1',member:'A1',title:'第 3 章分镜表',kind:'work',order:1,status:'running',since:95,step:'正在写文件',chain:'A1'}));
+  D.tasks.push(T({id:'T2',root:'R1',member:'A2',title:'分镜草图',kind:'work',order:2,status:'running',since:80,step:'正在调用模型',chain:'A2'}));
+  D.tasks.push(T({id:'T3',root:'R1',member:'B',title:'剪 15 秒预告',kind:'work',order:3,status:'running',since:60,step:'正在调用模型',chain:'B'}));
+  D.tasks.push(T({id:'T4',root:'R1',member:'A',title:'验收',kind:'accept',order:4,status:'waiting_delivery',deliverTo:['A1','A2'],chain:'A'}));
+  D.log.push({t:'user',root:'R1',time:'12:03'},{t:'sys',text:'按「并发」开始 · 导演、编剧、分镜、剪辑 · 同时最多 4 位',time:'12:03'});
+  return D;
+ }},
+{id:'pipe',title:'流水线',desc:'第 1–5 章按 导演 → 剪辑 → 调色 接力。导演交出第 3 章就能做第 4 章，不用等第 1 章走完。',
+ compose:{kind:'pipe',mode:'par'},
+ demo:[['a3','导演交出第 3 章'],['a4','导演交出第 4 章'],['b2','剪辑交出第 2 章'],['fail','让第 3 章剪辑失败'],['run','跑到最后'],['reset','重置']],
+ build:function(){
+  var D=base('pipe'),p=D.pipes[0];
+  var r=mkRoot(D,{id:'R1',text:'第 1–5 章，每章都按 导演 → 剪辑 → 调色 走一遍。',mode:'par',to:['A','B','B1'],pipe:'p1',pipeName:p.name,time:'12:15'});
+  mkPipe(D,r,p,[
+    {biz:1,st:['done','done','running'],since:[0,0,100],step:['','','正在调色']},
+    {biz:2,st:['done','running','queued'],since:[0,95,0],step:['','正在剪片段','']},
+    {biz:3,st:['running','queued','queued'],since:[90,0,0],step:['正在拆镜头表','','']},
+    {biz:4,st:['queued','queued','queued']},
+    {biz:5,st:['queued','queued','queued']}]);
+  D.log.push({t:'user',root:'R1',time:'12:15'},{t:'sys',text:'按流水线「镜头表 → 剪辑 → 调色」v2 提交 5 章 · 上游交出就能做下一章',time:'12:15'});
+  return D;
+ }},
+{id:'batch',title:'20 件事一起做',desc:'20 件事并发，同时最多 4 位。聊天里只有一张卡，要看细节再点开。',
+ compose:{kind:'task',to:['A','B'],mode:'par'},
+ demo:[['tick','再跑一步'],['all','全部跑完'],['retry','再试一次第 14 章'],['reset','重置']],
+ build:function(){var D=base('batch');mk20(D);return D;}},
+{id:'ask',title:'等你拿主意',desc:'两件事在等你点同意，其他事照常做。',
+ compose:{kind:'task',to:['A','B'],mode:'par'},
+ demo:[['t1','让编剧做完'],['pause','停一下'],['resume','继续'],['reset','重置']],
+ build:function(){
+  var D=base('ask');
+  mkRoot(D,{id:'R3',text:'把第 3 章改写一版，出封面图，再剪预告、调色。',mode:'par',to:['A1','A2','B','B1'],time:'12:20'});
+  D.tasks.push(T({id:'T1',root:'R3',member:'A1',title:'改写第 3 章',kind:'work',order:1,status:'running',since:80,step:'正在写文件',chain:'A1'}));
+  D.tasks.push(T({id:'T2',root:'R3',member:'A2',title:'出封面图',kind:'work',order:2,status:'waiting_approval',step:'等你拿主意',needApproval:true,chain:'A2'}));
+  D.tasks.push(T({id:'T3',root:'R3',member:'B',title:'剪 15 秒预告',kind:'work',order:3,status:'running',since:64,step:'正在调用模型',chain:'B'}));
+  D.tasks.push(T({id:'T4',root:'R3',member:'B1',title:'调色并写回设定',kind:'work',order:4,status:'waiting_approval',step:'等你拿主意',needApproval:true,chain:'B1'}));
+  D.approvals.push({id:'ap1',task:'T2',time:'12:21',ask:'想提交一张封面图到出图工具',what:'出图 · 1024×576 · 一张',effect:'只影响出封面图这一件事。批准后分镜继续；编剧、剪辑不受影响。',status:'pending'});
+  D.approvals.push({id:'ap2',task:'T4',time:'12:22',ask:'想覆盖写入「角色设定.md」',what:'覆盖写入 · 工作区/角色设定.md',effect:'只影响调色自己的工作副本。批准后调色继续；其他人不受影响。',status:'pending'});
+  D.log.push({t:'user',root:'R3',time:'12:20'},{t:'sys',text:'按「并发」开始 · 4 位成员 · 同时最多 4 位',time:'12:20'});
+  D.log.push({t:'ask',id:'ap1'},{t:'ask',id:'ap2'},{t:'sys',text:'2 件事等你拿主意，其他事照常做',time:'12:22'});
+  return D;
+ }},
+{id:'fail',title:'有件事没做成',desc:'6 章里 5 章做好了，第 5 章没做成。组长不替你决定，等你拿主意。',
+ compose:{kind:'task',to:['A'],mode:'par'},
+ demo:[['retry','再试一次第 5 章'],['skip','第 5 章先不管'],['acc','导演验收'],['reset','重置']],
+ build:function(){
+  var D=base('fail');
+  mkRoot(D,{id:'R4',text:'第 1–6 章拆成镜头表。',mode:'par',to:['A','A1'],time:'12:25'});
+  D.tasks.push(T({id:'T0',root:'R4',member:'A',title:'派活',kind:'note',order:0,status:'done',delivered:true,chain:'A'}));
+  var s={1:'done',2:'done',3:'done',4:'done',5:'failed',6:'done'};
+  for(var i=1;i<=6;i++)D.tasks.push(T({id:'T'+i,root:'R4',member:'A1',title:'第 '+i+' 章镜头表',kind:'work',order:i,status:s[i],delivered:s[i]==='done',chain:'A1',error:i===5?'模型没吐出内容':''}));
+  D.tasks.push(T({id:'T7',root:'R4',member:'A',title:'验收',kind:'accept',order:7,status:'waiting_user',deliverTo:['A1'],chain:'A',userWhy:'第 5 章没做成，等你拿主意'}));
+  D.log.push({t:'user',root:'R4',time:'12:25'},{t:'sys',text:'按「并发」开始 · 导演、编剧 · 同时最多 4 位',time:'12:25'});
+  D.log.push({t:'sys',text:'第 5 章没做成，导演没替你决定，在等你拿主意',time:'12:31'},{t:'decide',id:'T5'});
+  return D;
+ }},
+{id:'control',title:'暂停、取消、断线',desc:'暂停、取消、断线分别影响哪些事，点一遍看范围。',
+ compose:{kind:'task',to:['A','A2'],mode:'par'},
+ demo:[['pause','停一下'],['resume','继续'],['cancel2','取消第 11 章'],['cancelAll','全部取消'],['off','断线'],['on','重连'],['reset','重置']],
+ build:function(){
+  var D=base('control');
+  mkRoot(D,{id:'R5',text:'把第 1–12 章拆成镜头表，再剪 3 段预告。',mode:'par',to:['A','A1','A2','A3','B'],time:'12:40',plan:'镜头表 12 项给编剧、分镜、配乐；预告 3 项给剪辑；交齐了导演验收。'});
+  D.tasks.push(T({id:'T0',root:'R5',member:'A',title:'派活',kind:'note',order:0,status:'done',delivered:true,chain:'A'}));
+  var st={1:'done',2:'done',3:'done',4:'done',5:'running',6:'queued',7:'queued',8:'queued',9:'queued',10:'queued',11:'queued',12:'queued'};
+  var mem={1:'A1',2:'A1',3:'A1',4:'A1',5:'A1',6:'A2',7:'A2',8:'A2',9:'A3',10:'A3',11:'A3',12:'A3'};
+  for(var i=1;i<=12;i++)D.tasks.push(T({id:'T'+i,root:'R5',member:mem[i],title:'第 '+i+' 章镜头表',kind:'work',order:i,status:st[i],since:i===5?150:0,step:i===5?'正在写文件':'',chain:mem[i]}));
+  var s2={13:'running',14:'queued',15:'queued'};
+  for(var j=13;j<=15;j++)D.tasks.push(T({id:'T'+j,root:'R5',member:'B',title:'第 '+(j-12)+' 段预告',kind:'work',order:j,status:s2[j],since:j===13?130:0,step:j===13?'正在调用模型':'',chain:'B'}));
+  D.tasks.push(T({id:'T16',root:'R5',member:'A',title:'验收',kind:'accept',order:16,status:'waiting_delivery',deliverTo:['A1','A2','A3'],chain:'A'}));
+  D.log.push({t:'user',root:'R5',time:'12:40'},{t:'sys',text:'按「并发」开始 · 5 位成员 · 同时最多 4 位',time:'12:40'});
+  return D;
+ }},
+{id:'interject',title:'忙的时候插话、发新消息',desc:'大家正忙的时候，你插话或者再发一条新消息，作用范围要说清楚。',
+ compose:{kind:'task',to:['A','B'],mode:'par'},
+ demo:[['ij','插话'],['new','发一条新消息'],['fin','让第 4 章做完'],['reset','重置']],
+ build:function(){
+  var D=base('interject');
+  mkRoot(D,{id:'R1',text:'把第 3 章拆成分镜。',mode:'seq',to:['A','B'],time:'12:03'});
+  D.tasks.push(T({id:'T1',root:'R1',member:'A',title:'拆第 3 章分镜',kind:'work',order:1,status:'done',delivered:true,chain:'A'}));
+  D.tasks.push(T({id:'T2',root:'R1',member:'B',title:'整理分镜',kind:'work',order:2,status:'done',delivered:true,chain:'B'}));
+  mkRoot(D,{id:'R2',text:'等这条：把第 4 章也拆成镜头表。',mode:'seq',to:['A','A1'],time:'12:05'});
+  D.tasks.push(T({id:'T3',root:'R2',member:'A',title:'第 4 章框架',kind:'work',order:1,status:'done',delivered:true,chain:'A'}));
+  D.tasks.push(T({id:'T4',root:'R2',member:'A1',title:'第 4 章镜头表',kind:'work',order:2,status:'running',since:20,step:'正在调用模型',chain:'A1'}));
+  D.log.push({t:'user',root:'R1',time:'12:03'},{t:'sys',text:'按「顺序」开始 · 导演 → 剪辑',time:'12:03'});
+  D.log.push({t:'msg',member:'B',text:'第 3 章分镜整理好了。',time:'12:04'});
+  D.log.push({t:'user',root:'R2',time:'12:05'},{t:'sys',text:'按「顺序」开始 · 导演 → 编剧',time:'12:05'});
+  return D;
+ }}
+];
+/* ───────── 小工具 ───────── */
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function uniq(a){return a.filter(function(x,i){return a.indexOf(x)===i;});}
+function clamp(n,a,b){return Math.max(a,Math.min(b,n));}
+function fmtEl(s){var m=Math.floor(s/60),x=s%60;return m+':'+(x<10?'0':'')+x;}
+function tickClock(D){var p=D.clock.split(':'),m=+p[1]+1,h=+p[0];if(m>=60){m-=60;h+=1;}return (h<10?'0':'')+h+':'+(m<10?'0':'')+m;}
+function av(m,sz,ring){var x=MEM[m];return '<span class="av '+x.cls+' '+(sz||'')+'">'+x.short+(ring?'<i class="ring '+ring+'"></i>':'')+'</span>';}
+function task(D,id){for(var i=0;i<D.tasks.length;i++)if(D.tasks[i].id===id)return D.tasks[i];return null;}
+function root(D,id){for(var i=0;i<D.roots.length;i++)if(D.roots[i].id===id)return D.roots[i];return null;}
+function byOrder(a,b){return a.order-b.order;}
+function isFinished(t){return t.status==='done'||t.status==='cancelled';}
+function isActive(t){return t.status==='running'||t.status==='pausing'||t.status==='cancelling'||t.status==='waiting_approval';}
+function activeTasks(D){return D.tasks.filter(isActive);}
+function usedSlots(D){return D.tasks.filter(function(t){return ST[t.status].slot;}).length;}
+function currentOf(D,m){var a=activeTasks(D).filter(function(t){return t.member===m;});return a.length?a.sort(function(x,y){return x.since-y.since;})[0]:null;}
+function pipeOf(D,id){for(var i=0;i<D.pipes.length;i++)if(D.pipes[i].id===id)return D.pipes[i];return D.pipes[0];}
+function stagesOf(D,r){return r.stages||pipeOf(D,r.pipe).stages;}
+function capOf(D,r){return r.cap||pipeOf(D,r.pipe).cap;}
+function rootFinished(D,r){return D.tasks.filter(function(t){return t.root===r.id;}).every(isFinished);}
+function downstream(D,t){return D.tasks.filter(function(x){return (x.deps||[]).indexOf(t.id)>=0;});}
+function queueItems(D,m){return D.tasks.filter(function(t){return t.member===m&&!isFinished(t)&&t.status!=='waiting_approval'&&t.status!=='waiting_user';}).sort(byOrder);}
+function depsPending(D,t){return (t.deps||[]).map(function(id){return task(D,id);}).filter(function(d){return d&&d.status!=='done';});}
+function backlog(D,r,si){var st=stagesOf(D,r);return D.tasks.filter(function(t){if(!t.pipe||t.root!==r.id||t.si!==si)return false;if(t.status!=='queued'&&t.status!=='waiting_dep')return false;if(si===0)return true;var up=task(D,t.biz+'/'+st[si-1].key);return !up||up.status==='done';}).length;}
+function groupQuota(D){var q=[];D.roots.forEach(function(r){if(!rootFinished(D,r)&&q.indexOf(r.quota)<0)q.push(r.quota);});return q.length?Math.min.apply(null,q):D.settings.quota;}
+function shortTitle(t){return t.pipe?('第 '+t.biz+' 章'):t.title;}
+function pendingDeliverers(D,t){return uniq(t.deliverTo.filter(function(m){return D.tasks.some(function(x){return x.root===t.root&&x.member===m&&x.kind==='work'&&x.status!=='done'&&x.status!=='cancelled';});}));}
+
+/* ───────── 为什么还没开始：短句（卡片上）+ 整句（详情里） ───────── */
+function barrierFor(D,t){
+  if(t.pipe){var rp=root(D,t.root);if(t.si===0&&rp.mode==='seq'){var prev=D.tasks.filter(function(x){return x.pipe&&x.root===rp.id&&x.si===0&&x.biz<t.biz;});if(prev.length&&prev.some(function(x){return !isFinished(x);}))return prev.slice(-1)[0];}return null;}
+  if(t.kind==='accept')return null;
+  var mine=root(D,t.root);
+  for(var i=0;i<D.roots.length;i++){
+    var r2=D.roots[i];if(r2.order>mine.order||r2.mode!=='seq')continue;
+    if(r2.id===mine.id){if(t.chain&&r2.to.indexOf(t.chain)>0)return D.tasks.filter(function(x){return x.root===r2.id&&x.chain===r2.to[r2.to.indexOf(t.chain)-1];}).sort(byOrder).slice(-1)[0]||null;}
+    else if(!rootFinished(D,r2))return r2;
+  }
+  return null;
+}
+function blockReason(D,t){
+  var M=MEM[t.member];
+  if(D.group.state==='pausing'||D.group.state==='paused')return {code:'pause',text:'你让停的',why:'你让停的，点「继续」后接着做。'};
+  var b=barrierFor(D,t);
+  if(b){
+    if(b.text!==undefined)return {code:'barrier',text:'等前面那条消息',why:'前面那条消息是顺序消息且还没做完，要等它。'};
+    if(b.pipe)return {code:'barrier',text:'等第 '+b.biz+' 章做完',why:'你选了「顺序」：第 '+b.biz+' 章的每一步都做完，才开始第 '+t.biz+' 章。'};
+    var names=uniq(D.tasks.filter(function(x){return x.root===b.root&&x.chain===b.chain;}).map(function(x){return MEM[x.member].name;})).join('、');
+    return {code:'barrier',text:'等'+names+'做完',why:'你选了「顺序」：要等'+names+'这条线全部做完（含他派出去的活和验收）。'};
+  }
+  if(t.pipe&&t.si>0){
+    var rp=root(D,t.root),sp=stagesOf(D,rp),up=task(D,t.biz+'/'+sp[t.si-1].key);
+    if(up&&up.status!=='done'){
+      if(up.status==='failed')return {code:'dep',text:'上游没做成',why:'第 '+t.biz+' 章的「'+sp[t.si-1].need+'」没做成，先处理它。'};
+      if(up.status==='cancelled')return {code:'dep',text:'上游取消了',why:'第 '+t.biz+' 章的「'+sp[t.si-1].need+'」取消了，这一步做不了。'};
+      return {code:'dep',text:'等'+MEM[up.member].name+'交出',why:'要等'+MEM[up.member].name+'把第 '+t.biz+' 章的「'+sp[t.si-1].need+'」交出来。'};
+    }
+  }
+  var pend=depsPending(D,t);
+  if(pend.length){
+    var bad=pend.filter(function(d){return d.status==='failed';});
+    if(bad.length)return {code:'dep',text:'上游没做成',why:'「'+shortTitle(bad[0])+'」没做成，先处理它。'};
+    if(pend.length===1)return {code:'dep',text:'等'+MEM[pend[0].member].name+'做完',why:'要等'+MEM[pend[0].member].name+'把「'+shortTitle(pend[0])+'」做完。'};
+    return {code:'dep',text:'等'+pend.length+'件事',why:'要等'+pend.length+'件事都做完。'};
+  }
+  if(t.stale)return {code:'stale',text:'要重做',why:'上游重做了，这一步要按新版本重来。'};
+  if(D.manualRun&&D.manualRun[t.member])return {code:'manual',text:'先回你的私信',why:'先回你在成员页发给'+M.name+'的话。'};
+  var cur=currentOf(D,t.member);
+  if(cur){
+    var wait=queueItems(D,t.member).filter(function(x){return !isActive(x);});
+    return {code:'busy',text:'排在第 '+(wait.indexOf(t)+1)+' 个',why:M.name+'手上还有「'+shortTitle(cur)+'」没做完，做完就轮到它。'};
+  }
+  if(t.pipe){var rb=root(D,t.root),sb=stagesOf(D,rb);if(t.si<sb.length-1){var bl=backlog(D,rb,t.si+1),cap=capOf(D,rb);if(bl>=cap)return {code:'backpressure',text:'先等等',why:'先不往'+MEM[sb[t.si+1].m].name+'那儿送了：他手上已经压了 '+bl+' 件没开始。'};}}
+  var slots=usedSlots(D),quota=groupQuota(D);
+  if(slots>=quota)return {code:'quota',text:'等有人做完',why:'现在已经有 '+slots+' 位在忙，同时最多 '+quota+' 位，等有人做完就轮到它。'};
+  return null;
+}
+function say(D,t){
+  switch(t.status){
+    case 'running':return {tone:'run',text:'在做'};
+    case 'pausing':return {tone:'wait',text:'正在收尾'};
+    case 'paused':return {tone:'idle',text:'停着'};
+    case 'cancelling':return {tone:'fail',text:'正在取消'};
+    case 'cancelled':return {tone:'idle',text:'已取消'};
+    case 'failed':return {tone:'fail',text:'没做成'};
+    case 'done':return {tone:'done',text:'做好了'};
+    case 'waiting_approval':case 'waiting_user':return {tone:'you',text:'等你拿主意'};
+    case 'stale':return {tone:'wait',text:'要重做'};
+    case 'waiting_delivery':return {tone:'wait',text:'等'+pendingDeliverers(D,t).join('、')+'交东西'};
+  }
+  var b=blockReason(D,t);
+  return b?{tone:'wait',text:b.text}:{tone:'idle',text:'马上开始'};
+}
+function why(D,t){
+  var M=MEM[t.member];
+  switch(t.status){
+    case 'running':return t.step||'正在做';
+    case 'pausing':return '你让停的，正在把手头这一步做完。';
+    case 'paused':return '你让停的，点「继续」后接着做。';
+    case 'cancelling':return '正在取消。';
+    case 'cancelled':return '已取消'+(t.cancelNote?'：'+t.cancelNote:'')+'。';
+    case 'failed':return '没做成：'+(t.error||'原因未知')+'。';
+    case 'done':return t.pipe?('已经交出去了（第 '+t.ver+' 版）。'):(t.delivered?'已经交出去了。':'做好了。');
+    case 'waiting_approval':return '在等你点「同意」或「算了」。';
+    case 'waiting_user':return (t.userWhy||'在等你拿主意')+'。';
+    case 'stale':return '上游重做了，这一步要按新版本重来。';
+    case 'waiting_delivery':return '在等'+pendingDeliverers(D,t).join('、')+'把东西交过来，交齐了'+M.name+'才开始验收。';
+  }
+  var b=blockReason(D,t);
+  return b?b.why:'马上开始。';
+}
+
+/* ───────── 汇总 ───────── */
+function counts(D,rid){
+  var c={work:0,done:0,run:0,wait:0,fail:0,cancel:0,appr:0,user:0,unfinished:0};
+  D.tasks.forEach(function(t){
+    if(t.root!==rid||t.kind==='accept'||t.kind==='note')return;
+    c.work++;
+    if(t.status==='done')c.done++;else if(t.status==='cancelled')c.cancel++;else if(t.status==='failed')c.fail++;
+    else if(t.status==='waiting_approval')c.appr++;else if(t.status==='waiting_user')c.user++;
+    else if(ST[t.status].slot)c.run++;else c.wait++;
+    if(!isFinished(t))c.unfinished++;
+  });
+  return c;
+}
+function bizStats(D,r){
+  var st=stagesOf(D,r),n=D.tasks.filter(function(t){return t.pipe&&t.root===r.id&&t.si===0;}).length,done=0;
+  for(var b=1;b<=n;b++){var last=D.tasks.filter(function(t){return t.pipe&&t.root===r.id&&t.biz===b&&t.si===st.length-1;})[0];if(last&&last.status==='done')done++;}
+  return {total:n,done:done,steps:n*st.length};
+}
+function verdict(D,r){
+  var c=counts(D,r.id);
+  if(c.unfinished===0){if(c.cancel&&c.cancel===c.work)return {tone:'idle',text:'都取消了'};return {tone:'done',text:c.done===c.work?'都做好了':'做完了 '+c.done+' 件，取消了 '+c.cancel+' 件'};}
+  if(c.user)return {tone:'you',text:'等你拿主意'};
+  if(c.fail&&c.unfinished===c.fail)return {tone:'fail',text:'有 '+c.fail+' 件没做成，等你拿主意'};
+  if(c.appr)return {tone:'you',text:'有 '+c.appr+' 件等你点同意'};
+  if(c.run)return {tone:'run',text:'在做'};
+  return {tone:'wait',text:'在排队'};
+}
+function pill(D){
+  if(!D.conn)return {tone:'fail',text:'断线了，正在重连…'};
+  if(D.group.state==='pausing')return {tone:'wait',text:'正在停…'};
+  if(D.group.state==='paused')return {tone:'idle',text:'已暂停'};
+  var you=D.approvals.filter(function(a){return a.status==='pending';}).length+D.tasks.filter(function(t){return t.status==='waiting_user';}).length;
+  var run=usedSlots(D),fail=D.tasks.filter(function(t){return t.status==='failed';}).length;
+  if(you)return {tone:'you',text:you+' 件事等你拿主意'};
+  if(fail&&!run)return {tone:'fail',text:fail+' 件没做成'};
+  if(run)return {tone:'run',text:run+' 位在忙'};
+  return {tone:'idle',text:D.roots.some(function(r){return !rootFinished(D,r);})?'在排队':'手头没事了'};
+}
+function memberLine(D,m){
+  if(D.manualRun&&D.manualRun[m])return {tone:'run',what:'回你的私信',text:'在做',task:D.manualRun[m]};
+  var cur=currentOf(D,m);
+  if(cur){var s=say(D,cur);return {tone:s.tone,what:shortTitle(cur),text:s.text,task:cur};}
+  var next=D.tasks.filter(function(t){return t.member===m&&!isFinished(t);}).sort(byOrder)[0];
+  if(next){var s2=say(D,next);return {tone:s2.tone,what:shortTitle(next),text:s2.text,task:next};}
+  if(D.tasks.some(function(t){return t.member===m;}))return {tone:'done',what:'',text:'都做完了'};
+  return {tone:'idle',what:'',text:'空闲'};
+}
+function chainSay(D,r,m){
+  var ts=D.tasks.filter(function(t){return t.root===r.id&&t.chain===m;});
+  if(!ts.length)return null;
+  if(ts.some(function(t){return t.status==='failed';}))return {tone:'fail',text:'没做成'};
+  if(ts.some(function(t){return t.status==='waiting_approval'||t.status==='waiting_user';}))return {tone:'you',text:'等你拿主意'};
+  if(ts.some(function(t){return t.status==='pausing';}))return {tone:'wait',text:'正在收尾'};
+  if(ts.some(function(t){return t.status==='running'||t.status==='cancelling';}))return {tone:'run',text:'在做'};
+  var w=ts.filter(function(t){return !isFinished(t);}).sort(byOrder)[0];
+  if(w){var s=say(D,w),tx=s.text;if(/^等/.test(tx))tx='在'+tx;return {tone:s.tone,text:tx};}
+  return {tone:'done',text:'做好了'};
+}
+function rootSay(D,r){
+  if(r.pipe)return '';
+  var c=counts(D,r.id);
+  if(c.work>4){
+    var parts=[];if(c.run)parts.push(c.run+' 件在做');if(c.wait)parts.push(c.wait+' 件在等');if(c.fail)parts.push(c.fail+' 件没做成');if(c.appr)parts.push(c.appr+' 件等你拿主意');
+    if(!parts.length)return c.cancel?('做完了 '+c.done+' 件，取消了 '+c.cancel+' 件'):'都做完了';
+    return parts.join(' · ');
+  }
+  return r.to.map(function(m){var s=chainSay(D,r,m);return s?'<i class="dot '+s.tone+'"></i><b>'+MEM[m].name+'</b>'+s.text:'';}).filter(Boolean).join('，');
+}
+function relay(D,r){
+  var st=stagesOf(D,r),h='<div class="relay">';
+  st.forEach(function(s,si){
+    var row=D.tasks.filter(function(t){return t.pipe&&t.root===r.id&&t.si===si;}).sort(byOrder);
+    var t=row.filter(isActive)[0]||row.filter(function(x){return !isFinished(x);})[0];
+    var q=t?say(D,t):{tone:'done',text:row.length?'都交出去了':''};
+    h+='<div class="rrow"><span class="rk">'+s.key+'</span><b>'+MEM[s.m].name+'</b><span class="rw">'+(t?('第 '+t.biz+' 章 · '+esc(s.need)):'—')+'</span><span class="rs"><i class="dot '+q.tone+'"></i>'+q.text+'</span></div>';
+  });
+  return h+'</div>';
+}
+function bar(c){
+  var w=c.work||1;
+  return '<div class="bar"><i class="b-done" style="width:'+(c.done/w*100)+'%"></i><i class="b-run" style="width:'+(c.run/w*100)+'%"></i><i class="b-fail" style="width:'+(c.fail/w*100)+'%"></i><i class="b-cancel" style="width:'+(c.cancel/w*100)+'%"></i></div>';
+}
+
+/* ───────── 消息流 ───────── */
+function planLine(D,r){
+  if(r.plan)return r.plan;
+  if(r.pipe){var st=stagesOf(D,r);return '按 '+st.map(function(s){return MEM[s.m].name;}).join(' → ')+' 接力：'+st.map(function(s){return s.need;}).join(' → ')+'。';}
+  var who=function(m){
+    var ts=D.tasks.filter(function(t){return t.root===r.id&&t.chain===m&&t.kind!=='note'&&t.kind!=='accept';}).sort(byOrder);
+    var acc=D.tasks.filter(function(t){return t.root===r.id&&t.chain===m&&t.kind==='accept';})[0];
+    if(acc)return {name:MEM[m].name,txt:'验收'};
+    return ts.length?{name:MEM[m].name,txt:'「'+shortTitle(ts[0])+'」'+(ts.length>1?'等 '+ts.length+' 项':'')}:null;
+  };
+  if(r.mode==='seq'&&r.to.length>1){var f=who(r.to[0]),rest=r.to.slice(1).map(function(m){var it=who(m);return it?'再由'+it.name+it.txt:'';}).filter(Boolean);return (f?f.name+'先做'+f.txt:'')+(rest.length?'，'+rest.join('，')+'。':'。');}
+  return r.to.map(function(m){var it=who(m);return it?it.name+it.txt:'';}).filter(Boolean).join('、')+'。';
+}
+function thingCard(D,r){
+  var c=counts(D,r.id),bs=r.pipe?bizStats(D,r):null;
+  var mode=r.pipe?'流水线':(r.mode==='seq'?'顺序':'并发');
+  var who=r.pipe?stagesOf(D,r).map(function(s){return MEM[s.m].name;}).join(' → '):r.to.map(function(m){return MEM[m].name;}).join(r.mode==='seq'?' → ':'、');
+  var h='<div class="thing"><div class="meta">'+mode+' · '+who+' · '+r.time+' 发出</div>';
+  h+='<div class="plan"><span class="tag">安排</span>'+esc(planLine(D,r))+'</div>';
+  h+=r.pipe?relay(D,r):'<div class="say"><span class="tag">进度</span>'+rootSay(D,r)+'</div>';
+  h+=bar(c);
+  h+='<div class="foot"><span>'+(bs?('完成 '+bs.done+' / '+bs.total+' 章'):('完成 '+c.done+' / '+c.work))+'</span>';
+  if(c.fail)h+='<button type="button" class="link bad" data-act="openFail" data-id="'+r.id+'">'+c.fail+' 件没做成</button>';
+  if(c.appr)h+='<button type="button" class="link" data-act="openRoot" data-id="'+r.id+'">'+c.appr+' 件等你拿主意</button>';
+  h+='<span class="gap"></span><button type="button" class="link" data-act="openRoot" data-id="'+r.id+'">看看安排 ›</button></div></div>';
+  return h;
+}
+function decideCard(D,t){
+  var M=MEM[t.member],title=esc(shortTitle(t));
+  if(t.status==='running')return '<div class="ask" data-st="done"><h6>「'+title+'」</h6><div class="acts"><span class="done">已让'+M.name+'再试一次。</span></div></div>';
+  if(t.status==='cancelled')return '<div class="ask" data-st="done"><h6>「'+title+'」</h6><div class="acts"><span class="done">先不管了，其他事照常。</span></div></div>';
+  if(t.status!=='failed')return '';
+  return '<div class="ask"><h6>「'+title+'」没做成</h6><div class="sub">'+esc(t.error||'原因未知')+'。组长没替你决定，等你拿主意。</div><div class="acts">'
+    +'<button type="button" class="btn primary" data-act="retry" data-id="'+t.id+'">再试一次</button>'
+    +'<button type="button" class="btn" data-act="skip" data-id="'+t.id+'">先不管</button>'
+    +'<span class="gap"></span><button type="button" class="link" data-act="task" data-id="'+t.id+'">看看这件事</button></div></div>';
+}
+function askCard(D,a){
+  var t=task(D,a.task),M=MEM[t.member];
+  var h='<div class="ask" data-st="'+a.status+'"><h6>'+M.name+'：'+esc(a.ask)+'</h6><div class="sub">'+esc(a.what)+'<br>'+esc(a.effect)+'</div><div class="acts">';
+  if(a.status==='pending'){
+    h+='<button type="button" class="btn primary" data-act="decide" data-id="'+a.id+'" data-d="approve">同意</button>'
+      +'<button type="button" class="btn" data-act="decide" data-id="'+a.id+'" data-d="reject">算了</button>'
+      +'<span class="gap"></span><button type="button" class="link" data-act="task" data-id="'+t.id+'">看看这件事</button>';
+  }else{
+    h+='<span class="done">'+(a.status==='approved'?'你同意了 · 已执行':a.status==='rejected'?'你没同意 · 没执行':'已失效 · '+esc(a.receipt||'没执行任何操作'))+'</span>';
+  }
+  return h+'</div></div>';
+}
+function rLogItem(D,e){
+  if(e.t==='user'){var r=root(D,e.root);return r?'<div class="msg me"><div class="bub">'+esc(r.text)+'</div></div>'+thingCard(D,r):'';}
+  if(e.t==='me')return '<div class="msg me"><div class="bub">'+esc(e.text)+'</div></div>';
+  if(e.t==='msg')return '<div class="msg">'+av(e.member)+'<div class="bub"><div class="who"><b>'+MEM[e.member].name+'</b>'+(MEM[e.member].role?' · '+MEM[e.member].role:'')+'<time>'+e.time+'</time></div>'+esc(e.text)+'</div></div>';
+  if(e.t==='sys')return '<div class="sys">'+esc(e.text)+'</div>';
+  if(e.t==='ask'){var a=D.approvals.filter(function(x){return x.id===e.id;})[0];return a?askCard(D,a):'';}
+  if(e.t==='decide'){var t=task(D,e.id);return t?decideCard(D,t):'';}
+  return '';
+}
+function liveLines(D){
+  var act=ORDER.filter(function(m){return (D.manualRun&&D.manualRun[m])||currentOf(D,m);});
+  var max=S.vp==='mobile'?2:3,h='';
+  act.slice(0,max).forEach(function(m){
+    var l=memberLine(D,m),t=l.task;
+    h+='<div class="live">'+av(m,'sm',l.tone)+'<b>'+MEM[m].name+'</b><span class="w">'+esc(l.what?l.what+' · '+l.text:l.text)+'</span>'+(t&&ST[t.status].slot?'<span class="el" data-el="'+t.id+'">已 '+fmtEl(t.since)+'</span>':'')+'</div>';
+  });
+  var rest=ORDER.filter(function(m){return act.indexOf(m)<0&&D.tasks.some(function(t){return t.member===m&&!isFinished(t)&&say(D,t).tone==='wait';});});
+  if(rest.length)h+='<div class="live"><span class="w">'+rest.map(function(m){return MEM[m].name;}).join('、')+' 在等</span><button type="button" class="link" data-act="openPanel">看看 ›</button></div>';
+  else if(act.length>max)h+='<div class="live"><span class="w">还有 '+(act.length-max)+' 位在忙</span><button type="button" class="link" data-act="openPanel">看看 ›</button></div>';
+  return h;
+}
+
+/* ───────── 头部、发送区 ───────── */
+function menuHtml(D){
+  if(S.menu==='members')return '<div class="menu" data-act="noop">'+ORDER.map(function(m){var l=memberLine(D,m);return '<button type="button" class="mi" data-act="view" data-id="'+m+'">'+MEM[m].name+' · '+l.text+'</button>';}).join('')+'</div>';
+  return '<div class="menu" data-act="noop"><button type="button" class="mi" data-act="settings">默认执行方式…</button><button type="button" class="mi" data-act="pipeDlg">流水线…</button><button type="button" class="mi" data-act="cancelAllDlg">取消全部…</button></div>';
+}
+function rHead(D){
+  var p=pill(D),showN=S.vp==='mobile'?0:ORDER.length,inGroup=S.view==='group';
+  var h='<div class="chead"><h3 class="title">雨夜便利店 · 做成视频</h3>';
+  h+='<button type="button" class="pill" data-tone="'+p.tone+'" data-act="openPanel" title="看看进行中的事"><i class="dot '+p.tone+'"></i>'+p.text+'</button><span class="gap"></span>';
+  if(showN||!inGroup)h+='<div class="sw">'+(showN?'':'<button type="button" class="grp" data-act="view" data-id="group" aria-pressed="false">回群聊</button>');
+  if(showN)h+='<button type="button" class="grp" data-act="view" data-id="group" aria-pressed="'+inGroup+'">群聊</button>';
+  ORDER.slice(0,showN).forEach(function(m){var l=memberLine(D,m);h+='<button type="button" class="avbtn" data-act="view" data-id="'+m+'" aria-pressed="'+(S.view===m)+'" title="'+MEM[m].name+' · '+l.text+'">'+av(m,'',l.tone)+'</button>';});
+  if(showN&&ORDER.length>showN)h+='<button type="button" class="btn sm ghost" data-act="members">+'+(ORDER.length-showN)+'</button>';
+  if(showN||!inGroup)h+='</div>';
+  if(D.group.state==='run')h+='<button type="button" class="btn sm" data-act="pauseDlg">暂停</button>';
+  else if(D.group.state==='pausing')h+='<button type="button" class="btn sm" disabled>正在停…</button>';
+  else h+='<button type="button" class="btn sm primary" data-act="resume">继续</button>';
+  if(S.vp==='mobile')h+='<button type="button" class="btn sm mobonly" data-act="openPanel">看看</button>';
+  h+='<div class="pop"><button type="button" class="btn sm ghost" data-act="menu" aria-label="更多">⋯</button>'+(S.menu?menuHtml(D):'')+'</div></div>';
+  return h;
+}
+function hint(D){
+  var C=S.C,quota=groupQuota(D),slots=usedSlots(D);
+  if(!D.conn)return {t:'现在断线了，消息会先存着，重连后发出。',w:1};
+  if(C.kind==='interject'){var n=C.ij.length;return {t:n?('只改你选的这 '+n+' 件事；已经做完的不受影响。'):'先选要插给谁。',w:n?0:1};}
+  var prev=D.roots.filter(function(r){return r.mode==='seq'&&!rootFinished(D,r);}).pop();
+  if(prev)return {t:'前面那条消息还没做完，这条会等它。',w:1};
+  if(C.kind==='pipe'){var p=pipeOf(D,D.pipe);return {t:'按 '+p.stages.map(function(s){return MEM[s.m].name;}).join(' → ')+' 接力，'+(D.settings.mode==='seq'?'一章做完再做下一章':'上游交出就能做下一章')+'。',w:0};}
+  if(!C.to.length)return {t:'先选发给谁。',w:1};
+  if(D.settings.mode==='seq'){var n=C.to.map(function(m){return MEM[m].name;});return {t:'默认顺序：'+n[0]+'先做'+(n.length>1?'，'+n.slice(1).join('、')+'等'+n[0]+'做完再开始':'，做完就结束')+'。',w:0};}
+  if(slots>=quota)return {t:'默认并发：现在 '+slots+' 位都在忙，同时最多 '+quota+' 位，这几位会排队等有人做完。',w:1};
+  return {t:'默认并发：会同时开始。现在 '+slots+' 位在忙，同时最多 '+quota+' 位。',w:0};
+}
+function ijBar(D){
+  var act=activeTasks(D).filter(function(t){return t.status==='running';});
+  if(!act.length)return '<div class="ijbar">现在没有在忙的事可插话。</div>';
+  return '<div class="ijbar"><span>插给</span>'+act.map(function(t){var on=S.C.ij.indexOf(t.id)>=0;return '<button type="button" class="ijchip" data-act="ij" data-id="'+t.id+'"><span class="chk" data-on="'+(on?1:0)+'">✓</span>'+av(t.member,'sm')+MEM[t.member].name+'在做的「'+esc(shortTitle(t))+'」</button>';}).join('')+'</div>';
+}
+function picker(D){
+  var h='<div class="picker" data-act="noop"><h5>发给谁（可多选）</h5>';
+  ORDER.forEach(function(m){var l=memberLine(D,m),on=S.C.to.indexOf(m)>=0;h+='<button type="button" data-act="to" data-id="'+m+'"><span class="chk" data-on="'+(on?1:0)+'">✓</span>'+av(m,'sm',l.tone)+MEM[m].name+'<span class="pk">'+l.text+'</span></button>';});
+  return h+'</div>';
+}
+function rCompose(D){
+  var C=S.C,isPipe=C.kind==='pipe',isIj=C.kind==='interject',hd=hint(D);
+  var h='<div class="compose"><div class="crow"><span>发给</span>';
+  if(isPipe){var p=pipeOf(D,D.pipe);h+='<button type="button" class="tochip pipe" data-act="pipeDlg">'+esc(p.name)+' · v'+p.ver+'</button>';}
+  else if(isIj){h+='<span class="only">下面勾选</span>';}
+  else{C.to.forEach(function(m){h+='<span class="tochip">'+av(m,'sm')+MEM[m].name+'<i data-act="rmTo" data-id="'+m+'">×</i></span>';});h+='<button type="button" class="tochip add" data-act="picker">＋ 成员</button>';}
+  h+='<div class="seg" role="group" aria-label="发什么"><button type="button" data-act="kind" data-id="task" aria-pressed="'+(C.kind==='task')+'">新消息</button><button type="button" data-act="kind" data-id="interject" aria-pressed="'+isIj+'">插话</button><button type="button" data-act="kind" data-id="pipe" aria-pressed="'+isPipe+'">流水线</button></div></div>';
+  if(isIj)h+=ijBar(D);
+  h+='<div class="hint'+(hd.w?' warn':'')+'" title="'+esc(hd.t)+'">'+esc(hd.t)+'</div>';
+  h+='<div class="inputbox"><textarea id="ta" rows="'+(isPipe?(S.vp==='mobile'?3:4):2)+'" placeholder="'+(isPipe?'每行一件事，例如：\n第 6 章\n第 7 章':(isIj?'插一句，他们会立刻收到':'说点什么…'))+'">'+esc(isPipe?S.draftPipe:S.draft)+'</textarea>'
+    +'<div class="iacts"><span class="only">@成员</span><span class="only">＋附件</span><span class="gap"></span><button type="button" class="btn primary" data-act="send">发送</button></div></div>';
+  if(S.picker)h+=picker(D);
+  return h+'</div>';
+}
+
+/* ───────── 右栏：进行中的事 ───────── */
+function itemGroups(D,r){
+  var ts=D.tasks.filter(function(t){return t.root===r.id&&t.kind!=='accept'&&t.kind!=='note';}).sort(byOrder);
+  var groups=[['fail','没做成',function(t){return t.status==='failed';}],['run','在做',function(t){return isActive(t);}],['wait','在等',function(t){return !isFinished(t)&&!isActive(t)&&t.status!=='failed';}],['done','做好了',function(t){return isFinished(t);}]];
+  var h='';
+  groups.forEach(function(g){
+    var items=ts.filter(g[2]);if(!items.length)return;
+    var openAttr=(g[0]==='fail'||g[0]==='run'||(S.focusFail[r.id]&&g[0]==='wait'))?' open':'';
+    h+='<details class="grp"'+openAttr+'><summary><i class="dot '+g[0]+'"></i>'+g[1]+' '+items.length+'</summary>';
+    items.forEach(function(t){var s=say(D,t);h+='<button type="button" class="iline" data-act="task" data-id="'+t.id+'"><span class="iw">'+esc(shortTitle(t))+'</span><span class="im">'+MEM[t.member].name+'</span><span class="is">'+s.text+'</span></button>';});
+    h+='</details>';
+  });
+  return h;
+}
+function panelRoot(D,r){
+  var v=verdict(D,r),many=D.tasks.filter(function(t){return t.root===r.id;}).length>1;
+  var h='<div class="pitem"><div class="meta">'+esc(r.text)+'</div><div class="plan"><span class="tag">安排</span>'+esc(planLine(D,r))+'</div>'+(r.pipe?relay(D,r):'<div class="say"><span class="tag">进度</span>'+rootSay(D,r)+'</div>')+bar(counts(D,r.id))
+    +'<div class="foot"><span>'+v.text+'</span><span class="gap"></span>'+(many?'<button type="button" class="link" data-act="expand" data-id="'+r.id+'">'+(S.expand[r.id]?'收起':'看看每一件')+'</button>':'')+'</div>';
+  if(S.expand[r.id])h+=itemGroups(D,r);
+  return h+'</div>';
+}
+function rDetail(D,id){
+  var t=task(D,id);if(!t)return rPanel(D);
+  var s=say(D,t),M=MEM[t.member];
+  var h='<div class="detail"><div class="dhead"><button type="button" class="btn sm ghost" data-act="back">‹ 返回</button><b>'+esc(shortTitle(t))+'</b><span class="rs"><i class="dot '+s.tone+'"></i>'+s.text+'</span></div><div class="dbody">';
+  h+='<div class="dsec"><h6>谁在做</h6><p>'+av(t.member,'sm')+' <b>'+M.name+'</b> · '+(M.role||'')+(t.pipe?' · 流水线里的第 '+(t.si+1)+' 步':'')+'</p></div>';
+  h+='<div class="dsec"><h6>现在怎么样</h6><p>'+esc(why(D,t))+'</p></div>';
+  var up=(t.deps||[]).map(function(x){return task(D,x);}).filter(Boolean);
+  if(up.length)h+='<div class="dsec"><h6>要等这些先做完</h6><p>'+up.map(function(x){return esc(shortTitle(x))+'（'+MEM[x.member].name+' · '+say(D,x).text+'）';}).join('<br>')+'</p></div>';
+  var dn=downstream(D,t).filter(function(x){return x.status!=='cancelled';});
+  if(dn.length)h+='<div class="dsec"><h6>靠它的</h6><p>'+dn.map(function(x){return esc(shortTitle(x))+'（'+MEM[x.member].name+' · '+say(D,x).text+'）';}).join('<br>')+'</p></div>';
+  var arts=D.artifacts.filter(function(a){return a.task===t.id;});
+  h+='<div class="dsec"><h6>结果</h6>'+(arts.length?'<ul class="filelist">'+arts.map(function(a){return '<li><span class="fn">'+esc(a.name)+'</span><span class="fm">'+MEM[a.member].name+' · 第 '+a.ver+' 版</span></li>';}).join('')+'</ul>':'<p class="only">还没有结果。</p>')+'</div>';
+  h+='</div><div class="dacts">';
+  if(t.status==='failed')h+='<button type="button" class="btn primary" data-act="retry" data-id="'+t.id+'">再试一次</button>';
+  if(t.pipe&&t.status==='done')h+='<button type="button" class="btn" data-act="redoDlg" data-id="'+t.id+'">退回重做</button>';
+  if(!isFinished(t))h+='<button type="button" class="btn danger" data-act="cancelDlg" data-id="'+t.id+'">取消这件事</button>';
+  h+='<span class="gap"></span><button type="button" class="btn" data-act="view" data-id="'+t.member+'">去和'+M.name+'说话</button></div></div>';
+  return h;
+}
+function rPanel(D){
+  if(S.detail)return rDetail(D,S.detail);
+  var h='<div class="panel-head"><b>进行中的事</b><span class="gap"></span><button type="button" class="btn sm ghost" data-act="closePanel">收起</button></div><div class="panel-body">';
+  var open=D.roots.filter(function(r){return !rootFinished(D,r);}),done=D.roots.filter(function(r){return rootFinished(D,r);});
+  if(!open.length&&!done.length)h+='<div class="empty">还没有事。</div>';
+  open.forEach(function(r){h+=panelRoot(D,r);});
+  if(done.length){h+='<div class="only" style="margin:10px 2px 6px">最近做完</div>';done.slice(-3).reverse().forEach(function(r){h+=panelRoot(D,r);});}
+  h+='<div class="only" style="margin:14px 2px 6px">成员</div>';
+  ORDER.forEach(function(m){var l=memberLine(D,m);h+='<div class="iline" style="padding-left:4px">'+av(m,'sm',l.tone)+'<span class="iw">'+MEM[m].name+(l.what?' · '+esc(l.what):'')+'</span><span class="is">'+l.text+'</span></div>';});
+  return h+'</div>';
+}
+function rMember(D,m){
+  var l=memberLine(D,m),q=queueItems(D,m).filter(function(x){return !isActive(x);});
+  var boss=(m==='B'||m==='B1')?'剪辑':'导演';
+  var h='<div class="mview"><div class="mstrip">'+av(m,'lg',l.tone)+'<div class="mn"><b>'+MEM[m].name+'</b><small>'+MEM[m].role+' · '+(MEM[m].role==='组长'?'直接对你负责':'归'+boss+'管')+'</small></div><span class="gap"></span><button type="button" class="btn sm" data-act="view" data-id="group">回群聊</button></div>';
+  h+='<div class="mnow">现在：<b>'+(l.what?esc(l.what)+' · '+l.text:l.text)+'</b>'+(q.length?'<br>接下来：'+q.slice(0,3).map(function(x){return esc(shortTitle(x));}).join(' → ')+(q.length>3?' …':''):'')+'</div>';
+  h+='<div class="mlog" id="mlog">'+(D.chats[m]||[]).map(function(e){return e.t==='me'?'<div class="msg me"><div class="bub">'+esc(e.text)+'</div></div>':'<div class="msg">'+av(m)+'<div class="bub">'+esc(e.text)+'</div></div>';}).join('')+'</div>';
+  h+='<div class="compose"><div class="inputbox"><textarea id="mta" rows="2" placeholder="直接跟'+MEM[m].name+'说（插话）">'+esc(S.mt)+'</textarea><div class="iacts"><span class="only">他手上的活会先停下回你</span><span class="gap"></span><button type="button" class="btn primary" data-act="msend" data-id="'+m+'">发送</button></div></div></div></div>';
+  return h;
+}
+function rMain(D){
+  if(S.view!=='group')return rMember(D,S.view);
+  return rHead(D)+'<div class="log" id="log"><div class="loginner">'+D.log.map(function(e){return rLogItem(D,e);}).join('')+liveLines(D)+'</div></div>'+rCompose(D);
+}
+/* ───────── 推进（全是演示用） ───────── */
+function schedule(D){
+  if(D.group.state!=='run'||!D.conn)return;
+  var quota=groupQuota(D);
+  D.tasks.slice().sort(byOrder).forEach(function(t){
+    if(t.status!=='queued'&&t.status!=='waiting_dep')return;
+    if(isActive(t)||currentOf(D,t.member)||(D.manualRun&&D.manualRun[t.member]))return;
+    if(blockReason(D,t))return;
+    if(usedSlots(D)>=quota)return;
+    startTask(D,t);
+  });
+}
+function startTask(D,t){
+  t.status='running';t.since=0;t.step=t.kind==='accept'?'正在验收':'正在调用模型';t.tl.push([tickClock(D),'开始']);
+  if(t.reapprove){t.reapprove=false;askApproval(D,t);}
+}
+function askApproval(D,t){
+  var old=D.approvals.filter(function(a){return a.task===t.id;}).slice(-1)[0];
+  var id='ap'+(D.approvals.length+1);
+  D.approvals.push({id:id,task:t.id,time:D.clock,ask:(old?old.ask:'想执行一步操作')+'（恢复后重新问一次）',what:old?old.what:'',effect:old?old.effect:'只影响这一件事。',status:'pending'});
+  t.status='waiting_approval';t.step='等你拿主意';t.tl.push([D.clock,'重新申请确认']);
+  D.log.push({t:'sys',text:MEM[t.member].name+'恢复后重新问了一次；之前那张确认卡已作废，什么都没执行',time:D.clock},{t:'ask',id:id});
+}
+function wakeAccept(D){
+  D.tasks.forEach(function(t){
+    if(t.kind!=='accept'||t.status!=='waiting_delivery')return;
+    if(pendingDeliverers(D,t).length)return;
+    var ws=D.tasks.filter(function(x){return x.root===t.root&&x.kind==='work'&&x.status!=='cancelled';});
+    if(!ws.length){t.status='cancelled';t.cancelNote='要验收的事都取消了';return;}
+    var bad=ws.filter(function(x){return x.status==='failed';});
+    if(bad.length){t.status='waiting_user';t.userWhy='还有 '+bad.length+' 件没做成，等你拿主意';}
+    else t.status='queued';
+  });
+}
+function rootDoneText(D,r){if(r.pipe){return bizStats(D,r).total+' 章都走完了。';}return '都做完了，结果已经交给你。';}
+function done(D,id,note){
+  var t=task(D,id);
+  if(!t||t.status!=='running'){toast((t?MEM[t.member].name:'这位成员')+'现在没在做这件事');return false;}
+  t.status='done';if(note)t.step=note;t.tl.push([tickClock(D),'做完']);
+  var r=root(D,t.root);
+  D.log.push({t:'msg',member:t.member,text:t.kind==='accept'?('验收完了，'+counts(D,r.id).done+' 件都过了。'):('「'+shortTitle(t)+'」做好了'+(t.deliverTo?'，交给'+MEM[t.deliverTo].name:'')+'。'),time:D.clock});
+  if(rootFinished(D,r))D.log.push({t:'msg',member:r.to[0],text:rootDoneText(D,r),time:D.clock});
+  wakeAccept(D);schedule(D);return true;
+}
+function doneSilent(D,t){
+  t.status='done';t.delivered=true;t.tl.push([tickClock(D),'做完']);
+  D.artifacts.push({id:'a'+D.artifacts.length,name:'任务'+t.id+'-v'+t.ver+'.md',task:t.id,member:t.member,ver:t.ver,time:D.clock});
+  wakeAccept(D);schedule(D);
+}
+function pipeDone(D,id,silent){
+  var t=task(D,id);if(!t||t.status!=='running')return false;
+  t.status='done';t.tl.push([tickClock(D),'交出第 '+t.ver+' 版']);
+  var r=root(D,t.root),st=stagesOf(D,r),nx=t.si<st.length-1?task(D,t.biz+'/'+st[t.si+1].key):null;
+  if(nx&&nx.stale){nx.stale=false;nx.status='queued';nx.ver=t.ver;nx.attempt++;nx.tl.push([D.clock,'上游交了新版本，重做']);}
+  D.artifacts.push({id:'a'+D.artifacts.length,name:'第'+t.biz+'章-'+st[t.si].key+'-v'+t.ver+'.md',task:t.id,member:t.member,ver:t.ver,time:D.clock});
+  if(!silent){
+    var tail=nx?(nx.status==='running'?'，'+MEM[nx.member].name+'接着做':'，等'+MEM[nx.member].name+'腾出手'):'，这一章走完了';
+    D.log.push({t:'sys',text:MEM[t.member].name+'交出第 '+t.biz+' 章的「'+st[t.si].need+'」'+tail,time:D.clock});
+  }
+  schedule(D);return true;
+}
+function runToEnd(D){
+  var n=0;
+  for(var i=0;i<400;i++){
+    var t=D.tasks.filter(function(x){return x.status==='running'&&x.kind==='work';}).sort(byOrder)[0];
+    if(!t)break;
+    if(t.pipe)pipeDone(D,t.id,true);else doneSilent(D,t);
+    n++;
+  }
+  return n;
+}
+function redoStage(D,id){
+  var t=task(D,id);if(!t||t.status!=='done'||!t.pipe)return;
+  var r=root(D,t.root),st=stagesOf(D,r),nx=t.si<st.length-1?task(D,t.biz+'/'+st[t.si+1].key):null;
+  t.status='queued';t.attempt++;t.tl.push([D.clock,'退回重做（第 '+t.attempt+' 次）']);
+  if(nx&&(nx.status==='done'||nx.status==='running'||nx.status==='waiting_approval')){nx.stale=true;nx.status='stale';nx.tl.push([D.clock,'上游重做，这一步要重来']);}
+  D.log.push({t:'sys',text:'退回重做：第 '+t.biz+' 章的「'+st[t.si].need+'」重来'+(nx?'，后面的「'+st[t.si+1].need+'」要按新版本重做':'，这一章要重新走完')+'。其他章不受影响',time:D.clock});
+  schedule(D);
+}
+function retryTask(D,id){
+  var t=task(D,id);if(!t||t.status!=='failed')return;
+  var r=root(D,t.root);
+  t.status='queued';t.attempt++;t.error='';t.tl.push([D.clock,'再试一次（第 '+t.attempt+' 次）']);
+  if(t.pipe){
+    var st=stagesOf(D,r),nx=t.si<st.length-1?task(D,t.biz+'/'+st[t.si+1].key):null;
+    if(nx&&(nx.status==='done'||nx.status==='running')){nx.stale=true;nx.status='stale';}
+    D.log.push({t:'sys',text:'第 '+t.biz+' 章的「'+st[t.si].need+'」再试一次',time:D.clock});
+  }else{
+    D.log.push({t:'sys',text:MEM[t.member].name+'再试一次「'+t.title+'」',time:D.clock});
+    D.tasks.forEach(function(a){if(a.kind==='accept'&&a.root===t.root&&a.status==='waiting_user'){a.status='waiting_delivery';a.userWhy='';}});
+  }
+  wakeAccept(D);schedule(D);toast('已安排再试一次');
+}
+function skipTask(D,id){
+  var t=task(D,id);if(!t||t.status!=='failed')return;
+  t.status='cancelled';t.cancelNote='你说先不管';t.tl.push([D.clock,'先不管']);
+  D.log.push({t:'sys',text:'「'+shortTitle(t)+'」先不管了，其他事照常',time:D.clock});
+  wakeAccept(D);schedule(D);
+}
+function decide(D,id,d){
+  var a=D.approvals.filter(function(x){return x.id===id;})[0];if(!a||a.status!=='pending')return;
+  var t=task(D,a.task);
+  a.status=d==='approve'?'approved':'rejected';a.receipt=d==='approve'?'已执行':'没执行';
+  t.status='running';t.since=0;t.step=d==='approve'?'已执行，继续做':'没执行，跳过这一步继续做';
+  t.tl.push([D.clock,d==='approve'?'你同意了':'你没同意']);
+  D.log.push({t:'sys',text:d==='approve'?('你同意了'+MEM[t.member].name+'的请求'):('你没同意'+MEM[t.member].name+'的请求（没执行）'),time:D.clock});
+  schedule(D);
+}
+function expireApprovals(D){
+  D.approvals.forEach(function(a){
+    if(a.status!=='pending')return;
+    a.status='expired';a.receipt='没执行任何操作';
+    var t=task(D,a.task);
+    if(t&&t.status==='waiting_approval'){t.reapprove=true;t.status='queued';t.tl.push([D.clock,'确认失效，恢复后重新问']);}
+  });
+}
+function pauseGroup(D){
+  if(D.group.state!=='run')return;
+  expireApprovals(D);
+  D.group.state='pausing';
+  D.tasks.forEach(function(t){if(t.status==='running')t.status='pausing';else if(t.reapprove&&t.status==='queued')t.status='paused';});
+  D.log.push({t:'sys',text:'你让停一下：正在做的会把手头这一步做完再停，排队的不会开始',time:D.clock});
+  D.pauseTimer=setTimeout(function(){if(D.group.state!=='pausing')return;D.group.state='paused';D.tasks.forEach(function(t){if(t.status==='pausing')t.status='paused';});if(S.D===D)render();},800);
+}
+function resumeGroup(D){
+  if(D.group.state!=='paused'&&D.group.state!=='pausing')return;
+  clearTimeout(D.pauseTimer);
+  D.group.state='run';
+  D.tasks.forEach(function(t){if(t.status==='paused'||t.status==='pausing'){t.status='queued';t.tl.push([D.clock,'继续']);}});
+  D.log.push({t:'sys',text:'继续：没做完的接着做',time:D.clock});
+  schedule(D);
+}
+function cancelTasks(D,ids){
+  var set=ids.slice();
+  D.tasks.forEach(function(t){
+    if(t.status==='cancelled'||t.status==='cancelling')return;
+    var dep=(t.deps||[]).some(function(d){return set.indexOf(d)>=0;});
+    var acc=t.kind==='accept'&&D.tasks.some(function(x){return set.indexOf(x.id)>=0&&x.root===t.root;});
+    if(set.indexOf(t.id)>=0||dep||acc){
+      set.push(t.id);
+      if(ST[t.status].slot||t.status==='waiting_approval'||t.status==='waiting_user')t.status='cancelling';else t.status='cancelled';
+    }
+  });
+  D.log.push({t:'sys',text:'取消了 '+ids.length+' 件事'+(set.length>ids.length?'，连同靠它们的 '+(set.length-ids.length)+' 件':''),time:D.clock});
+  setTimeout(function(){
+    set.forEach(function(id){var t=task(D,id);if(t&&t.status==='cancelling'){t.status='cancelled';t.cancelNote='你取消的';}});
+    D.approvals.forEach(function(a){if(a.status==='pending'&&set.indexOf(a.task)>=0){a.status='expired';a.receipt='这件事已取消';}});
+    if(S.D===D)render();
+  },700);
+}
+function cancelAll(D){cancelTasks(D,D.tasks.filter(function(t){return !isFinished(t);}).map(function(t){return t.id;}));}
+function setConn(D,on){
+  if(D.conn===on)return;
+  D.conn=on;
+  D.log.push({t:'sys',text:on?'重连成功，没做完的接着做':'断线了：没人开始新的事，在做的会做完手上这一步，重连后接着排',time:D.clock});
+  if(on)schedule(D);
+}
+function send(D){
+  var C=S.C,txt=(S.draft||'').trim()||'（示例）把第 4 章也拆成镜头表。';
+  if(!C.to.length){toast('先选发给谁');return;}
+  var title=txt.replace(/^（示例）/,''),r=mkRoot(D,{id:'R'+(D.roots.length+1),text:txt,mode:D.settings.mode,to:C.to.slice(),time:D.clock});
+  C.to.forEach(function(m,i){D.tasks.push(T({id:'N'+(D.tasks.length+1),root:r.id,member:m,title:title.length>12?title.slice(0,12)+'…':title,kind:'work',order:i+1,status:'queued',chain:m}));});
+  D.log.push({t:'user',root:r.id,time:D.clock},{t:'sys',text:'按「'+(D.settings.mode==='seq'?'顺序':'并发')+'」开始 · '+C.to.map(function(m){return MEM[m].name;}).join(C.mode==='seq'?' → ':'、'),time:D.clock});
+  S.draft='';S.scrollBottom=true;schedule(D);
+}
+function sendPipe(D){
+  var p=pipeOf(D,D.pipe),lines=(S.draftPipe||'').split('\n').map(function(s){return s.trim();}).filter(Boolean);
+  if(!lines.length)lines=['第 6 章','第 7 章'];
+  var r=mkRoot(D,{id:'R'+(D.roots.length+1),text:'按流水线处理：'+lines.join('、'),mode:D.settings.mode,to:p.stages.map(function(s){return s.m;}),pipe:p.id,pipeName:p.name,time:D.clock});
+  r.stages=JSON.parse(JSON.stringify(p.stages));r.cap=p.cap;
+  mkPipe(D,r,p,lines.map(function(s,i){return {biz:i+1,st:p.stages.map(function(){return 'queued';})};}));
+  D.log.push({t:'user',root:r.id,time:D.clock},{t:'sys',text:'按流水线「'+p.name+'」v'+p.ver+' 提交 '+lines.length+' 项 · '+(S.C.mode==='seq'?'一章做完再做下一章':'上游交出就能做下一章'),time:D.clock});
+  S.draftPipe='';S.scrollBottom=true;schedule(D);
+}
+function sendInterject(D){
+  var txt=(S.draft||'').trim()||'（示例）第 4 章只要 3 个镜头。';
+  var ids=S.C.ij.filter(function(id){var t=task(D,id);return t&&t.status==='running';});
+  if(!ids.length){toast('先选要插给谁');return;}
+  var names=uniq(ids.map(function(id){return MEM[task(D,id).member].name;})).join('、');
+  D.log.push({t:'me',text:txt,time:D.clock},{t:'sys',text:'已转给'+names+' · 只改你选的这 '+ids.length+' 件事，其他事不受影响',time:D.clock});
+  ids.forEach(function(id){var t=task(D,id);t.step='已收到你的补充';t.tl.push([D.clock,'收到你的插话']);});
+  S.draft='';S.C.ij=[];S.scrollBottom=true;
+}
+function memberSend(D,m){
+  var txt=(S.mt||'').trim()||'（示例）先回我一句。';
+  D.chats[m]=D.chats[m]||[];D.chats[m].push({t:'me',text:txt});
+  D.manualRun[m]={id:'manual-'+m,member:m,title:'回你的私信',kind:'manual',status:'running',since:0,step:'回你的私信'};
+  D.log.push({t:'sys',text:'你在成员页单独找了'+MEM[m].name+'，他手上的活先停下回你',time:D.clock});
+  S.mt='';toast('已发给'+MEM[m].name);
+  setTimeout(function(){
+    if(!D.chats[m])return;
+    D.chats[m].push({t:'m',text:'收到，我按你说的来，做完接着干。'});
+    delete D.manualRun[m];
+    if(S.D===D){schedule(D);render();}
+  },1600);
+}
+
+/* ───────── 弹层 ───────── */
+function rDlg(D,g){
+  var h='',wide='';
+  if(g.type==='pause'){
+    var run=activeTasks(D).length,wait=D.tasks.filter(function(t){return !isFinished(t)&&!isActive(t);}).length;
+    h='<h5>先停一下？</h5><p>正在做的 '+run+' 件事会把手头这一步做完再停；排队的 '+wait+' 件不会开始。已经做完的结果都留着。</p><div class="dlg-acts"><button type="button" class="btn" data-act="closeDlg">算了</button><button type="button" class="btn primary" data-act="pause" data-autofocus>停一下</button></div>';
+  }else if(g.type==='cancel'){
+    var t=task(D,g.id),dn=downstream(D,t).filter(function(x){return !isFinished(x);});
+    h='<h5>取消「'+esc(shortTitle(t))+'」？</h5><p>'+(dn.length?'后面靠它的 '+dn.length+' 件事也会取消。':'只取消这一件，其他事不受影响。')+'已经做完的不受影响。</p><div class="dlg-acts"><button type="button" class="btn" data-act="closeDlg">算了</button><button type="button" class="btn danger" data-act="cancel">取消这件事</button></div>';
+  }else if(g.type==='cancelAll'){
+    var n=D.tasks.filter(function(t){return !isFinished(t);}).length;
+    h='<h5>全部取消？</h5><p>现在没做完的 '+n+' 件事都会取消；已经做完的结果留着。</p><div class="dlg-acts"><button type="button" class="btn" data-act="closeDlg">算了</button><button type="button" class="btn danger" data-act="cancelAll">全部取消</button></div>';
+  }else if(g.type==='redo'){
+    var t2=task(D,g.id),st=stagesOf(D,root(D,t2.root)),nx=t2.si<st.length-1;
+    h='<h5>退回重做？</h5><p>「'+esc(st[t2.si].need)+'」会重做一遍'+(nx?'，后面的「'+esc(st[t2.si+1].need)+'」要按新版本重来':'，这一章要重新走完')+'。其他章不受影响。</p><div class="dlg-acts"><button type="button" class="btn" data-act="closeDlg">算了</button><button type="button" class="btn primary" data-act="redo">退回重做</button></div>';
+  }else if(g.type==='settings'){
+    h='<h5>默认执行方式</h5><div class="dlg-row">新消息默认<div class="seg"><button type="button" data-act="setMode" data-id="seq" aria-pressed="'+(D.settings.mode==='seq')+'">顺序</button><button type="button" data-act="setMode" data-id="par" aria-pressed="'+(D.settings.mode==='par')+'">并发</button></div></div>'
+      +'<div class="dlg-row">并发名额<span class="stepper"><button type="button" class="btn sm" data-act="quota" data-d="-1">−</button><b>'+D.settings.quota+'</b><button type="button" class="btn sm" data-act="quota" data-d="1">＋</button></span></div>'
+      +'<p>只影响之后发的消息；已经发出去的按当时的选择走。</p><div class="dlg-acts"><button type="button" class="btn primary" data-act="closeDlg">好了</button></div>';
+  }else if(g.type==='pipe'){
+    wide=' wide';
+    h='<h5>流水线</h5><p>常做的同类工作存成流水线，发消息时选「流水线」就能直接用，不用每次重新安排。改这里只影响之后提交的批次。</p>';
+    D.pipes.forEach(function(p){
+      h+='<div class="pipe-item"'+(D.pipe===p.id?' aria-current="true"':'')+'><b>'+esc(p.name)+'</b><small>v'+p.ver+' · '+p.stages.map(function(s){return MEM[s.m].name+'（'+esc(s.need)+'）';}).join(' → ')+' · 每步手上最多留 '+p.cap+' 件</small><span class="gap"></span>'
+        +(D.pipe===p.id?'<span class="only">正在用</span>':'<button type="button" class="btn sm" data-act="pipeUse" data-id="'+p.id+'">用它</button>')+'<button type="button" class="btn sm" data-act="pipeEdit" data-id="'+p.id+'">编辑</button></div>';
+    });
+    h+='<div class="dlg-acts"><button type="button" class="btn" data-act="closeDlg">关闭</button><button type="button" class="btn primary" data-act="pipeNew">新建流水线</button></div>';
+  }else if(g.type==='pipeEdit'){
+    var ed=S.edit;if(!ed)return '';
+    wide=' wide';
+    h='<h5>'+(ed.id?'编辑流水线':'新建流水线')+'</h5><p>按顺序写每一步：谁做、做什么。保存后带版本号，可以复用。</p><div class="dlg-row">名字<input id="pipeName" value="'+esc(ed.name)+'" placeholder="例如：粗剪 → 配音"></div>';
+    ed.stages.forEach(function(s,i){
+      h+='<div class="stage-row"><span class="sk">'+String.fromCharCode(65+i)+'</span><select class="pipe-m" data-i="'+i+'">'+ORDER.map(function(m){return '<option value="'+m+'"'+(m===s.m?' selected':'')+'>'+MEM[m].name+'</option>';}).join('')+'</select>'
+        +'<input class="pipe-need" data-i="'+i+'" value="'+esc(s.need)+'" placeholder="这一步做什么">'
+        +'<button type="button" class="btn sm ghost" data-act="pipeDel" data-i="'+i+'"'+(ed.stages.length<=2?' disabled':'')+'>删</button></div>';
+    });
+    h+='<div class="dlg-row"><button type="button" class="btn sm" data-act="pipeAdd"'+(ed.stages.length>=ORDER.length?' disabled':'')+'>＋ 加一步</button><span class="gap"></span>每步手上最多留<span class="stepper"><button type="button" class="btn sm" data-act="pipeCap" data-d="-1">−</button><b>'+ed.cap+'</b><button type="button" class="btn sm" data-act="pipeCap" data-d="1">＋</button></span>件</div>'
+      +'<div class="dlg-acts"><button type="button" class="btn" data-act="pipeDlg">返回</button><button type="button" class="btn primary" data-act="pipeSave">保存</button></div>';
+  }
+  return '<div class="mask" data-act="closeDlg"><div class="dlg'+wide+'" data-act="noop" role="dialog" aria-modal="true">'+h+'</div></div>';
+}
+
+/* ───────── 演示按钮 ───────── */
+var DEMO={
+  a:function(D){done(D,'T1');},
+  b:function(D){done(D,'T2');},
+  a1:function(D){done(D,'T1');},
+  a2:function(D){done(D,'T2');},
+  acc:function(D){done(D,'T4');},
+  a3:function(D){if(!pipeDone(D,'3/A'))toast('第 3 章的导演现在没在做');},
+  a4:function(D){if(!pipeDone(D,'4/A'))toast('第 4 章的导演现在没在做');},
+  b2:function(D){if(!pipeDone(D,'2/B'))toast('第 2 章的剪辑现在没在做');},
+  fail:function(D){var t=task(D,'3/B');if(!t||t.status!=='running'){toast('第 3 章的剪辑现在没在做');return;}t.status='failed';t.error='工具超时（连续 3 次）';D.log.push({t:'sys',text:'第 3 章的「剪成 15 秒片段」没做成：工具超时。只卡住这一章后面的调色，其他章照常',time:D.clock});},
+  run:function(D){var n=runToEnd(D),r=D.roots[0];if(rootFinished(D,r))D.log.push({t:'msg',member:r.to[0],text:rootDoneText(D,r),time:D.clock});toast(n?('跑到最后：又完成 '+n+' 步'):'已经都做完了');},
+  tick:function(D){var n=0;for(var i=0;i<2;i++){var t=D.tasks.filter(function(x){return x.status==='running'&&x.kind==='work';}).sort(byOrder)[0];if(!t)break;doneSilent(D,t);n++;}if(!n)toast('没有在跑的了');},
+  all:function(D){runToEnd(D);var c=counts(D,'R1');D.log.push({t:'sys',text:'跑到最后：完成 '+c.done+' / '+c.work+(c.fail?'，'+c.fail+' 件没做成':''),time:D.clock});},
+  retry:function(D){retryTask(D,S.scn==='batch'?'T14':'T5');},
+  skip:function(D){skipTask(D,'T5');},
+  t1:function(D){done(D,'T1');},
+  pause:function(D){pauseGroup(D);},
+  resume:function(D){resumeGroup(D);},
+  cancel2:function(D){cancelTasks(D,['T11']);},
+  cancelAll:function(D){cancelAll(D);},
+  off:function(D){setConn(D,false);},
+  on:function(D){setConn(D,true);},
+  ij:function(D){var t=task(D,'T4');if(!t||t.status!=='running'){toast('编剧现在没在做这件事');return;}D.log.push({t:'me',text:'第 4 章只要 3 个镜头。',time:D.clock},{t:'sys',text:'已转给编剧 · 只改这一件事，其他事不受影响',time:D.clock});t.step='已收到你的补充';},
+  new:function(D){
+    var r=mkRoot(D,{id:'R3',text:'把第 4 章也拆成镜头表，同时剪预告。',mode:'par',to:['A','B'],time:D.clock});
+    D.tasks.push(T({id:'N1',root:'R3',member:'A',title:'拆第 4 章分镜',kind:'work',order:1,status:'queued',chain:'A'}));
+    D.tasks.push(T({id:'N2',root:'R3',member:'B',title:'剪预告',kind:'work',order:2,status:'queued',chain:'B'}));
+    D.log.push({t:'user',root:'R3',time:D.clock},{t:'sys',text:'按「并发」开始 · 导演、剪辑 · 前面那条消息还没做完，这两位会等它',time:D.clock});
+    schedule(D);
+  },
+  fin:function(D){done(D,'T4');}
+};
+
+/* ───────── 状态与渲染 ───────── */
+var S={vp:'desktop',theme:'dark',D:null,scn:'seq',view:'group',detail:null,panelOpen:false,expand:{},focusFail:{},dlg:null,menu:null,picker:false,C:null,edit:null,draft:'',draftPipe:'',mt:'',scrollTop:false,scrollBottom:false};
+var toastTimer=null;
+function toast(msg){var t=$('toast');t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.hidden=true;},2400);}
+function syncEdit(){
+  var ed=S.edit;if(!ed)return;
+  var nm=$('pipeName');if(nm)ed.name=nm.value.trim();
+  document.querySelectorAll('.pipe-m').forEach(function(s){ed.stages[+s.getAttribute('data-i')].m=s.value;});
+  document.querySelectorAll('.pipe-need').forEach(function(s){ed.stages[+s.getAttribute('data-i')].need=s.value.trim();});
+}
+function savePipe(D){
+  var ed=S.edit;if(!ed)return;
+  syncEdit();
+  var name=ed.name||'未命名流水线',stages=ed.stages.map(function(s,i){return {key:String.fromCharCode(65+i),m:s.m,need:s.need||'做这一步'};});
+  var p=ed.id?pipeOf(D,ed.id):null;
+  if(p){p.name=name;p.stages=stages;p.cap=ed.cap;p.ver++;}
+  else{p={id:'p'+(D.pipes.length+1),name:name,ver:1,cap:ed.cap,stages:stages};D.pipes.push(p);}
+  D.pipe=p.id;S.edit=null;S.dlg=null;
+  toast('已保存「'+name+'」v'+p.ver+' · 之后提交的批次按它执行');
+}
+function H(ev){
+  var el=ev.target.closest?ev.target.closest('[data-act]'):null;if(!el)return;
+  var a=el.getAttribute('data-act'),id=el.getAttribute('data-id'),D=S.D;
+  if(a==='noop')return;
+  switch(a){
+    case 'vp':S.vp=id;S.panelOpen=false;S.detail=null;break;
+    case 'theme':S.theme=S.theme==='dark'?'light':'dark';break;
+    case 'scn':load(id);return;
+    case 'demo':if(id==='reset')load(S.scn);else{DEMO[id](D);render();}return;
+    case 'view':S.view=id;S.menu=null;S.detail=null;break;
+    case 'menu':S.menu=S.menu==='main'?null:'main';break;
+    case 'members':S.menu=S.menu==='members'?null:'members';break;
+    case 'openPanel':S.panelOpen=true;S.menu=null;break;
+    case 'closePanel':S.panelOpen=false;S.detail=null;break;
+    case 'openRoot':S.panelOpen=true;S.expand[id]=true;S.focusFail[id]=false;S.detail=null;break;
+    case 'openFail':S.panelOpen=true;S.expand[id]=true;S.focusFail[id]=true;S.detail=null;break;
+    case 'expand':S.expand[id]=!S.expand[id];break;
+    case 'task':S.detail=id;S.panelOpen=true;break;
+    case 'back':S.detail=null;break;
+    case 'mode':S.C.mode=id;break;
+    case 'kind':S.C.kind=id;S.C.ij=id==='interject'?activeTasks(D).filter(function(t){return t.status==='running';}).map(function(t){return t.id;}):[];break;
+    case 'ij':{var i=S.C.ij.indexOf(id);if(i>=0)S.C.ij.splice(i,1);else S.C.ij.push(id);break;}
+    case 'picker':S.picker=!S.picker;break;
+    case 'to':{var j=S.C.to.indexOf(id);if(j>=0)S.C.to.splice(j,1);else S.C.to.push(id);break;}
+    case 'rmTo':S.C.to=S.C.to.filter(function(m){return m!==id;});break;
+    case 'send':if(S.C.kind==='pipe')sendPipe(D);else if(S.C.kind==='interject')sendInterject(D);else send(D);break;
+    case 'msend':memberSend(D,id);break;
+    case 'decide':decide(D,id,el.getAttribute('data-d'));break;
+    case 'retry':retryTask(D,id);break;
+    case 'skip':skipTask(D,id);break;
+    case 'pauseDlg':S.dlg={type:'pause'};S.menu=null;break;
+    case 'pause':pauseGroup(D);S.dlg=null;break;
+    case 'resume':resumeGroup(D);break;
+    case 'cancelDlg':S.dlg={type:'cancel',id:id};break;
+    case 'cancel':cancelTasks(D,[S.dlg.id]);S.dlg=null;break;
+    case 'cancelAllDlg':S.dlg={type:'cancelAll'};S.menu=null;break;
+    case 'cancelAll':cancelAll(D);S.dlg=null;break;
+    case 'redoDlg':S.dlg={type:'redo',id:id};break;
+    case 'redo':redoStage(D,S.dlg.id);S.dlg=null;break;
+    case 'settings':S.dlg={type:'settings'};S.menu=null;break;
+    case 'setMode':D.settings.mode=id;S.C.mode=id;break;
+    case 'quota':D.settings.quota=clamp(D.settings.quota+ +el.getAttribute('data-d'),1,8);break;
+    case 'pipeDlg':S.dlg={type:'pipe'};S.menu=null;S.edit=null;break;
+    case 'pipeUse':D.pipe=id;break;
+    case 'pipeEdit':{var p=pipeOf(D,id);S.edit={id:p.id,name:p.name,ver:p.ver,cap:p.cap,stages:JSON.parse(JSON.stringify(p.stages))};S.dlg={type:'pipeEdit'};break;}
+    case 'pipeNew':S.edit={id:null,name:'',cap:2,stages:[{key:'A',m:'A',need:''},{key:'B',m:'B',need:''}]};S.dlg={type:'pipeEdit'};break;
+    case 'pipeAdd':syncEdit();if(S.edit.stages.length<ORDER.length)S.edit.stages.push({key:'',m:ORDER.filter(function(m){return !S.edit.stages.some(function(s){return s.m===m;});})[0]||'A1',need:''});break;
+    case 'pipeDel':syncEdit();if(S.edit.stages.length>2)S.edit.stages.splice(+el.getAttribute('data-i'),1);break;
+    case 'pipeCap':syncEdit();S.edit.cap=clamp(S.edit.cap+ +el.getAttribute('data-d'),1,4);break;
+    case 'pipeSave':savePipe(D);break;
+    case 'closeDlg':S.dlg=null;S.edit=null;break;
+  }
+  render();
+}
+function render(){
+  var D=S.D;
+  $('vp').setAttribute('data-vp',S.vp);
+  document.documentElement.setAttribute('data-theme',S.theme);
+  $('themeBtn').textContent=S.theme==='dark'?'浅色':'深色';
+  document.querySelectorAll('.tbtn[data-act="vp"]').forEach(function(b){b.setAttribute('aria-pressed',String(b.getAttribute('data-id')===S.vp));});
+  var log=$('log');
+  var atB=log?(log.scrollHeight-log.scrollTop-log.clientHeight<24):true,st=log?log.scrollTop:0;
+  var ta=$('ta'),focusId=document.activeElement&&document.activeElement.id,selS=(ta&&document.activeElement===ta)?ta.selectionStart:null;
+  $('main').innerHTML=rMain(D);
+  $('side').innerHTML=rPanel(D);
+  $('app').className='app'+(S.panelOpen?' open':'');
+  $('overlay').innerHTML=S.dlg?rDlg(D,S.dlg):'';
+  if(S.dlg){var f=$('overlay').querySelector('[data-autofocus]');if(f)f.focus();}
+  else if(focusId==='ta'){var t2=$('ta');if(t2){t2.focus();if(selS!=null)t2.setSelectionRange(selS,selS);}}
+  var nl=$('log');
+  if(nl){if(S.scrollTop){nl.scrollTop=0;S.scrollTop=false;}else if(S.scrollBottom){nl.scrollTop=nl.scrollHeight;S.scrollBottom=false;}else nl.scrollTop=atB?nl.scrollHeight:st;}
+  var nm=$('mlog');if(nm)nm.scrollTop=nm.scrollHeight;
+}
+function renderChrome(){
+  $('scnBar').innerHTML=SCN.map(function(s,i){return '<button type="button" class="scnbtn" data-act="scn" data-id="'+s.id+'" aria-pressed="'+(s.id===S.scn)+'"><i>'+(i+1)+'</i><b>'+s.title+'</b></button>';}).join('');
+  var def=SCN.filter(function(s){return s.id===S.scn;})[0];
+  $('demoBar').innerHTML='<b>演示操作</b><span>不属于产品界面，只是把假数据往前推</span>'+def.demo.map(function(d){return '<button type="button" class="dbtn" data-act="demo" data-id="'+d[0]+'">'+d[1]+'</button>';}).join('');
+}
+function load(id){
+  var def=SCN.filter(function(s){return s.id===id;})[0];
+  S.D=def.build();S.scn=id;S.view='group';S.detail=null;S.panelOpen=false;S.expand={};S.focusFail={};S.dlg=null;S.menu=null;S.picker=false;S.edit=null;S.scrollTop=true;
+  S.C={kind:def.compose.kind,to:(def.compose.to||[]).slice(),mode:def.compose.mode,ij:[]};
+  S.draft='';S.draftPipe='';S.mt='';
+  $('scnDesc').textContent=def.desc;
+  $('stageCaption').textContent='点头部那句话或「看看安排」打开「进行中的事」；点成员头像单独和他说话。手机档里它们在右上角和底部。';
+  renderChrome();render();
+}
+document.addEventListener('click',H);
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&(S.dlg||S.menu||S.picker)){S.dlg=null;S.menu=null;S.picker=false;S.edit=null;render();}});
+document.addEventListener('input',function(e){var t=e.target;if(t.id==='ta'){if(S.C.kind==='pipe')S.draftPipe=t.value;else S.draft=t.value;}else if(t.id==='mta'){S.mt=t.value;}});
+load('seq');
+setInterval(function(){
+  var D=S.D;if(!D)return;
+  D.tasks.forEach(function(t){if(ST[t.status].slot)t.since=(t.since||0)+1;});
+  document.querySelectorAll('[data-el]').forEach(function(n){var t=task(D,n.getAttribute('data-el'));if(t)n.textContent='已 '+fmtEl(t.since);});
+},1000);
+
+})();
+</script>
+</body>
+</html>

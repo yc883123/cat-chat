@@ -14,6 +14,10 @@ class MemberRunsTests(unittest.TestCase):
     api = wire.CrewWireTests.api
     create_team = wire.CrewWireTests.create_team
     wait_for_reply = wire.CrewWireTests.wait_for_reply
+    # 成员 id 由 CrewWireTests 统一生成；借用 setUp 的类必须一并借用这两个，
+    # 否则夹具在 setUp 里读不到 AGENT_SUFFIX / agent_id（AttributeError 而非断言失败）。
+    AGENT_SUFFIX = wire.CrewWireTests.AGENT_SUFFIX
+    agent_id = wire.CrewWireTests.agent_id
 
     def bind(self, crew, mid='director'):
         return self.api(f'/{crew}/members/{mid}/conversation', {})['conversation_id']

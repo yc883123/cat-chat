@@ -34,6 +34,14 @@ export function orgTree(rows) {
   };
   return `<div class="crew-org"><b class="crew-org-node">你</b><div class="crew-level">${rows.filter(r => !r.reports_to).map(branch).join('')}</div></div>`;
 }
+// 名称留空时的默认名：一位组长独占用「X 的协作对话」，有组员或多位组长用「X 等 N 位的协作对话」。
+// 组长口径与 orgTree 一致（reports_to 为空）；总长远小于后端 160 字上限。
+export function defaultCrewName(selected) {
+  if (!selected.length) return '协作对话';
+  const leader = selected.find(r => !r.reports_to) || selected[0];
+  const name = Array.from(leader.name || leader.member_id || '组长').slice(0, 24).join('');
+  return selected.length === 1 ? `${name} 的协作对话` : `${name} 等 ${selected.length} 位的协作对话`;
+}
 const RULES = [
   ['show_handoffs','显示成员间的交接','在对话里查看派活、交付与退回。'],
   ['ask_before_execute','执行前先问我','审批、自动权限的成员执行工具前先确认；完全权限的成员直接执行。'],
@@ -50,7 +58,7 @@ export function mountSetup(root, existing, { save, cancel }) {
   const { signal } = controller;
   const rules = Object.fromEntries(RULES.map(([key], i) => [key,existing?.rules?.[key] ?? i !== 2]));
   let rows = [], saving = false, fingerprint = '', submitId, ready = false, error = '';
-  root.innerHTML = `<div class="crew-setup"><div class="crew-setup-main"><div><h2>${existing ? '成员与 API' : '新建协作对话'}</h2><p>选择这次参加的 Agent，指定汇报对象和每位成员使用的模型。</p></div><label>对话名称<input id="crewName" maxlength="160" placeholder="给这次协作起个名字" value="${esc(existing?.name)}"></label><div><h3>选择成员</h3><div class="crew-table" id="crewRows">正在读取 Agent…</div></div><div><h3>对话规则</h3>${RULES.map(([k,label,hint]) => `<label class="crew-switch"><input type="checkbox" role="switch" data-rule="${k}" ${rules[k] ? 'checked' : ''}><span>${label}<small>${hint}</small></span></label>`).join('')}</div></div><aside class="crew-setup-side"><h3>这样组出来的上下级</h3><div id="crewOrg"></div><div class="crew-warning" id="crewSetupError" role="alert" hidden></div><p class="crew-note">不 @ 时，消息发给所有组长。成员可以查阅群聊文字，相关内容会发给该成员使用的模型。全组可见附件名，原件只随对应任务提供给收件人。</p><div class="crew-buttons"><button data-cancel>取消</button><button class="crew-primary" data-save disabled>${existing ? '保存成员配置' : '建好，开始对话'}</button></div></aside></div>`;
+  root.innerHTML = `<div class="crew-setup"><div class="crew-setup-main"><div class="crew-setup-head"><button type="button" class="crew-setup-back" data-back aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"></path></svg></button><div><h2>${existing ? '成员与 API' : '新建协作对话'}</h2><p>选择这次参加的 Agent，指定汇报对象和每位成员使用的模型。</p></div></div><label>对话名称<input id="crewName" maxlength="160" placeholder="给这次协作起个名字" value="${esc(existing?.name)}"></label><div><h3>选择成员</h3><div class="crew-table" id="crewRows">正在读取 Agent…</div></div><div><h3>对话规则</h3>${RULES.map(([k,label,hint]) => `<label class="crew-switch"><input type="checkbox" role="switch" data-rule="${k}" ${rules[k] ? 'checked' : ''}><span>${label}<small>${hint}</small></span></label>`).join('')}</div></div><aside class="crew-setup-side"><h3>这样组出来的上下级</h3><div id="crewOrg"></div><div class="crew-warning" id="crewSetupError" role="alert" hidden></div><p class="crew-note">不 @ 时，消息发给所有组长。成员可以查阅群聊文字，相关内容会发给该成员使用的模型。全组可见附件名，原件只随对应任务提供给收件人。</p><div class="crew-buttons"><button data-cancel>取消</button><button class="crew-primary" data-save disabled>${existing ? '保存成员配置' : '建好，开始对话'}</button></div></aside></div>`;
   const find = selector => root.querySelector(selector);
   const chosen = () => rows.filter(r => r.selected);
   function validate() {
@@ -59,12 +67,15 @@ export function mountSetup(root, existing, { save, cancel }) {
     const modelError = selected.some(r => r.missing || !profiles().some(p => p.model_key === r.model_key) || !r.models.includes(r.model_name));
     const missing = selected.find(r => r.missing);
     const message = error || (ready && graphError) || (missing ? `「${missing.name}」已从设置删除，请取消勾选后再保存。` : '');
-    find('#crewName').disabled = saving;
-    for (const control of root.querySelectorAll('[data-rule], [data-cancel]')) control.disabled = saving;
+    const nameInput = find('#crewName');
+    nameInput.disabled = saving;
+    // 名称可以留空：留空就按勾选的成员自动生成，提示里直接写出会用到的名字。
+    nameInput.placeholder = existing?.name ? '留空则沿用现在的名称' : `留空则用「${defaultCrewName(selected)}」`;
+    for (const control of root.querySelectorAll('[data-rule], [data-cancel], [data-back]')) control.disabled = saving;
     find('#crewSetupError').textContent = message;
     find('#crewSetupError').hidden = !message;
     find('#crewOrg').innerHTML = orgTree(graphError ? [] : selected);
-    find('[data-save]').disabled = saving || !ready || !!graphError || modelError || !find('#crewName').value.trim();
+    find('[data-save]').disabled = saving || !ready || !!graphError || modelError;
   }
   function renderRows() {
     if (signal.aborted) return;
@@ -126,11 +137,12 @@ export function mountSetup(root, existing, { save, cancel }) {
   root.addEventListener('click',async event => {
     if (saving) return;
     if (event.target.closest('[data-cancel]')) return cancel();
+    if (event.target.closest('[data-back]')) return cancel();
     if (event.target.closest('[data-reload]')) return load();
     if (event.target.closest('[data-retry]')) return catalog(rows.find(r => r.member_id === event.target.closest('[data-row]').dataset.row),'',true);
     if (!event.target.closest('[data-save]') || find('[data-save]').disabled) return;
     const members = chosen().map(({agent_id,reports_to,model_key,model_name,permission_mode,reasoning_effort}) => ({agent_id,permission_mode,reasoning_effort,reports_to:reports_to || 'user',model_key,model_name,provider_id:profiles().find(p=>p.model_key === model_key)?.id}));
-    const body = {name:find('#crewName').value.trim(), members,rules:{...rules}};
+    const body = {name:find('#crewName').value.trim() || existing?.name || defaultCrewName(chosen()), members,rules:{...rules}};
     if (existing) body.expected_revision = existing.revision;
     const signature = JSON.stringify(body);
     if (fingerprint !== signature) { submitId = requestId(); fingerprint = signature; }

@@ -62,6 +62,12 @@ class LocalCrewProvider(BaseHTTPRequestHandler):
 
 
 class CrewWireTests(unittest.TestCase):
+    # 成员 id 取自 Agent id。真实安装里 Agent id 是生成的，默认值与内置 Agent 同名也没关系；
+    # 需要「一定不和内置撞名」的夹具（浏览器保存成员配置）设一个后缀即可。
+    AGENT_SUFFIX = ''
+
+    def agent_id(self, mid):
+        return mid + self.AGENT_SUFFIX
     def serve(self, server):
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval':0.03}, daemon=True)
         thread.start()
@@ -88,7 +94,7 @@ class CrewWireTests(unittest.TestCase):
         cfg.data.update(data_dir=str(base/'data'), workspace_dir=str(base/'workspace'), mcp_servers=[], providers=[
             {'id':mid,'name':name,'kind':'online','base_url':f'{url}/{mid}/v1','api_key':'loopback-only',
              'request_format':'openai_chat','model':'story-model'} for mid,name in self.names], agents=[
-            {'id':mid,'name':name,'system_prompt':f'你是{name}', 'tool_scope':['read_file'], 'skill_ids':[]} for mid,name in self.names])
+            {'id':self.agent_id(mid),'name':name,'system_prompt':f'你是{name}', 'tool_scope':['read_file'], 'skill_ids':[]} for mid,name in self.names])
         cfg.save()
         self.app = NaibaChatApp(paths=paths)
         self.addCleanup(self.app.stop)
@@ -112,9 +118,14 @@ class CrewWireTests(unittest.TestCase):
         self.fail(f'Missing {text!r}: {page}')
 
     def create_team(self):
+        # provider_id / model_key 仍按原供应商 id（种子供应商就叫 director）；只有 agent_id 可能带后缀。
         return self.api(body={'request_id':'create','name':'灯塔分组','members':[
-            {'agent_id':mid,'reports_to':'user' if mid=='director' else 'director','provider_id':mid,
+            {'agent_id':self.agent_id(mid),'reports_to':'user' if mid=='director' else self.agent_id('director'),'provider_id':mid,
              'model_key':'online:'+mid,'model_name':'story-model'} for mid,_ in self.names]})['crew']['id']
+
+    def crew_member_ids(self):
+        """本次协作里真实的成员 id（夹具给 agent id 加了后缀时用得上）。"""
+        return [self.agent_id(mid) for mid, _ in self.names]
 
     def test_addressed_text_reaches_only_the_selected_member_over_the_wire(self):
         cid = self.create_team()

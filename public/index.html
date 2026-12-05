@@ -140,7 +140,7 @@
         <button type="button" class="control-button tiny super-agent-multi-toggle" id="superAgentMultiToggle" hidden>多选</button>
         <div id="crewSidebar" class="crew-rail" hidden>
           <button class="control-button primary super-agent-new-task" id="crewNew" type="button">＋ 新建协作对话</button>
-          <div class="super-agent-panel-head"><strong>协作对话</strong></div>
+          <div class="super-agent-panel-head"><strong>协作对话</strong><button class="crew-rail-manage" id="crewManage" type="button" aria-pressed="false">管理</button></div>
           <div id="crewList" class="crew-list"></div>
           <small>成员来自设置中的 Agent</small>
         </div>
@@ -2266,7 +2266,7 @@
       </section>
 
       <section class="super-agent-view" id="superAgentView" hidden aria-label="任务总管">
-        <nav class="crew-tabs" aria-label="任务总管页面"><strong>任务总管</strong><button type="button" id="taskTab" aria-pressed="true" hidden>任务</button><button type="button" id="crewTab" aria-pressed="false">协作对话</button><span id="crewActions" hidden></span></nav>
+        <nav class="crew-tabs" aria-label="任务总管页面"><button class="icon-button sidebar-expand-btn" id="crewExpandSidebar" type="button" title="展开侧栏" aria-label="展开侧栏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"></path><path d="M5 6l6 6-6 6"></path></svg></button><button class="icon-button mobile-only" id="crewOpenSidebar" type="button" title="打开导航" aria-label="打开导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg></button><strong>任务总管</strong><button type="button" id="taskTab" aria-pressed="true" hidden>任务</button><button type="button" id="crewTab" aria-pressed="false">协作对话</button><span id="crewActions" hidden></span></nav>
         <section id="crewPage" class="crew-page" hidden aria-label="协作对话"><div id="crewNotice" role="status" hidden></div><div id="crewBody"></div></section>
         <div class="super-agent-columns" id="taskPage">
           <header class="super-agent-workspace-topbar">
@@ -2485,6 +2485,7 @@
         </form>
         <div class="composer-meta">
           <div class="composer-meta-left">
+            <span class="crew-member-locked">配置由组长在「成员与 API」设定</span>
             <div class="composer-workspace" id="composerWorkspace">
               <span class="composer-workspace-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"></path></svg>

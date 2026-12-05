@@ -11914,6 +11914,9 @@ html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .message
 .crew-tabs strong{font-size:15px;margin-right:8px}
 .crew-tabs>button{align-self:stretch;background:none;border:0;color:var(--muted);padding:0 12px}
 .crew-tabs>button[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent-solid);color:var(--accent-solid);font-weight:700}
+/* 页签行同时是视图顶栏：侧栏入口沿用顶栏那两颗图标按钮，收掉 .crew-tabs>button 的拉伸与内边距。
+   显隐只由 .sidebar-expand-btn / .mobile-only 决定，这里不写 display。 */
+.crew-tabs>button.sidebar-expand-btn,.crew-tabs>button.mobile-only{flex:none;align-self:center;width:34px;height:34px;padding:0;margin:0;color:var(--muted)}
 #crewActions{display:flex;gap:6px;margin-left:auto}
 .crew-page,#crewBody,.crew-column,.crew-rail{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1}
 .crew-page{position:relative;background:var(--bg);overflow:hidden}
@@ -11939,6 +11942,10 @@ html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .message
 .crew-list-item b,.crew-list-item small,.crew-who small,.crew-person small,.crew-switch small,.crew-mention small,.crew-org-node small{display:block}
 .crew-list-item b,.crew-who small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .crew-rail small{color:var(--sidebar-muted)}
+/* 侧栏「管理」入口：与面板标题同排，普通文字按钮（不抢「新建」的主按钮位）。 */
+.crew-rail-manage{border:0;background:transparent;color:var(--sidebar-muted);font-size:11px;padding:2px 6px;border-radius:6px;cursor:pointer}
+.crew-rail-manage:hover{color:var(--sidebar-text);background:var(--sidebar-hover)}
+.crew-rail-manage[aria-pressed=true]{color:var(--sidebar-text);background:var(--sidebar-hover)}
 .crew-avatar{width:30px;height:30px;flex:none;border-radius:9px;background:var(--accent-solid);color:white;display:inline-grid;place-items:center;font-weight:700;overflow:hidden}
 .crew-avatar img{width:100%;height:100%;object-fit:cover}
 .crew-color-1{background:#277aae}
@@ -11949,7 +11956,14 @@ html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .message
 .crew-stack .crew-avatar{width:19px;height:20px;font-size:11px;border:1px solid var(--sidebar);margin-right:-5px;border-radius:6px}
 .crew-setup{display:grid;grid-template-columns:minmax(0,1fr) clamp(250px,25%,340px);flex:1;min-height:0;overflow:auto}
 .crew-setup-main,.crew-setup-side{padding:20px 22px;display:flex;flex-direction:column;gap:17px;min-width:0}
-.crew-setup-main p,.crew-note,.crew-handoffs{color:var(--muted);font-size:12px}
+.crew-setup-main p,.crew-note{color:var(--muted);font-size:12px}
+/* 设置页占满整个右侧内容区，要有自己的返回键回到刚才那条协作对话。
+   选择器要压过 .crew-page button:not(.message-row button) 的通用按钮外观。 */
+.crew-setup-head{display:flex;align-items:flex-start;gap:8px}
+.crew-setup-head>div{flex:1;min-width:0}
+.crew-page .crew-setup-head .crew-setup-back{flex:none;width:28px;height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted);margin-top:-2px}
+.crew-page .crew-setup-head .crew-setup-back:hover{background:var(--surface-2);color:var(--text)}
+.crew-setup-back svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .crew-setup-main>label{display:grid;gap:6px;font-weight:650}
 .crew-page input:not([type=checkbox]),.crew-page select{border:1px solid var(--line-strong);border-radius:8px;color:var(--text);background:var(--surface);padding:6px 8px;min-width:0;width:100%}
 .crew-table,.crew-org,.crew-person{border:1px solid var(--line);border-radius:11px;background:var(--surface)}
@@ -11980,26 +11994,95 @@ html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .message
 .crew-level:not(:empty)::before{content:'';position:absolute;top:0;left:50%;height:15px;border-left:1px solid var(--line-strong)}
 .crew-warning{border-radius:8px;background:var(--danger-soft);color:var(--danger);padding:8px}
 .crew-note{border:1px dashed var(--accent);background:var(--accent-soft);border-radius:9px;padding:10px}
-.crew-buttons,.crew-files,.crew-input-actions,.crew-filters{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.crew-buttons,.crew-files,.crew-input-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .crew-chat{display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,23%,300px);min-height:0;flex:1}
-.crew-chat-head,.crew-card header{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
-.crew-chat-head{border-bottom:1px solid var(--line);padding:9px 16px;background:var(--surface)}
-.crew-chat-head h2{font-size:14px;min-width:0;overflow-wrap:anywhere}
-.crew-badge,.crew-filters button{font-size:11px;border-radius:30px}
-.crew-badge,.crew-filters button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-solid);padding:3px 8px}
-.crew-filters{margin-left:auto}
-.crew-handoffs[hidden],.crew-input-actions button[hidden]{display:none}
+/* ── 头部：始终一行。组名截图、状态胶囊、页面切换器、暂停、⋯ ── */
+.crew-chat-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--surface);position:relative;z-index:3;flex:none;min-height:44px}
+.crew-chat-head h2{font-size:14px;margin:0;min-width:0;max-width:min(34%,260px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.crew-head-gap{flex:1;min-width:0}
+.crew-status{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:min(42%,300px);padding:2px 9px;border-radius:30px;font-size:11.5px;line-height:1.6;background:var(--surface-2);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crew-status::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:var(--line-strong)}
+.crew-status[data-state=running]{background:var(--success-soft,color-mix(in srgb,var(--success) 16%,var(--surface)));color:color-mix(in srgb,var(--success) 72%,var(--text))}
+.crew-status[data-state=running]::before{background:var(--success);box-shadow:0 0 0 0 color-mix(in srgb,var(--success) 60%,transparent);animation:crewPulse 1.6s infinite}
+.crew-status[data-state=approval]{background:color-mix(in srgb,var(--warning) 16%,var(--surface));color:color-mix(in srgb,var(--warning) 74%,var(--text))}
+.crew-status[data-state=approval]::before{background:var(--warning)}
+.crew-status[data-state=failed]{background:color-mix(in srgb,var(--danger) 16%,var(--surface));color:color-mix(in srgb,var(--danger) 74%,var(--text))}
+.crew-status[data-state=failed]::before{background:var(--danger)}
+.crew-status[data-state=paused]::before{background:var(--warning)}
+@keyframes crewPulse{70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
+/* 页面切换器：群聊一颗胶囊 + 一竖线 + 成员头像（超出上限进「+N」） */
+.crew-switcher{display:flex;align-items:center;gap:6px;flex:none;min-width:0}
+.crew-switcher-sep{width:1px;height:16px;background:var(--line-strong);flex:none}
+.crew-page .crew-switcher .crew-grp{height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap;display:inline-grid;place-items:center}
+.crew-page .crew-switcher .crew-grp[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent-solid)}
+.crew-avs{display:flex;align-items:center;gap:4px;min-width:0}
+.crew-page .crew-avs .crew-av{padding:0;border:0;background:transparent;border-radius:9px;line-height:0;flex:none}
+.crew-av-box{position:relative;display:inline-block;border-radius:8px}
+.crew-avs .crew-av .crew-avatar{width:26px;height:26px;border-radius:8px;font-size:11px}
+.crew-avs .crew-av[aria-pressed=true] .crew-avatar{box-shadow:0 0 0 2px var(--accent-solid)}
+.crew-av-dot{position:absolute;right:-2px;bottom:-2px;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--surface);background:var(--line-strong);font-style:normal;display:block}
+.crew-av-dot[data-state=running]{background:var(--success)}
+.crew-av-dot[data-state=approval]{background:var(--warning)}
+.crew-av-dot[data-state=failed]{background:var(--danger)}
+.crew-av-dot[data-state=idle]{background:var(--line-strong)}
+.crew-page .crew-avs-more{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--muted);font-size:11.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;position:relative;flex:none}
+.crew-avs-more[hidden]{display:none!important}
+.crew-avs-more .crew-av-dot{position:static;border:0;width:7px;height:7px}
+.crew-page .crew-chat-head .crew-btn{flex:none;height:28px;padding:0 10px;border-radius:8px;font-size:12px}
+.crew-page .crew-chat-head .crew-btn-ghost{border-color:transparent;background:transparent;color:var(--muted);font-size:16px;width:28px;padding:0;letter-spacing:1px}
+.crew-page .crew-chat-head .crew-btn-ghost:hover{background:var(--surface-2);color:var(--text)}
+.crew-input-actions button[hidden]{display:none}
+/* ⋯ 菜单与成员面板：挂在各自的触发按钮上，点空白处收起。
+   .crew-pop 是锚点（position:relative），浮层才能贴按钮右缘向下展开；
+   锚点只有 26–28px 宽，宽度一律用容器单位，不能用 %。 */
+.crew-pop{position:relative;display:inline-flex;align-items:center;flex:none}
+/* 「+N」隐藏时不留空壳，免得 .crew-switcher 的 6px gap 空出一截；
+   只匹配触发按钮，否则面板一收起连按钮一起消失。 */
+.crew-pop:has(>button[hidden]){display:none}
+.crew-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:6;width:236px;padding:5px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2,0 6px 20px rgba(0,0,0,.45));font-size:12.5px}
+.crew-menu[hidden]{display:none!important}
+.crew-page .crew-menu .crew-menu-item{display:flex;width:100%;text-align:left;padding:6px 9px;border:0;border-radius:7px;background:transparent;color:var(--text);font-size:12.5px}
+.crew-page .crew-menu .crew-menu-item:hover{background:var(--surface-2)}
+.crew-page .crew-menu .crew-menu-item:disabled{opacity:.5}
+.crew-menu-sep{height:1px;margin:4px;background:var(--line)}
+.crew-menu-seg{display:flex;align-items:center;gap:4px;padding:4px 5px;flex-wrap:wrap}
+.crew-menu-seg>span{color:var(--muted);font-size:11px;margin-right:2px;white-space:nowrap}
+.crew-page .crew-menu .crew-menu-seg button{padding:2px 7px;border-radius:6px;border:1px solid var(--line-strong);background:transparent;color:var(--muted);font-size:11px}
+.crew-page .crew-menu .crew-menu-seg button[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent-solid)}
+.crew-mpanel{position:absolute;top:calc(100% + 4px);right:0;z-index:6;width:min(304px,calc(100cqw - 24px));border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2,0 6px 20px rgba(0,0,0,.45));font-size:12.5px;overflow:hidden}
+.crew-mpanel[hidden]{display:none!important}
+.crew-mpanel-top{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.crew-mpanel-top b{white-space:nowrap;font-size:12.5px}
+.crew-page .crew-mpanel .crew-mpanel-find{flex:1;min-width:0;width:auto;border:1px solid var(--line-strong);border-radius:7px;background:var(--surface-inset);color:var(--text);font-size:11.5px;padding:3px 8px}
+.crew-mpanel-list{max-height:min(46dvh,300px);overflow:auto;padding:5px 8px}
+.crew-page .crew-mpanel .crew-mpanel-row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 6px;border:0;border-radius:7px;background:transparent;color:var(--text);text-align:left;font-size:12.5px}
+.crew-page .crew-mpanel .crew-mpanel-row:hover{background:var(--surface-2)}
+.crew-page .crew-mpanel .crew-mpanel-row[aria-current=true]{background:var(--accent-soft)}
+.crew-mpanel .crew-mpanel-row.crew-child{margin-inline-start:12px}
+.crew-mpanel .crew-avatar{width:23px;height:23px;border-radius:7px;flex:none}
+.crew-mpanel-copy{min-width:0;flex:1}
+.crew-mpanel-copy b,.crew-mpanel-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-mpanel-copy small{color:var(--muted);font-size:11px}
+.crew-mpanel-foot{padding:6px 12px;border-top:1px solid var(--line);color:var(--muted);font-size:11px}
+/* 顶部固定提示：审批卡滚出视野后仍然找得到 */
+.crew-approval-bar{flex:none;padding:6px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--warning) 12%,var(--surface))}
+.crew-approval-bar[hidden]{display:none!important}
+.crew-page .crew-approval-bar .crew-approval-bar-btn{display:flex;align-items:center;gap:8px;width:100%;padding:5px 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--warning) 55%,var(--line));background:var(--surface);color:var(--text);font-size:12px;text-align:left}
+.crew-approval-bar-btn span{margin-left:auto;color:color-mix(in srgb,var(--warning) 78%,var(--text));font-size:11.5px;white-space:nowrap}
+/* 成员队列：收起态一行 */
+.crew-queue{flex:none;border-bottom:1px solid var(--line);background:var(--surface-inset);font-size:12px;color:var(--muted);padding:5px 12px}
+.crew-queue[hidden]{display:none!important}
+.crew-queue summary{cursor:pointer}
+.crew-queue ol{margin:5px 0 2px;padding-left:20px}
 .crew-member-step{margin-inline-start:clamp(14px,3vw,40px);max-width:min(88%,720px);font-size:12px;color:var(--muted)}
 .crew-call{padding:5px 9px;border-left:2px solid var(--line);overflow-wrap:anywhere}
 .crew-call details{margin:5px 0 0 10px}
 .crew-call summary{cursor:pointer;color:var(--text)}
 .crew-call pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(42dvh,360px);overflow:auto;color:var(--text);padding:8px;background:var(--surface-inset)}
-.crew-page .crew-filters button{padding:2px 8px;border-radius:20px}
-.crew-handoffs{display:inline-flex;gap:6px;align-items:center;flex:none;white-space:nowrap;min-height:36px;cursor:pointer}
-#crewShow,.crew-switch input[type=checkbox]{appearance:none;display:inline-block;flex:0 0 30px;box-sizing:border-box;width:30px;height:18px;min-width:30px;min-height:0;max-height:18px;padding:0;border:0;margin:0;border-radius:20px;position:relative;background:var(--line-strong);cursor:pointer}
-#crewShow:checked,.crew-switch input[type=checkbox]:checked{background:var(--accent-solid)}
-#crewShow::after{content:'';position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:white}
-#crewShow:checked::after{left:15px}
+.crew-switch input[type=checkbox]{appearance:none;display:inline-block;flex:0 0 30px;box-sizing:border-box;width:30px;height:18px;min-width:30px;min-height:0;max-height:18px;padding:0;border:0;margin:0;border-radius:20px;position:relative;background:var(--line-strong);cursor:pointer}
+.crew-switch input[type=checkbox]:checked{background:var(--accent-solid)}
+.crew-switch input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:white}
+.crew-switch input[type=checkbox]:checked::after{left:15px}
 .crew-row input[type=checkbox]{flex:none;box-sizing:border-box;width:17px;height:17px;min-width:17px;min-height:0;max-height:17px;margin:0;padding:0}
 body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mode-btn-qualifier{display:inline}
 body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mode-switch{display:grid;grid-template-columns:minmax(max-content,2fr) minmax(max-content,3fr) minmax(max-content,4fr)}
@@ -12011,6 +12094,11 @@ body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mo
 #crewMemberStatus:not(:empty){padding:14px;color:var(--muted)}
 .crew-member-open{grid-template-columns:minmax(0,1fr)}
 .crew-member-open .crew-side:not(.crew-open){display:none}
+/* 成员页没有常显右栏：这里的右栏一律是整页覆盖（宽屏也一样）。
+   否则一列网格会把对话和右栏排成上下两行，成员对话被挤成半截。 */
+.crew-chat.crew-member-open{position:relative}
+.crew-chat.crew-member-open .crew-side.crew-open{display:block;position:absolute;inset:0;z-index:4;border:0;background:var(--surface)}
+.crew-chat.crew-member-open .crew-side-toggle{display:inline-block}
 .crew-page [hidden]{display:none!important}
 .member-chat-document #appShell{grid-template-columns:minmax(0,1fr)}
 .member-chat-document .chat-main{grid-template-rows:0 minmax(0,1fr) min-content}
@@ -12019,33 +12107,244 @@ body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mo
 .member-chat-document .chat-main > .composer-wrap{grid-row:3;grid-column:1}
 .member-chat-document #appShell.file-panel-open{grid-template-columns:minmax(0,1fr) var(--file-panel-w,380px)}
 .member-chat-document :is(#sidebar,#sidebarBackdrop,#openSidebar,#expandSidebar,#permissionModeSwitch,#permissionModeMenu,#deepReasoningButton,#reasoningMenu){display:none!important}
+/* 成员页：工作区/API/模型是组长定的只读配置，摆出来像能改（后端 crew_member 会话拒改）。
+   收成一行说明，改的入口指向「成员与 API」。 */
+.member-chat-document :is(.composer-workspace,.composer-provider,.composer-model){display:none!important}
+.crew-member-locked{display:none}
+.member-chat-document .crew-member-locked{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px dashed var(--line-strong);border-radius:999px;color:var(--muted);font-size:11.5px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .crew-message{display:flex;align-items:flex-start;gap:9px}
 .crew-message>.message-row{width:100%;margin:0;max-width:var(--chat-max)}
 .crew-message .crew-message-context{color:var(--muted);font-size:11px}
 .crew-message .thumb-reuse,.crew-message [data-job-wait-stop],.crew-message [data-job-wait-continue]{display:none}
 .crew-user{flex-direction:row-reverse}
-.crew-card{min-width:0;max-width:min(84%,720px);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px 13px 13px 13px;padding:10px 13px;background:var(--surface);overflow-wrap:anywhere;line-height:1.65}
-.crew-color-1+.crew-card{border-left-color:#277aae}
-.crew-color-2+.crew-card{border-left-color:#387b68}
-.crew-color-3+.crew-card{border-left-color:#92612e}
-.crew-color-4+.crew-card{border-left-color:#785080}
-.crew-user .crew-card{border:1px solid var(--line);background:var(--accent-soft);border-radius:13px 4px 13px 13px}
-.crew-internal{padding-left:18px}
-.crew-internal .crew-card{border-style:dashed;background:var(--surface-inset)}
-.crew-card header{margin-bottom:4px;font-size:12px}
-.crew-card time{margin-left:auto;color:var(--muted);font-size:11px}
-.crew-card pre,.crew-card .md-table-wrap{overflow:auto;max-width:100%}
-.crew-approval{margin-top:8px;padding:10px 12px;border:1px solid color-mix(in srgb,#cf8934 55%,var(--line));border-radius:9px;background:color-mix(in srgb,#edac52 12%,var(--surface));line-height:1.45}
-.crew-approval strong,.crew-approval small{display:block}
-.crew-card .crew-approval pre{margin:5px 0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;max-height:16em;overflow:auto}
-.crew-approval-choices{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.crew-approval-choices button{min-height:32px;padding:4px 9px}
-.crew-approval-choices [data-choice="allow"]{background:var(--accent-solid);color:white}
-@media(max-width:760px){.crew-approval-choices button{min-height:40px}#crewActions{flex-wrap:wrap;justify-content:flex-end}.crew-input-actions:has([data-mode]:not([hidden])) #crewRecipients{display:none}}
-.crew-card details summary{cursor:pointer}
-.crew-route{font-size:11px;color:var(--muted)}
-.crew-file{font-size:11px;text-decoration:none;display:flex;gap:5px;align-items:center}
-.crew-compose{position:relative;padding:9px 16px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface)}
+/* ── 占位卡：谁在回复、多久了。整张可点，hover 变实线 ── */
+.crew-ghosts{display:flex;flex-direction:column;gap:12px}
+.crew-ghosts:empty{display:none}
+.crew-ghost{display:flex;align-items:flex-start;gap:9px}
+.crew-ghost .crew-avatar{width:30px;height:30px;border-radius:9px;flex:none}
+.crew-page .crew-ghost .crew-ghost-card{display:flex;align-items:center;gap:8px;min-width:0;max-width:min(84%,560px);padding:8px 12px;border:1px dashed var(--line-strong);border-radius:4px 13px 13px 13px;background:transparent;color:var(--muted);font-size:12.5px;text-align:left}
+.crew-page .crew-ghost .crew-ghost-card:hover{border-style:solid;background:var(--surface)}
+.crew-ghost-lead{display:flex;align-items:center;gap:6px;min-width:0}
+.crew-ghost-lead b{color:var(--text);white-space:nowrap;font-weight:600}
+.crew-ghost-step{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-ghost-el{margin-left:auto;padding-left:10px;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.crew-ghost-go{display:none;font-size:11px;color:var(--accent-solid);white-space:nowrap}
+.crew-ghost-card:hover .crew-ghost-el{display:none}
+.crew-ghost-card:hover .crew-ghost-go{display:inline}
+.crew-ghost-dots{display:inline-flex;gap:3px;align-items:center;flex:none}
+.crew-ghost-dots i{width:4px;height:4px;border-radius:50%;background:var(--muted);animation:crewBlink 1.2s infinite}
+.crew-ghost-dots i:nth-child(2){animation-delay:.2s}
+.crew-ghost-dots i:nth-child(3){animation-delay:.4s}
+@keyframes crewBlink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+.crew-ghost-failed .crew-ghost-card{border-color:color-mix(in srgb,var(--danger) 55%,var(--line));color:color-mix(in srgb,var(--danger) 78%,var(--text))}
+/* ── 任务卡：派活/交付/通过/退回，四种动作四种左边条 + 状态脚 ── */
+/* 交接卡也是气泡：沿用助手气泡的圆角/底色/阴影，不再画 1px 外框；
+   派活/交付/通过/退回四色只由 3px 左边条承担。 */
+.crew-task-row{display:block;width:100%}
+.crew-task{max-width:min(86%,600px);border:0;border-left:3px solid var(--accent-solid);border-radius:var(--r-xl);background:var(--surface);box-shadow:var(--shadow-1);overflow:hidden}
+.crew-task-deliver .crew-task{border-left-color:var(--success)}
+.crew-task-accept .crew-task{border-left-color:var(--line-strong)}
+.crew-task-return .crew-task{border-left-color:var(--warning)}
+/* 壁纸/皮肤模式：与 .message-card 同一口径的透明度与模糊，脚注不再铺不透明底色。 */
+html:is([data-chat-bg="on"], [data-model-skin="on"]) .crew-task{background:color-mix(in oklab,var(--surface) var(--msg-card-opacity,50%),transparent);box-shadow:0 6px 22px rgba(18,22,44,.08),inset 0 1px 0 rgba(255,255,255,.68);-webkit-backdrop-filter:blur(12px) saturate(1.36);backdrop-filter:blur(12px) saturate(1.36)}
+html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .crew-task{box-shadow:0 8px 26px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.08)}
+html:is([data-chat-bg="on"], [data-model-skin="on"]) .crew-task .crew-task-foot{background:transparent}
+.crew-task-top{display:flex;align-items:center;gap:8px;padding:7px 11px;border-bottom:1px solid var(--line);font-size:12px;min-width:0}
+.crew-task-verb{flex:none;font-size:11px;font-weight:700;border-radius:5px;padding:1px 7px;background:var(--accent-soft);color:var(--accent-solid)}
+.crew-task-deliver .crew-task-verb{background:color-mix(in srgb,var(--success) 18%,var(--surface));color:color-mix(in srgb,var(--success) 78%,var(--text))}
+.crew-task-accept .crew-task-verb{background:var(--surface-2);color:var(--muted)}
+.crew-task-return .crew-task-verb{background:color-mix(in srgb,var(--warning) 18%,var(--surface));color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-task-route{display:flex;align-items:center;gap:6px;min-width:0;color:var(--text)}
+.crew-task-route b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:9em}
+.crew-task-route .crew-avatar{width:19px;height:19px;border-radius:6px;font-size:11px;flex:none}
+.crew-task-arrow{color:var(--muted)}
+.crew-task-top time{margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap}
+.crew-task-body{padding:9px 12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.crew-task-files,.crew-task-note{display:block;color:var(--muted);font-size:12px;margin-top:4px;white-space:pre-wrap}
+.crew-task-foot{display:flex;align-items:center;gap:8px;padding:6px 12px;border-top:1px dashed var(--line);font-size:12px;color:var(--muted);background:var(--surface-inset)}
+.crew-task-gap{flex:1}
+.crew-task-live{display:inline-flex;align-items:center;gap:6px;color:color-mix(in srgb,var(--success) 76%,var(--text))}
+.crew-task-warn{color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-page .crew-task-more{padding:2px 8px;border-radius:6px;font-size:11.5px;border-color:transparent;background:transparent;color:var(--accent-solid)}
+.crew-page .crew-task-more:hover{background:var(--surface-2)}
+/* ── 协作对话管理页：顶栏 / 工具条 / 批量条 / 左列表 + 右编制 ── */
+.crew-manage{display:flex;flex-direction:column;min-height:0;flex:1;position:relative}
+.crew-manage-top{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface)}
+#crewBody .crew-manage-back{flex:none;width:26px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:17px;line-height:1}
+#crewBody .crew-manage-back:hover{background:var(--surface-2);color:var(--text)}
+.crew-manage-top h2{font-size:15px}
+.crew-manage-count{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.crew-manage-gap{flex:1}
+.crew-manage-tools{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.crew-manage-search{flex:1 1 190px;min-width:140px;display:flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-inset);padding:0 9px}
+#crewBody .crew-manage-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:inherit;font-size:12.5px;padding:6px 0}
+.crew-manage-search input:focus{outline:none}
+.crew-manage-search:focus-within{border-color:var(--accent-solid)}
+.crew-manage-segs{display:flex;gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.crew-manage-segs::-webkit-scrollbar{display:none}
+#crewBody .crew-manage-seg{border:0;background:transparent;color:var(--muted);font-size:12px;padding:4px 9px;border-radius:99px;white-space:nowrap}
+#crewBody .crew-manage-seg:hover{background:var(--surface-2);color:var(--text)}
+#crewBody .crew-manage-seg[aria-pressed=true]{background:var(--accent-soft);color:var(--text);font-weight:600}
+/* 通用 .crew-page select 是整宽（表单用），管理页工具条里要按内容宽。 */
+.crew-manage-tools select{flex:none;width:auto;font-size:12px;padding:4px 8px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--text);font-family:inherit}
+/* 批量条：只在多选时出现；手机上吸底（见容器查询）。 */
+.crew-manage-batch{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--accent-soft);font-size:12px}
+.crew-manage-batch small{margin-left:auto;color:var(--muted)}
+.crew-manage-body{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,32%,380px);flex:1;min-height:0}
+.crew-manage-list{overflow:auto;min-height:0;padding:6px 0 12px}
+.crew-manage-row{display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.crew-manage-row:hover{background:var(--surface-2)}
+.crew-manage-row[aria-current=true]{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent-solid)}
+.crew-manage-row.is-archived .crew-manage-title> b{color:var(--muted)}
+.crew-manage-main{flex:1;min-width:0}
+.crew-manage-title{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.crew-manage-title> b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.crew-manage-pill{flex:none;padding:1px 8px;font-size:11px;border-radius:99px}
+.crew-manage-tag{flex:none;padding:1px 7px;border-radius:99px;background:var(--surface-inset);color:var(--muted);font-size:11px}
+.crew-manage-ver{flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.crew-manage-meta{display:flex;align-items:center;gap:7px;margin-top:3px;color:var(--muted);font-size:11.5px;min-width:0}
+.crew-manage-meta> span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-manage-row time{flex:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;padding-top:2px}
+#crewBody .crew-row-more{flex:none;width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--muted);border-radius:6px;font-size:15px;line-height:1}
+#crewBody .crew-row-more:hover{background:var(--surface-inset);color:var(--text)}
+.crew-row-menu{position:absolute;right:12px;transform:translateY(26px);z-index:5;display:flex;flex-direction:column;min-width:150px;padding:4px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:0 12px 30px color-mix(in srgb,black 22%,transparent)}
+.crew-manage-row{position:relative}
+#crewBody .crew-row-menu button{border:0;background:transparent;color:var(--text);text-align:left;padding:6px 9px;border-radius:7px;font-size:12.5px}
+#crewBody .crew-row-menu button:hover:not(:disabled){background:var(--surface-2)}
+#crewBody .crew-row-menu button.crew-danger{color:color-mix(in srgb,var(--danger) 82%,var(--text))}
+.crew-row-menu small{padding:4px 9px 2px;color:var(--muted);font-size:11px;line-height:1.4}
+/* 勾选框：多选时替换 ⋯（与对话模块同构）。 */
+#crewBody .crew-check{flex:none;width:18px;height:18px;padding:0;display:grid;place-items:center;border:1.5px solid var(--line-strong);border-radius:5px;background:var(--surface);margin-top:2px}
+#crewBody .crew-check svg{width:12px;height:12px;fill:none;stroke:white;stroke-width:2.2;opacity:0}
+#crewBody .crew-check[aria-checked=true]{background:var(--accent-solid);border-color:var(--accent-solid)}
+#crewBody .crew-check[aria-checked=true] svg{opacity:1}
+#crewBody .crew-check[aria-checked=some]{background:var(--accent-solid);border-color:var(--accent-solid);position:relative}
+#crewBody .crew-check[aria-checked=some] svg{opacity:0}
+#crewBody .crew-check[aria-checked=some]::after{content:'';width:8px;height:2px;border-radius:2px;background:white}
+/* 右栏：成员编制总览 + 对话规则。 */
+.crew-manage-roster{border-left:1px solid var(--line);background:var(--surface);overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:14px}
+.crew-manage-roster-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.crew-manage-roster-head> b{font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-manage-roster h5{margin:0 0 8px;font-size:11.5px;color:var(--muted);font-weight:600}
+.crew-manage-org{display:flex;flex-direction:column;gap:6px}
+.crew-manage-you{align-self:flex-start;padding:1px 8px;border-radius:99px;background:var(--surface-inset);color:var(--muted);font-size:11px}
+.crew-manage-leads{display:flex;flex-direction:column;gap:8px;border-left:2px solid var(--line-strong);padding-left:10px;margin-left:4px}
+.crew-manage-kids{display:flex;flex-direction:column;gap:6px;border-left:2px dashed var(--line);padding-left:10px;margin:6px 0 0 6px}
+.crew-manage-person{display:flex;gap:8px;min-width:0}
+.crew-manage-person .crew-avatar{width:24px;height:24px;border-radius:7px;font-size:11px}
+.crew-manage-person-main{min-width:0}
+.crew-manage-person-name{display:flex;align-items:baseline;gap:6px;min-width:0}
+.crew-manage-person-name> b{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-manage-person-name small{flex:none;color:var(--muted);font-size:11px}
+.crew-manage-route{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
+.crew-manage-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px}
+.crew-manage-mini{padding:0 7px;border-radius:99px;background:var(--surface-inset);color:var(--muted);font-size:11px;line-height:1.7}
+.crew-manage-mini.is-full{background:color-mix(in srgb,var(--warning) 18%,var(--surface));color:color-mix(in srgb,var(--warning) 78%,var(--text))}
+.crew-manage-rules{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12px}
+.crew-manage-rules li{display:flex;align-items:center;gap:7px}
+.crew-manage-rules i{width:7px;height:7px;border-radius:50%;background:var(--success);flex:none}
+.crew-manage-rules li.off{color:var(--muted)}
+.crew-manage-rules li.off i{background:var(--line-strong)}
+.crew-manage-roster-foot{display:flex;gap:6px;margin-top:auto;padding-top:10px;flex-wrap:wrap}
+/* 窄档：编制就地展开到被点开那一行下方，复用右栏排版但去掉独立卡片外观。 */
+.crew-manage-inline{margin:2px 0 6px 13px;padding:10px 12px 10px 10px;border-left:2px solid var(--accent-soft);background:var(--surface-inset)}
+.crew-manage-inline .crew-manage-roster-head> b{font-size:13px}
+.crew-manage-empty{color:var(--muted);font-size:12.5px;padding:16px 12px}
+#crewBody .crew-manage-empty button{border:0;background:transparent;color:var(--accent-solid);padding:0 4px}
+/* 弹层：改名 / 删除确认。桌面居中，手机底部抽屉（见容器查询）。 */
+.crew-manage-modal{position:absolute;inset:0;z-index:8;display:grid;place-items:center;background:color-mix(in srgb,black 34%,transparent);padding:16px}
+.crew-manage-modal[hidden]{display:none!important}
+.crew-manage-modal-card{width:min(420px,100%);max-height:80%;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);box-shadow:0 24px 60px color-mix(in srgb,black 34%,transparent);position:relative;inset:auto}
+.crew-manage-modal-card header{display:flex;align-items:center;gap:8px}
+.crew-manage-modal-card header h3{font-size:14px;margin:0}
+#crewBody .crew-manage-modal-card header button{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:17px;line-height:1;padding:2px 5px}
+.crew-manage-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.crew-manage-field input{border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-inset);color:var(--text);font:inherit;font-size:13px;padding:7px 9px}
+.crew-manage-field input:focus{outline:none;border-color:var(--accent-solid)}
+.crew-manage-lead,.crew-manage-note,.crew-manage-error{margin:0;font-size:12px;line-height:1.55;color:var(--muted)}
+.crew-manage-note{color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-manage-error{color:color-mix(in srgb,var(--danger) 82%,var(--text))}
+.crew-manage-error[hidden],.crew-manage-modal[hidden]{display:none!important}
+.crew-manage-dellist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;max-height:200px;overflow:auto}
+.crew-manage-dellist li{display:flex;align-items:baseline;gap:8px;font-size:12.5px;padding:4px 8px;border-radius:7px;background:var(--surface-inset)}
+.crew-manage-dellist li small{margin-left:auto;color:var(--muted);font-size:11px}
+.crew-manage-modal-card footer{display:flex;justify-content:flex-end;gap:6px;margin-top:2px}
+/* 管理页用到的一般按钮：基底外观来自 .crew-page button，这里只补危险色与行内链接。 */
+#crewBody .crew-danger-button{border-color:color-mix(in srgb,var(--danger) 58%,var(--line));color:color-mix(in srgb,var(--danger) 84%,var(--text));background:var(--surface)}
+#crewBody .crew-danger-button:hover:not(:disabled){background:color-mix(in srgb,var(--danger) 12%,var(--surface))}
+#crewBody .crew-btn-ghost{border-color:transparent;background:transparent;color:var(--muted)}
+#crewBody .crew-btn-ghost:hover{background:var(--surface-2);color:var(--text)}
+#crewBody .crew-empty-link{border:0;background:transparent;color:var(--accent-solid);padding:0 4px;text-decoration:underline;text-underline-offset:2px}
+/* ── 根任务汇总卡：主条与主文字同单位（项），阶段进度另列 ── */
+.crew-summary{margin-top:8px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:12.5px;line-height:1.55}
+.crew-summary-head{display:flex;align-items:baseline;gap:8px}
+.crew-summary-head strong{font-size:13px}
+.crew-summary-head span{margin-left:auto;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.crew-summary-bar{position:relative;height:5px;margin:6px 0 4px;border-radius:99px;background:var(--surface-inset);overflow:hidden}
+.crew-summary-bar i{display:block;height:100%;border-radius:99px;background:var(--success);transition:width .3s}
+.crew-summary-line{margin:0;color:var(--muted);overflow-wrap:anywhere}
+.crew-summary-foot{display:flex;align-items:center;gap:8px;margin-top:6px}
+.crew-page .crew-summary-foot button{padding:2px 8px;border-radius:6px;font-size:11.5px;border-color:transparent;background:transparent;color:var(--accent-solid)}
+.crew-page .crew-summary-foot button:hover{background:var(--surface-2)}
+.crew-summary-list{margin:7px 0 0;padding:0;list-style:none;border-top:1px dashed var(--line)}
+.crew-summary-list li{display:grid;grid-template-columns:9px minmax(56px,auto) minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}
+.crew-summary-list li:first-child{border-top:0}
+.crew-summary-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-summary-state{color:var(--muted);overflow-wrap:anywhere}
+.crew-page .crew-summary-list button{padding:1px 7px;border-radius:6px;font-size:11px;border-color:transparent;background:transparent;color:var(--accent-solid)}
+.crew-page .crew-summary-list button:hover{background:var(--surface-2)}
+/* ── 任务详情：服务端投影，不编造进度 ── */
+.crew-task-detail-host[hidden]{display:none!important}
+.crew-task-detail{display:flex;flex-direction:column;gap:6px;margin:0 12px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:12.5px;line-height:1.55;max-height:min(46vh,360px);overflow:auto}
+.crew-task-detail header{display:flex;align-items:center;gap:8px}
+.crew-task-detail header h3{margin:0;font-size:13px}
+.crew-task-detail header button{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:16px;line-height:1;padding:2px 4px}
+.crew-task-detail h4{margin:6px 0 0;font-size:12px;color:var(--muted);font-weight:600}
+.crew-task-detail-state{margin:0;padding:2px 8px;border-radius:99px;align-self:flex-start;background:var(--surface-inset);color:var(--muted);font-size:11.5px}
+.crew-task-detail-state[data-state=running]{color:color-mix(in srgb,var(--success) 76%,var(--text))}
+.crew-task-detail-state[data-state=approval]{color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-task-detail-state[data-state=failed]{color:color-mix(in srgb,var(--danger) 80%,var(--text))}
+.crew-task-detail blockquote{margin:0;padding:6px 9px;border-left:2px solid var(--line-strong);color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.crew-task-detail ol,.crew-task-detail ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.crew-task-detail li small{display:block;color:var(--muted);font-size:11.5px}
+/* 断线只是看不到最新状态，不是暂停：单独一条，贴在状态胶囊后面。 */
+.crew-link-state{flex:none;padding:2px 8px;border-radius:30px;font-size:11px;line-height:1.6;background:color-mix(in srgb,var(--warning) 16%,var(--surface));color:color-mix(in srgb,var(--warning) 74%,var(--text));white-space:nowrap;max-width:min(38%,240px);overflow:hidden;text-overflow:ellipsis}
+.crew-link-state[hidden]{display:none!important}
+/* ── 状态点 ── */
+.crew-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--success);flex:none;box-shadow:0 0 0 0 color-mix(in srgb,var(--success) 60%,transparent);animation:crewPulse 1.4s infinite}
+.crew-dot[data-state=approval]{background:var(--warning);animation:none;box-shadow:none}
+.crew-dot[data-state=failed]{background:var(--danger);animation:none;box-shadow:none}
+.crew-dot[data-state=idle]{background:var(--line-strong);animation:none;box-shadow:none}
+/* ── 审批卡：参数表格化、危险按钮区分、等待时长 ── */
+.crew-approval{margin-top:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warning) 55%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--warning) 10%,var(--surface));line-height:1.5;overflow-wrap:anywhere}
+.crew-approval[data-status=failed],.crew-approval[data-status=unknown],.crew-approval[data-status=invalidated],.crew-approval[data-status=expired]{border-color:color-mix(in srgb,var(--danger) 50%,var(--line));background:color-mix(in srgb,var(--danger) 8%,var(--surface))}
+.crew-approval strong{display:block;font-size:13px}
+.crew-approval-hint{margin:4px 0 0;color:var(--muted);font-size:12px}
+.crew-approval-lead{margin:6px 0 0;font-size:13px;white-space:pre-wrap}
+.crew-approval-kv{margin:8px 0 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12.5px;background:var(--surface)}
+.crew-approval-kv>div{display:grid;grid-template-columns:88px minmax(0,1fr);border-top:1px solid var(--line)}
+.crew-approval-kv>div:first-child{border-top:0}
+.crew-approval-kv dt{padding:5px 9px;color:var(--muted);background:var(--surface-inset);font-size:11.5px}
+.crew-approval-kv dd{margin:0;padding:5px 9px;font-family:var(--mono,"Cascadia Code",Consolas,monospace);font-size:11.5px;overflow-wrap:anywhere}
+.crew-approval-receipt,.crew-approval-state{display:block;color:var(--muted);font-size:11px;margin-top:6px}
+.crew-approval-wait{margin-left:8px;font-variant-numeric:tabular-nums}
+.crew-approval-choices{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:9px}
+.crew-approval-choices button{min-height:32px;padding:4px 10px}
+.crew-approval-choices [data-choice="allow"]{background:var(--accent-solid);border-color:var(--accent-solid);color:white;font-weight:600}
+.crew-page .crew-approval-choices .crew-danger{border-color:color-mix(in srgb,var(--danger) 60%,var(--line));color:color-mix(in srgb,var(--danger) 82%,var(--text))}
+.crew-page .crew-approval-choices .crew-danger:hover{background:color-mix(in srgb,var(--danger) 14%,var(--surface))}
+@media(max-width:760px){.crew-approval-choices button{min-height:40px}}
+.crew-compose{position:relative;padding:8px 12px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface);flex:none}
+/* ── 输入区：收件人条 + 模式整条变色 ── */
+.crew-to-bar{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted);min-width:0;flex-wrap:nowrap}
+.crew-to-label{flex:none}
+.crew-page .crew-compose .crew-to-chip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:min(46%,240px);padding:2px 9px 2px 3px;border-radius:999px;border:1px solid var(--line-strong);background:var(--surface-2);color:var(--text);font-size:12px;overflow:hidden}
+.crew-to-chip .crew-avatar{width:19px;height:19px;border-radius:50%;font-size:11px;flex:none}
+.crew-to-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-to-mode{flex:none;color:var(--muted);white-space:nowrap}
+.crew-to-gap{flex:1;min-width:0}
+.crew-page .crew-compose .crew-mode-switch{padding:2px 8px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.crew-page .crew-compose .crew-mode-switch:hover{background:var(--surface-2);color:var(--text)}
 .crew-input-box{border:1px solid var(--line-strong);background:var(--surface);border-radius:12px;padding:7px 9px}
 .crew-input-box:focus-within{border-color:var(--accent)}
 /* 拖入文件到群聊输入区：与主聊天壳 .composer-wrap.dragover 同一视觉语言 */
@@ -12053,16 +12352,44 @@ body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mo
 .crew-input-box textarea{border:0;outline:0;background:transparent;color:var(--text);width:100%;resize:none;font:inherit}
 .crew-input-actions{margin-top:4px}
 .crew-input-actions button{flex:none}
-#crewRecipients{flex:1;min-width:0;font-size:11px;color:var(--muted)}
-.crew-mention{position:absolute;bottom:100%;left:16px;max-height:min(35dvh,320px);overflow:auto;width:min(295px,calc(100% - 32px));padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2);z-index:3}
+.crew-actions-gap{flex:1;min-width:0}
+/* 收件人/模式的无障碍播报文本：视觉上不占位，读屏和测试读同一句。 */
+.crew-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.crew-compose.is-interject .crew-input-box{border-color:var(--warning);background:color-mix(in srgb,var(--warning) 8%,var(--surface))}
+.crew-compose.is-interject .crew-to-bar,.crew-compose.is-interject .crew-to-mode{color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-compose.is-interject [data-send]{background:var(--warning);border-color:var(--warning);color:#1b1205}
+.crew-compose.is-interject [data-mention]{display:none}
+.crew-mention{position:absolute;bottom:100%;left:12px;max-height:min(35dvh,320px);overflow:auto;width:min(295px,calc(100% - 24px));padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2);z-index:3}
 .crew-mention button{width:100%;display:flex;align-items:center;gap:8px;text-align:left;border:0}
 .crew-mention button:hover{background:var(--accent-soft)}
+/* ── 右侧栏：成员状态、产物类型、用量三格 ── */
 .crew-side{overflow:auto;min-height:0}
 .crew-side section{padding:13px 14px;border-bottom:1px solid var(--line)}
-.crew-person{padding:6px 8px;margin:5px 0;font-size:12px;overflow-wrap:anywhere}
+.crew-side .crew-person{display:flex;align-items:center;gap:8px;padding:5px 0;margin:0;font-size:12px;overflow-wrap:anywhere;border:0;border-radius:0;background:transparent}
+.crew-person .crew-avatar{width:23px;height:23px;border-radius:7px;flex:none}
+.crew-person b{font-size:12.5px}
+.crew-person small{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crew-person-state{display:inline-flex;align-items:center;gap:5px;margin-left:auto;color:var(--muted);font-size:11px;white-space:nowrap;flex:none}
+.crew-person-state[data-state=running]{color:color-mix(in srgb,var(--success) 76%,var(--text))}
+.crew-person-state[data-state=approval]{color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+.crew-person-state[data-state=failed]{color:color-mix(in srgb,var(--danger) 80%,var(--text))}
+.crew-usage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.crew-usage>div{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--surface);min-width:0}
+.crew-usage b{display:block;font-size:14px;line-height:1.3;font-variant-numeric:tabular-nums}
+.crew-usage small{color:var(--muted);font-size:11px;line-height:1.3;display:block}
+.crew-artifact{display:flex;align-items:center;gap:8px;padding:5px 0;min-width:0}
+.crew-artifact-ic{width:22px;height:22px;border-radius:6px;background:var(--surface-2);display:grid;place-items:center;font-size:11px;color:var(--muted);flex:none}
+.crew-artifact-ic[data-kind=image]{color:color-mix(in srgb,var(--accent) 72%,var(--text))}
+.crew-artifact-copy{min-width:0}
+.crew-artifact-copy a{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);text-decoration:none}
+.crew-artifact-copy a:hover{text-decoration:underline}
+.crew-artifact-copy small{display:block;color:var(--muted);font-size:11px}
 .crew-child{margin-left:16px}
-.crew-person>small{margin-left:auto;white-space:nowrap}
-.crew-page .crew-back,.crew-side-toggle{display:none}
+.crew-page .crew-side-toggle{display:none}
+/* 容器 >700px 时群聊右栏是常显的网格列：菜单里不再放一个点了没有反应的「成员与产物」。
+   成员页（右栏已收起）和窄容器仍然保留这个入口。 */
+@container task-workspace (min-width:701px){
+.crew-chat:not(.crew-member-open) .crew-menu [data-side]{display:none}}
 @container task-workspace (max-width:940px){
 .crew-setup{grid-template-columns:minmax(0,1fr) 235px}
 .crew-row{grid-template-columns:22px minmax(110px,1fr) minmax(110px,1fr);gap:6px}
@@ -12080,25 +12407,80 @@ body[data-app-view="super-agent"] .sidebar:has(.crew-sidebar-active) .sidebar-mo
 .crew-setup{display:block}
 .crew-setup-side{border:0;border-top:1px solid var(--line);padding-bottom:max(18px,env(safe-area-inset-bottom))}
 .crew-chat{display:flex;position:relative}
-.crew-page .crew-back,.crew-side-toggle{display:inline-block}
+.crew-page .crew-side-toggle{display:inline-block}
 .crew-side{display:none;position:absolute;inset:0;z-index:4;border:0;background:var(--surface)}
 .crew-side.crew-open{display:block}
-.crew-chat-head{gap:5px;padding:5px 8px}
-.crew-chat-head #crewRunStatus{max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.crew-chat-head h2{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.crew-chat-head .crew-filters{flex:0 0 100%;order:1;flex-wrap:nowrap;overflow-x:auto}
-.crew-filters button{white-space:nowrap;flex:none}
-.crew-handoffs{font-size:11px}
+/* 手机：头部仍是一行，暂停进 ⋯，头像最多 2 个 */
+.crew-chat-head{gap:4px;padding:4px 8px;min-height:38px}
+/* 断线提示在手机不占一行：只留一个小圆点提示，完整文字进 title。 */
+.crew-link-state{max-width:24px;padding:2px 5px;font-size:0;overflow:hidden}
+.crew-link-state::before{content:'!';font-size:11px;color:color-mix(in srgb,var(--warning) 80%,var(--text))}
+/* 汇总卡在窄档按「名称 / 状态 / 详情」三列折行，不再挤成四列。 */
+.crew-summary-list li{grid-template-columns:9px minmax(0,1fr) auto;row-gap:2px}
+.crew-summary-list .crew-summary-state{grid-column:2 / -1;font-size:11.5px}
+.crew-task-detail{margin:0 9px 8px;max-height:min(52vh,320px)}
+.crew-chat-head h2{flex:1;max-width:none;font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.crew-chat-head .crew-status{max-width:42%;font-size:11px;padding:1px 8px}
+.crew-chat-head #crewPause{display:none}
+.crew-page .crew-switcher .crew-grp{height:22px;padding:0 7px;font-size:11px}
+.crew-switcher{gap:4px}
+.crew-avs{gap:3px}
+.crew-avs .crew-av .crew-avatar{width:22px;height:22px;font-size:11px;border-radius:7px}
+.crew-page .crew-avs-more{height:22px;padding:0 6px;font-size:11px}
+.crew-page .crew-chat-head .crew-btn-ghost{width:24px;height:24px;font-size:15px}
+.crew-menu,.crew-mpanel{right:0;width:min(300px,calc(100cqw - 24px))}
+/* 锚点只有 22px 宽、面板 300px：窄容器下 +N 面板贴 header 右缘，否则左侧会被 .crew-page 裁掉。 */
+.crew-switcher .crew-pop{position:static}
+.crew-switcher .crew-pop>.crew-mpanel{right:8px}
 .crew-log{padding:9px;gap:9px}
-.crew-card{padding:7px 9px;max-width:86%}
 .crew-message{gap:5px}
-.crew-message>.crew-avatar{width:23px;height:24px;border-radius:7px}
+.crew-ghost .crew-avatar,.crew-message>.crew-avatar{width:23px;height:24px;border-radius:7px}
+.crew-page .crew-ghost .crew-ghost-card{max-width:86%;padding:7px 9px;font-size:12px;gap:6px}
+.crew-ghost-el{font-size:11px}
+.crew-task{max-width:min(92%,600px)}
+.crew-task-body{padding:8px 9px;font-size:13px}
+.crew-task-top{padding:6px 9px;gap:6px}
+.crew-task-route b{max-width:6em}
 .crew-compose{padding:6px 8px max(8px,env(safe-area-inset-bottom))}
+.crew-to-bar{margin-bottom:4px;font-size:11.5px}
+.crew-page .crew-compose .crew-to-chip{max-width:min(52%,200px)}
 .crew-input-actions{flex-wrap:nowrap}
-.crew-input-actions button span{display:none}
 .crew-row{grid-template-columns:20px minmax(0,1fr) minmax(0,1fr)}
 .crew-input-box textarea{font-size:16px}
-.crew-actions button{min-height:38px}}
+.crew-actions button{min-height:38px}
+.crew-usage{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.crew-usage b{font-size:13px}
+/* ── 管理页在窄档退化成单列：右栏不出现，编制就地展开在行下方（§4.8）── */
+.crew-manage-body{grid-template-columns:minmax(0,1fr)}
+.crew-manage-roster{display:none}
+.crew-manage-top{padding:6px 9px;gap:6px}
+.crew-manage-top h2{font-size:14px}
+#crewBody .crew-manage-top .crew-primary{font-size:11.5px;padding:4px 8px}
+.crew-manage-count{font-size:11px}
+.crew-manage-tools{padding:6px 9px;gap:6px}
+/* 窄档两行：搜索 + 排序 + 多选一行，筛选项单独一行横滑，不再吃掉 150px 高度。 */
+.crew-manage-search{flex:1 1 140px;min-width:0}
+.crew-manage-segs{order:3;flex:1 1 100%;min-width:0}
+#crewBody .crew-manage-tools select{order:1;flex:none;width:auto;font-size:11.5px;padding:3px 6px}
+#crewBody .crew-manage-tools .crew-btn{order:2;flex:none;font-size:11.5px;padding:3px 8px}
+.crew-manage-row{padding:8px 9px;gap:6px}
+.crew-manage-title> b{font-size:12.5px}
+.crew-manage-meta{font-size:11px}
+/* 时间在窄档挤掉组名：只保留 ⋯ 与主体。 */
+.crew-manage-row> time{display:none}
+.crew-manage-inline{margin:2px 0 6px 9px;padding:9px 9px 9px 8px}
+.crew-manage-person .crew-avatar{width:22px;height:22px}
+/* 批量条贴着面板底部（DOM 里在列表之前，窄档用 order 挪到后面）：多选时随时能点到。 */
+.crew-manage-batch{order:2;flex-wrap:wrap;padding:6px 9px;box-shadow:0 -1px 0 var(--line)}
+.crew-manage-body{order:1}
+.crew-manage-batch small{margin-left:0;flex-basis:100%}
+#crewBody .crew-manage-batch .crew-btn,#crewBody .crew-manage-batch .crew-danger-button{font-size:11.5px;padding:3px 8px;min-height:0}
+/* 弹层在窄档是底部抽屉，拇指够得着操作键。 */
+.crew-manage-modal{align-items:end;padding:0}
+.crew-manage-modal-card{border-radius:14px 14px 0 0;border-bottom:0;max-height:86%;padding:14px 14px max(14px,env(safe-area-inset-bottom));box-shadow:0 -18px 48px color-mix(in srgb,black 30%,transparent)}
+.crew-manage-field input{font-size:16px}
+.crew-manage-modal-card footer{gap:8px}
+#crewBody .crew-manage-modal-card footer button{min-height:38px;flex:1}}
 
 html:is([data-chat-bg="on"],[data-model-skin="on"]) body[data-app-view="super-agent"] :is(#crewPage,#crewBody,.crew-column,.crew-chat,#crewLog,#superAgentView):has(#crewLog):not([hidden]){background:transparent}
 

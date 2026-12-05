@@ -323,9 +323,21 @@ class DispatchLedger:
                 WHERE d.crew_id=? AND c.sent=1''', (crew_id,)).fetchone()
             paused_row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             paused = bool(paused_row and paused_row[0])
+            # 检查点的 inflight 指向正在等模型回包的那次调用：它比 activity 更准，也不额外扫表。
+            steps = db.execute('''SELECT d.member_id,c.run_id FROM crew_dispatches d
+                JOIN crew_checkpoints k ON k.root_id=d.source_id
+                JOIN crew_model_calls c ON c.run_id=k.inflight AND c.sent=1
+                WHERE d.crew_id=? AND d.status='running' AND k.inflight!='' ''',(crew_id,)).fetchall()
             from naiba.crew.member_queue import queued_view
             member_queue = queued_view(db,crew_id)
             first = self.active_root(db,crew_id)
+            from naiba.crew.tasks import active_tasks, project
+            projection = project(db, crew_id)
         status = 'paused' if paused else first[1] if first else last[0] if last else 'idle'
+        active_steps = [{'member_id':row[0],'step':'model'} for row in steps if row[0]]
         return {'status':'idle' if status=='completed' else status, 'active_member_ids':[r[0] for r in active if r[0]],
-                'paused':paused, 'active_root_id':first[0] if first else '', 'queued_count':queued, 'member_queue':member_queue, 'usage':dict(usage)}
+                'paused':paused, 'active_root_id':first[0] if first else '', 'queued_count':queued, 'member_queue':member_queue,
+                'active_steps':active_steps, 'usage':dict(usage),
+                'active_tasks':active_tasks(projection['tasks']),
+                'root_summaries':projection['root_summaries'],
+                'runtime_cursor':projection['runtime_cursor']}

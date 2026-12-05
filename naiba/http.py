@@ -2055,7 +2055,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json({"error": "访问口令无效"}, HTTPStatus.UNAUTHORIZED)
             return
         path = parsed.path
-        if path == "/api/studio/tasks":
+        if path.startswith('/api/crews/'):
+            # 协作对话单条删除：无请求体，重复删除按成功处理。
+            self._crew_request('DELETE', parsed)
+        elif path == "/api/studio/tasks":
             # 批量删除历史产出（编辑模式多选删除）：只删记录，不动已生成文件。
             body = self._read_json()
             if body is None:

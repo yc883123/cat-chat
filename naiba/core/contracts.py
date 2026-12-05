@@ -38,6 +38,42 @@ class CrewCallUsage(TypedDict):
     output_tokens: int | None
 
 
+class CrewActiveStep(TypedDict):
+    """在跑成员此刻的步骤。只报事实来源（模型调用），不猜工具名。
+
+    群聊占位卡用它把「正在回复」细化为「正在调用模型」；缺这一项时前端只显示基础形态。
+    """
+
+    member_id: str
+    step: str
+
+
+class CrewTaskItem(TypedDict):
+    """一个根任务下、某位成员负责的一项。由真实账本只读推导，不落新表。
+
+    ``task_key`` = ``<根消息 ID>:<成员 ID>``，前端用它定位任务详情。
+    """
+
+    task_key: str
+    root_id: str
+    member_id: str
+    name: str
+    status: Literal['pending', 'queued', 'assigned', 'running', 'waiting_approval',
+                    'delivered', 'accepted', 'returned', 'failed', 'cancelled']
+    waiting_on: str
+    run_id: NotRequired[str]
+
+
+class CrewRootSummary(TypedDict):
+    """根任务汇总：交付、验收、最终完成、失败、取消分开计数，分母都是本根的任务数。"""
+
+    root_id: str
+    revision: int
+    total: int
+    status: str
+    tasks: list[CrewTaskItem]
+
+
 class CrewRuntimeStatus(TypedDict):
     status: str
     active_member_ids: list[str]
@@ -47,6 +83,11 @@ class CrewRuntimeStatus(TypedDict):
     active_root_id: NotRequired[str]
     active_run_id: NotRequired[str]
     run_confirmations: NotRequired[list[RunConfirmationSnapshot]]
+    active_steps: NotRequired[list[CrewActiveStep]]
+    # 任务投影（只读推导）：在跑任务、按根汇总、以及「投影内容摘要」游标。
+    active_tasks: NotRequired[list[CrewTaskItem]]
+    root_summaries: NotRequired[list[CrewRootSummary]]
+    runtime_cursor: NotRequired[str]
 
 
 class CrewApproval(TypedDict):

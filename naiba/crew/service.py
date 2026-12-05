@@ -187,6 +187,41 @@ class CrewService:
                 from naiba.crew.artifacts import page as artifact_page
                 self.store.get_crew(parts[0])
                 return artifact_page(self.store.storage,parts[0],query.get('before',[None])[0]), HTTPStatus.OK
+            if method == 'GET' and len(parts)==2 and parts[1]=='runtime':
+                # 运行投影与聊天正文分开读：没有新消息也能刷新任务状态。
+                self.store.get_crew(parts[0])
+                if not self.runtime:
+                    return {'runtime':None,'code':'crew_runtime_unavailable'}, HTTPStatus.OK
+                return {'runtime':self.runtime.ledger.summary(parts[0])}, HTTPStatus.OK
+            if method == 'GET' and len(parts)==2 and parts[1]=='tasks':
+                # 任务列表：只读推导，按根分组计数，服务端分页。前端不自己数。
+                self.store.get_crew(parts[0])
+                from naiba.crew.tasks import page as task_page
+                return task_page(self.store.storage, parts[0], query.get('root_id',[None])[0],
+                                 query.get('bucket',[None])[0], query.get('cursor',[None])[0],
+                                 int(query.get('limit',['20'])[0])), HTTPStatus.OK
+            if method == 'GET' and len(parts)==3 and parts[1]=='tasks':
+                self.store.get_crew(parts[0])
+                from urllib.parse import unquote
+                from naiba.crew.tasks import detail
+                with self.store.storage._connect() as db:
+                    return {'task':detail(db,parts[0],unquote(parts[2]))}, HTTPStatus.OK
+            if method == 'GET' and len(parts)==2 and parts[1]=='summary':
+                from naiba.crew.tasks import summary as crew_summary
+                return crew_summary(self.store.storage, parts[0]), HTTPStatus.OK
+            if len(parts)==2 and parts[1] == 'name' and method == 'PATCH':
+                from naiba.crew.removal import rename
+                return {'crew': rename(self.store, parts[0], body)}, HTTPStatus.OK
+            if len(parts)==2 and parts[1] == 'archive' and method == 'POST':
+                from naiba.crew.removal import archive
+                return {'crew': archive(self.store, parts[0], body)}, HTTPStatus.OK
+            if len(parts)==1 and method == 'DELETE':
+                from naiba.crew.removal import delete
+                result = delete(self.store, parts[0])
+                return result, HTTPStatus.OK
+            if method == 'POST' and parts == ['batch']:
+                from naiba.crew.removal import batch
+                return batch(self.store, body), HTTPStatus.OK
             if len(parts)==2 and parts[1]=='messages':
                 if method=='GET':
                     if not self.runtime and 'native_after' not in query:

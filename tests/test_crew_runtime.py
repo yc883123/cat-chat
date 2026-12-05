@@ -174,6 +174,8 @@ class RuntimeTests(unittest.TestCase):
                     self.send(cid,'full')
                 summary = self.runtime.ledger.summary(cid)
                 self.assertEqual((summary['active_member_ids'],summary['queued_count']),(['a'],1))
+                # 群聊占位卡靠这一项把「正在回复」细化为「正在调用模型」；模型回包后必须清掉。
+                self.assertEqual(summary['active_steps'],[{'member_id':'a','step':'model'}])
             finally:
                 release.set()
         self.assertEqual(self.done(cid)['usage']['input_tokens'],None)

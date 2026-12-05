@@ -270,6 +270,53 @@ class ManagementTests(runtime_fixtures.RuntimeTests):
         self.assertEqual(done['pending_approvals'], 0)
         del done
 
+    def test_projection_reports_only_the_member_actually_running(self):
+        """同一 root 的收件人顺序处理；没轮到的人不能报 running。
+
+        投影的 `running` 曾按「root 在跑 ⇒ 所有还没轮到的收件人都在跑」推断，
+        与真实执行（一回 dispatch 只有一个 `member_id`）以及
+        `CrewRuntimeStatus.active_member_ids` 对不上：界面上只亮一盏绿灯，
+        胶囊却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
+        """
+        from naiba.crew.tasks import _status
+        recipients = ['a', 'c']
+        for mid, expected in (('a', 'running'), ('c', 'pending')):
+            with self.subTest(mid=mid):
+                status, waiting = _status({'status': 'running'},
+                                          {'mid': 'a', 'index': 0, 'stage': 'model'},
+                                          mid, (None, ''), recipients)
+                self.assertEqual(status, expected)
+                if mid == 'c':
+                    self.assertEqual(waiting, '等前面成员交付',
+                                     '排在后面的成员要写明在等前面交付')
+        # 轮到后面那位时反过来：第一位已经在 index=1 之前跑完，算已交付。
+        self.assertEqual(_status({'status': 'running'}, {'mid': 'c', 'index': 1}, 'c',
+                                 (None, ''), recipients)[0], 'running')
+        self.assertEqual(_status({'status': 'running'}, {'mid': 'c', 'index': 1}, 'a',
+                                 (None, ''), recipients)[0], 'delivered')
+        # 待确认同理：只有当前那位卡在确认上。
+        self.assertEqual(_status({'status': 'waiting_approval'}, {'mid': 'a', 'index': 0}, 'c',
+                                 (None, ''), recipients)[0], 'pending')
+
+    def test_root_summary_carries_its_tasks_as_the_contract_declares(self):
+        """`CrewRootSummary` 声明了 `tasks`，`project()` 就必须真的给出来。
+
+        少这一项时前端汇总卡「看看 N 项」展开后是空列表，而且读的是不存在的字段——
+        典型的静默空转：界面不报错，只是永远看不到逐项任务。
+        """
+        cid = self.managed()
+        self.outputs = [self.action('assign'), '交付正文']
+        self.send(cid)
+        self.done(cid)
+        with self.store.storage._connect() as db:
+            data = project(db, cid)
+        summary = data['root_summaries'][0]
+        self.assertIn('tasks', summary, '契约字段不能只在类型里声明')
+        self.assertEqual(len(summary['tasks']), summary['total'])
+        keys = {t['task_key'] for t in summary['tasks']}
+        self.assertEqual(keys, {t['task_key'] for t in data['tasks'] if t['root_id'] == summary['root_id']},
+                         '汇总里的逐项任务必须与全量投影一致')
+
     def test_summary_is_scoped_to_one_crew(self):
         first = self.managed('one')
         second = self.managed('two')

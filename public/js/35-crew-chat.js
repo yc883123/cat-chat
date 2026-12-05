@@ -859,11 +859,20 @@ function pendingApprovalFor(id) {
   for (const card of pendingApprovals()) if (card.member_id === id) return card;
   return null;
 }
+// 「这位成员此刻真的在回复」的**唯一判据**：圆点、胶囊、成员面板、任务卡状态脚全用它。
+//
+// 为什么只认 active_member_ids：同一 root 的收件人是**顺序**处理的，一回 dispatch 只有
+// 一个 member_id 在跑（后端 CrewRuntimeStatus.active_member_ids 同源）。任务投影里的
+// `running` 是「轮到你了」的推断，排在后面的成员还没接手——把它也算成「回复中」，
+// 界面就会只亮一盏绿灯、却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
+function memberReplying(memberId) {
+  return activeIds().includes(memberId);
+}
 function memberState(m) {
   if (pendingApprovalFor(m.member_id)) return 'approval';
   const ghost = ghosts.get(m.member_id);
   if (ghost?.failedUntil && ghost.failedUntil > Date.now()) return 'failed';
-  if (activeIds().includes(m.member_id)) return 'running';
+  if (memberReplying(m.member_id)) return 'running';
   return 'idle';
 }
 function elapsed(start) {
@@ -1045,12 +1054,10 @@ function queueKind(item) {
 function activeTasks() {
   return Array.isArray(runState?.active_tasks) ? runState.active_tasks : [];
 }
-// 真正在跑的成员：等确认的成员没在跑（那一步被卡住了），不能算进「回复中」。
+// 真正在跑的成员：等确认的成员没在跑（那一步被卡住了），不能算进「回复中」；
+// 投影里「轮到你了」的 running 也不算——同一 root 顺序执行，排在后面的还没接手。
 function activeMemberNames() {
-  const ids = new Set();
-  for (const task of activeTasks()) if (task.status === 'running') ids.add(task.member_id);
-  for (const id of Array.isArray(runState?.active_member_ids) ? runState.active_member_ids : []) ids.add(id);
-  return [...ids].map(memberName);
+  return activeIds().map(memberName);
 }
 function rootCounts(runtime) {
   const counts = {};
@@ -1460,9 +1467,13 @@ function taskFor(memberId, rootId) {
 function rootSummaryFor(rootId) {
   return (runState?.root_summaries || []).find(s => s.root_id === rootId) || null;
 }
-// 汇总卡需要逐项任务；只取本根的那几条，不在前端重新数。
+// 汇总卡需要逐项任务：优先用服务端 root_summaries[].tasks（契约 CrewRootSummary），
+// 老服务端没有这项时退回 active_tasks 里本根的记录（只覆盖活动项）。
+// 只取本根的那几条，不在前端重新数。
 function rootTasks(rootId) {
-  return (runState?.root_summaries || []).find(s => s.root_id === rootId)?.tasks || [];
+  const summary = rootSummaryFor(rootId);
+  if (Array.isArray(summary?.tasks) && summary.tasks.length) return summary.tasks;
+  return activeTasks().filter(t => t.root_id === rootId);
 }
 const TASK_STATUS_TEXT = {
   pending: '等前置交付', queued: '排队中', assigned: '已派出', running: '',
@@ -1552,10 +1563,24 @@ function messageCard(m, card = messageApproval(m)) {
   return row;
 }
 // 根任务汇总卡：主条与主文字单位一致（都是「项」），阶段进度另列，不再用章数配阶段条。
+//
+// 计数口径与服务端投影一致，但「在做」只认真正在跑的成员：同一 root 的收件人顺序执行，
+// 投影里排在后面的 `running` 其实是「等前面交付」。这里把两者分开写，
+// 否则会出现「2 项在做」而屏幕上只有一盏绿灯（实际只有 1 人在跑）。
+function summaryCounts(summary) {
+  const counts = {...(summary.counts || {})};
+  const tasks = rootTasks(summary.root_id);
+  if (tasks.length) {
+    const waitingTurn = tasks.filter(t => t.status === 'running' && !memberReplying(t.member_id)).length;
+    counts.running = Math.max(0, (counts.running || 0) - waitingTurn);
+    if (waitingTurn) counts.pending = (counts.pending || 0) + waitingTurn;
+  }
+  return counts;
+}
 function summaryCard(m) {
   const summary = rootSummaryFor(m.id);
   if (!summary || !summary.total) return '';
-  const counts = summary.counts || {};
+  const counts = summaryCounts(summary);
   const done = (counts.accepted || 0) + (counts.failed || 0) + (counts.cancelled || 0);
   const percent = Math.round((done / summary.total) * 100);
   const open = summaryOpen.has(m.id);

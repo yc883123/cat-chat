@@ -224,6 +224,28 @@ dispose();
         self.assertIn('.crew-switcher .crew-pop>.crew-mpanel{right:8px}', css)
         self.assertNotIn('crew-back', css)
 
+    def test_menu_items_look_clickable_without_hover(self):
+        """⋯ 菜单项与「显示交接」档位在**静止态**就要看得出是按钮。
+
+        曾经的写法是 `background:transparent` + `border:0`：桌面只有悬停时才有底色，
+        触摸屏没有 hover，于是整片菜单看起来像一段纯文字，用户反映「感觉不到可以点击」。
+        这里钉死常态底色，防止再退回透明。
+        """
+        css = (ROOT / 'public/styles.css').read_text('utf-8')
+        item = css[css.index('.crew-page .crew-menu .crew-menu-item{'):]
+        item = item[:item.index('}')]
+        self.assertNotIn('background:transparent', item, '菜单项常态不能是透明底')
+        self.assertIn('background:var(--surface-2)', item)
+        self.assertIn('cursor:pointer', item, '按钮要显式声明可点击光标')
+        hover = css[css.index('.crew-page .crew-menu .crew-menu-item:hover{'):]
+        hover = hover[:hover.index('}')]
+        self.assertIn('background', hover, '悬停态仍需给出反馈')
+        seg = css[css.index('.crew-page .crew-menu .crew-menu-seg button{'):]
+        seg = seg[:seg.index('}')]
+        self.assertIn('background:var(--surface)', seg, '未选中的档位也要有底，否则像纯文字')
+        # 触控目标高度：实测 40px（含内边距），低于 32px 会明显难点。
+        self.assertIn('padding:9px 10px', item)
+
     def test_member_rail_is_overlay_and_menu_entry_only_when_rail_hidden(self):
         css = (ROOT / 'public/styles.css').read_text('utf-8')
         # 成员页没有常显右栏：宽屏下也必须是整页覆盖，否则一列网格会把对话和右栏排成上下两行。

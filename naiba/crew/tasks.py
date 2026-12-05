@@ -101,15 +101,33 @@ def _facts(actions, root_id, member_id):
     return None, ''
 
 
+def _current_member(position, recipients):
+    """Root position 指向的「此刻真正在跑」的那位成员。
+
+    收件人是**顺序**处理的（``_Turn.advance`` 逐个推进 ``index``），所以同一时刻
+    只有一个成员占着这条 root。``mid`` 缺失时退回 ``recipients[index]``。
+    """
+    mid = str((position or {}).get('mid') or '')
+    if mid:
+        return mid
+    index = (position or {}).get('index', 0)
+    return recipients[index] if 0 <= index < len(recipients) else ''
+
+
 def _status(dispatch, position, member_id, fact, recipients):
-    """Resolve one task's state from the root position, which walks the recipient list in order."""
+    """Resolve one task's state from the root position, which walks the recipient list in order.
+
+    只有 ``position`` 指向的那位成员真正在跑。同一 root 里排在后面的收件人还没轮到，
+    必须报 ``pending``（等前面成员交付），不能报 ``running``——否则任务投影会声称
+    多名成员并发在跑，与真实执行（同一 root 只有一回 dispatch、一个 ``member_id``）
+    以及 ``CrewRuntimeStatus.active_member_ids`` 对不上。
+    """
     status, waiting = fact
     if status:
         return status, waiting
     if dispatch is None:
         return 'pending', '等前置交付'
     name = _ROOT_STATUS.get(dispatch['status'], dispatch['status'])
-    mid = (position or {}).get('mid') or ''
     index = (position or {}).get('index', 0)
     done_here = member_id in recipients and recipients.index(member_id) < index
     if done_here and name in ('running', 'waiting_approval', 'completed', 'waiting_user'):
@@ -117,10 +135,15 @@ def _status(dispatch, position, member_id, fact, recipients):
         return 'delivered', ''
     if name == 'queued':
         return 'queued', '排队中'
-    if name == 'waiting_approval':
-        return 'waiting_approval', '等你确认工具操作'
-    if name == 'running':
-        return 'running', '成员正在处理'
+    if name in ('running', 'waiting_approval'):
+        current = _current_member(position, recipients)
+        # 轮到本人才是真在跑；排在后面的还没接手，等前面交完才轮到。
+        if current and member_id == current:
+            return (name, '等你确认工具操作' if name == 'waiting_approval' else '成员正在处理')
+        if current and member_id in recipients and recipients.index(member_id) > index:
+            return 'pending', '等前面成员交付'
+        if not current:
+            return (name, '等你确认工具操作' if name == 'waiting_approval' else '成员正在处理')
     if member_id in recipients:
         return 'pending', '等成员接手'
     return 'pending', '等前置交付'
@@ -149,7 +172,9 @@ def project(db, crew_id):
         counts = {key: sum(1 for r in rows if r['status'] == key) for key in TASK_STATES}
         summaries.append({'root_id': root_id, 'seq': root['seq'], 'revision': root['revision'],
                           'total': len(rows), 'status': _ROOT_STATUS.get((dispatch or {}).get('status'), 'pending'),
-                          'counts': counts})
+                          # 契约 CrewRootSummary 声明了 tasks（逐项任务），前端汇总卡展开就用它：
+                          # 不补这一项，展开后只能是空列表（曾经就是靠读不存在的字段静默空转）。
+                          'counts': counts, 'tasks': rows})
     summaries.sort(key=lambda s: s['seq'])
     cursor = digest([[s['root_id'], s['status'], s['revision'],
                       [[t['member_id'], t['status'], t['waiting_on']] for t in tasks

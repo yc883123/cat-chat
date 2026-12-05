@@ -12041,14 +12041,24 @@ html[data-theme="dark"]:is([data-chat-bg="on"], [data-model-skin="on"]) .message
 .crew-pop:has(>button[hidden]){display:none}
 .crew-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:6;width:236px;padding:5px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2,0 6px 20px rgba(0,0,0,.45));font-size:12.5px}
 .crew-menu[hidden]{display:none!important}
-.crew-page .crew-menu .crew-menu-item{display:flex;width:100%;text-align:left;padding:6px 9px;border:0;border-radius:7px;background:transparent;color:var(--text);font-size:12.5px}
-.crew-page .crew-menu .crew-menu-item:hover{background:var(--surface-2)}
+/* 菜单项静止态必须「看得出是按钮」：纯透明背景 + 无边框时，它和普通文字一模一样，
+   桌面要靠悬停才知道能点、手机（没有 hover）则完全没有反馈——用户反映「感觉不到可以点击」。
+   常态给一层浅底，悬停/按下再加深。 */
+.crew-page .crew-menu .crew-menu-item{display:flex;align-items:center;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:7px;background:var(--surface-2);color:var(--text);font-size:12.5px;cursor:pointer;transition:background .12s ease}
+.crew-page .crew-menu .crew-menu-item+.crew-menu-item{margin-top:3px}
+.crew-page .crew-menu .crew-menu-item:hover{background:var(--line)}
+.crew-page .crew-menu .crew-menu-item:active{background:var(--accent-soft);color:var(--accent-solid)}
+.crew-page .crew-menu .crew-menu-item:focus-visible{outline:2px solid var(--accent-solid);outline-offset:1px}
 .crew-page .crew-menu .crew-menu-item:disabled{opacity:.5}
 .crew-menu-sep{height:1px;margin:4px;background:var(--line)}
 .crew-menu-seg{display:flex;align-items:center;gap:4px;padding:4px 5px;flex-wrap:wrap}
 .crew-menu-seg>span{color:var(--muted);font-size:11px;margin-right:2px;white-space:nowrap}
-.crew-page .crew-menu .crew-menu-seg button{padding:2px 7px;border-radius:6px;border:1px solid var(--line-strong);background:transparent;color:var(--muted);font-size:11px}
-.crew-page .crew-menu .crew-menu-seg button[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent-solid)}
+/* 「显示交接」三档：未选中档也要看得出是按钮（透明底 + 细边框在深色面板上几乎不可见），
+   选中档再用强调色实底；触屏没有 hover，靠常态底区分可点区域。 */
+.crew-page .crew-menu .crew-menu-seg button{padding:5px 9px;border-radius:6px;border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);font-size:11px;cursor:pointer;transition:background .12s ease,color .12s ease}
+.crew-page .crew-menu .crew-menu-seg button:hover{background:var(--line);color:var(--text)}
+.crew-page .crew-menu .crew-menu-seg button[aria-pressed=true]{background:var(--accent-soft);border-color:transparent;color:var(--accent-solid);font-weight:600}
+.crew-page .crew-menu .crew-menu-seg button:focus-visible{outline:2px solid var(--accent-solid);outline-offset:1px}
 .crew-mpanel{position:absolute;top:calc(100% + 4px);right:0;z-index:6;width:min(304px,calc(100cqw - 24px));border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);box-shadow:var(--shadow-2,0 6px 20px rgba(0,0,0,.45));font-size:12.5px;overflow:hidden}
 .crew-mpanel[hidden]{display:none!important}
 .crew-mpanel-top{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}

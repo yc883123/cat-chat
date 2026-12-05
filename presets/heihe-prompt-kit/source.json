@@ -1,0 +1,22 @@
+{
+ "collection": "黑鹤 · MOSS-Image 提示词 Skill",
+ "author": "黑鹤001（用户提供的本地文件）",
+ "license": "原件未附许可证；仅按用户本地导入使用，公开再分发前需原作者授权",
+ "selection": [
+  "vs-224-heihe-moss-expand",
+  "vi-122-heihe-moss-reverse"
+ ],
+ "files": [
+  {
+   "path": "originals/黑鹤001-通用-提示词-扩写.md",
+   "sha256": "13c7c6226b9632e8b9c87f4f447b5514b816bdaf8d686825866867fdb0bfd627",
+   "bytes": 9222
+  },
+  {
+   "path": "originals/黑鹤001-通用-提示词-反推.md",
+   "sha256": "3328930d1902f6ad8671f1d3456c2be287fb88b082b941e9c7ebfd2a9a7c8090",
+   "bytes": 11350
+  }
+ ],
+ "excluded": []
+}

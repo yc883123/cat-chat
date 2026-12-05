@@ -4,6 +4,8 @@ skills/ai-manju-skills/** -text
 presets/gushoulihua-skills/** -text
 # MOSS 提示词套件原件按字节校验，同样禁止行尾转换。
 presets/moss-prompt-kit/** -text
+# 黑鹤 MOSS 提示词 Skill 原件按字节校验，同一份原文还随包为 skills/heihe-moss-*。
+presets/heihe-prompt-kit/** -text
 # 审核后的创作模板正文按哈希校验。
 presets/creative-prompt-kit/** -text
 # Recipe templates and license carry byte-level provenance hashes.

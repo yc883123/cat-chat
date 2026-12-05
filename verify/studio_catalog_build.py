@@ -10,11 +10,11 @@
     .venv/Scripts/python.exe verify\\studio_catalog_build.py --append-gslh [--out-dir public\\studio]
     .venv/Scripts/python.exe verify\\studio_catalog_build.py --append-moss [--out-dir public\\studio]
     .venv/Scripts/python.exe verify\\studio_catalog_build.py --append-creative [--out-dir public\\studio]
+    .venv/Scripts/python.exe verify\\studio_catalog_build.py --append-heihe [--out-dir public\\studio]
 
 漫剧始终读取仓库 skills/ai-manju-skills；古手梨花合集读取 presets/gushoulihua-skills；
-MOSS 提示词套件读取 presets/moss-prompt-kit。
---manju-dir / --gslh-dir / --moss-dir 可指定包根目录做离线校验。增补只写索引、对应正文分片与JSON报告；
-Markdown报告仅完整构建显式 --report-md 时生成。
+MOSS 提示词套件读取 presets/moss-prompt-kit；黑鹤 MOSS 提示词 Skill 读取 presets/heihe-prompt-kit。
+--manju-dir / --gslh-dir / --moss-dir / --heihe-dir 可指定包根目录做离线校验。增补只写索引、对应正文分片与JSON报告；Markdown报告仅完整构建显式 --report-md 时生成。
 
 sources 目录约定文件名（`--sources-dir` 由运行者传语义路径，本脚本不内嵌真实路径）：
 - qiyuan_prompt_library_index.json / qiyuan_prompt_library_bodies.json   提示词主库 63
@@ -1078,6 +1078,115 @@ def moss_family(source_dir: Path | None = None):
     return items, bodies, rejects, stats, descriptive
 
 
+# ---- 黑鹤 · MOSS-Image 提示词 Skill：反推 / 扩写（--append-heihe 幂等增补） ----
+
+HEIHE_SOURCE = "heihe-prompt-kit"
+HEIHE_COLLECTION = "黑鹤 · MOSS-Image 提示词 Skill"
+
+# 两份原件本身就是可直接当系统提示词使用的写作规范（用途/角色/策略/结构/约束/自检），
+# 因此按 template 模式整篇入库，只剥掉末尾空行，不改写业务规则。
+HEIHE_PRESETS = (
+    {
+        "id": "vs-224-heihe-moss-expand",
+        "title": "黑鹤 · MOSS 提示词扩写（五段式·中文直出）",
+        "summary": "把短句或粗略想法扩写成可直接生图的 600-1000 字中文长句：五段固定顺序、文字块逐字引号、无文字时不写文字段、全程禁否定式。",
+        "module": "vs", "genre": "提示词规则",
+        "tags": ("MOSS", "扩写", "提示词规则", "黑鹤"),
+        "files": ("originals/黑鹤001-通用-提示词-扩写.md",),
+    },
+    {
+        "id": "vi-122-heihe-moss-reverse",
+        "title": "黑鹤 · MOSS 图像反推（可见事实为准·八段式）",
+        "summary": "按可见事实反推 600-1000 字中文提示词：主体器官与交互最详尽、画中文字逐字原样、无文字不写文字段、全程禁否定式并只输出纯文本正文。",
+        "module": "vi", "genre": "图像反推",
+        "tags": ("MOSS", "反推", "提示词规则", "黑鹤"),
+        "files": ("originals/黑鹤001-通用-提示词-反推.md",),
+    },
+)
+
+
+def _heihe_root(source_dir: Path | None) -> Path:
+    if source_dir is not None:
+        return Path(source_dir)
+    return Path(__file__).resolve().parents[1] / "presets" / HEIHE_SOURCE
+
+
+def _heihe_manifest(root: Path) -> dict:
+    manifest = read_json(root / "source.json")
+    _gslh_require(isinstance(manifest, dict), "heihe source.json 必须是对象")
+    _gslh_require(manifest.get("collection") == HEIHE_COLLECTION, "heihe source.json 合集名不符")
+    rows = manifest.get("files")
+    _gslh_require(isinstance(rows, list) and rows, "heihe source.json files 必须为非空数组")
+    mapping: dict[str, dict] = {}
+    for row in rows:
+        _gslh_require(isinstance(row, dict), "heihe source.json 文件记录必须是对象")
+        path = str(row.get("path") or "")
+        _gslh_require(bool(path) and not path.startswith(("/", "\\")) and ".." not in path.split("/"),
+                      f"heihe 路径非法：{path}")
+        _gslh_require(path not in mapping, f"heihe 清单路径重复：{path}")
+        mapping[path] = row
+    required = {path for preset in HEIHE_PRESETS for path in preset["files"]}
+    _gslh_require(set(mapping) == required,
+                  f"heihe 清单与预设不一致：多 {sorted(set(mapping) - required)} 缺 {sorted(required - set(mapping))}")
+    actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} - {"source.json"}
+    _gslh_require(actual == required, f"heihe 目录与清单不一致：多 {sorted(actual - required)} 缺 {sorted(required - actual)}")
+    for path, row in mapping.items():
+        data = (root / path).read_bytes()
+        _gslh_require(len(data) == int(row.get("bytes") or -1), f"heihe 文件字节数不符：{path}")
+        _gslh_require(hashlib.sha256(data).hexdigest() == row.get("sha256"), f"heihe 文件哈希不符：{path}")
+    return mapping
+
+
+def _heihe_body(preset: dict, root: Path, mapping: dict) -> tuple[str, list[str], list[dict]]:
+    body = _gslh_text(root, preset["files"][0]).strip() + "\n"
+    _gslh_check_body(body, preset["id"])
+    audit = [{"path": path, "sha256": mapping[path]["sha256"], "bytes": mapping[path]["bytes"]}
+             for path in preset["files"]]
+    return body, [], audit
+
+
+def heihe_family(source_dir: Path | None = None):
+    root = _heihe_root(source_dir)
+    mapping = _heihe_manifest(root)
+    items, bodies, rejects, descriptive, audits = [], {}, [], [], []
+    for order, preset in enumerate(HEIHE_PRESETS, 1):
+        body, cleaned, audit = _heihe_body(preset, root, mapping)
+        hits, handled = match_sensitive(body, preset["id"])
+        if handled:
+            descriptive.append({"id": preset["id"], "source": HEIHE_SOURCE, "markers": sorted(handled)})
+        if hits:
+            rejects.append({"id": preset["id"], "source": HEIHE_SOURCE, "reason": [], "sensitive": hits})
+            continue
+        item = new_item(
+            item_id=preset["id"], title=preset["title"], module=preset["module"],
+            item_type="template", summary=preset["summary"], tags=list(preset["tags"]),
+            body=body, source=f"{HEIHE_COLLECTION} / {'、'.join(preset['files'])}",
+            genre=preset["genre"], cleaned=cleaned,
+        )
+        item["has_vars"] = bool(item["vars"])
+        item["order"] = order
+        items.append(item)
+        bodies[preset["id"]] = body
+        audits.append({"id": preset["id"], "files": audit, "rules": cleaned,
+                       "output_sha1": item["source_sha1"]})
+    manifest = read_json(root / "source.json")
+    stats = {
+        "collection": HEIHE_COLLECTION,
+        "author": str(manifest.get("author") or ""),
+        "license": str(manifest.get("license") or ""),
+        "input": len(HEIHE_PRESETS),
+        "output": len(items),
+        "expected": len(HEIHE_PRESETS),
+        "dupes": 0,
+        "rejected": len(rejects),
+        "files": len(mapping),
+        "rejected_ids": [row["id"] for row in rejects],
+        "excluded": list(manifest.get("excluded") or []),
+        "audit": audits,
+    }
+    return items, bodies, rejects, stats, descriptive
+
+
 # ---- 家族 3：游戏原画 24 ----
 
 def game_family(source_dir: Path):
@@ -1591,6 +1700,71 @@ def append_moss(out_dir: Path, source_dir: Path | None = None) -> dict:
     return index
 
 
+def append_heihe(out_dir: Path, source_dir: Path | None = None) -> dict:
+    """幂等增补黑鹤 MOSS 提示词 Skill；只写索引、prompt正文与JSON报告，校验先于写入。"""
+    heihe_items, heihe_bodies, rejects, stats, descriptive = heihe_family(source_dir)
+    _gslh_require(not rejects, f"heihe 预设被拒收：{json.dumps(rejects, ensure_ascii=False)}")
+    index = read_json(out_dir / "catalog_index.json")
+    prompt_bodies = read_json(out_dir / "bodies_prompt.json")
+    report = read_json(out_dir / "conversion_report.json")
+    _gslh_require(isinstance(index, dict) and isinstance(prompt_bodies, dict) and isinstance(report, dict),
+                  "已有索引/正文/报告必须是对象")
+    family_ids = set(heihe_bodies)
+    old_items = index.get("items")
+    _gslh_require(isinstance(old_items, list), "已有 items 不是列表")
+    kept = [it for it in old_items if it["id"] not in family_ids]
+    next_order = {module: max((int(it.get("order", 0)) for it in kept if it["module"] == module), default=0)
+                  for module in {preset["module"] for preset in HEIHE_PRESETS}}
+    for item in heihe_items:
+        next_order[item["module"]] += 1
+        item["order"] = next_order[item["module"]]
+    items = kept + heihe_items
+    merged_bodies = {**prompt_bodies, **heihe_bodies}
+    for tag in sorted(set(BODIES_TAG_BY_MODULE[it["module"]] for it in items) - {"prompt"}):
+        shard = read_json(out_dir / f"bodies_{tag}.json")
+        _gslh_require(isinstance(shard, dict), f"bodies_{tag}.json 不是对象")
+        merged_bodies.update(shard)
+    problems = cross_check(items, merged_bodies)
+    _gslh_require(not problems, f"增补后契约不符：{problems}")
+    calculated = build_index(items)
+    for key in ("ok", "count", "chars", "modules", "types", "items"):
+        index[key] = calculated[key]
+    previous = (report.get("sources") or {}).get(HEIHE_SOURCE, {})
+    index.setdefault("sources", {})[HEIHE_SOURCE] = stats
+    report.setdefault("sources", {})[HEIHE_SOURCE] = stats
+    counts = report.setdefault("counts", {})
+    counts["expected_plan"] = (int(counts.get("expected_plan", BASE_EXPECTED_TOTAL))
+                               - int(previous.get("expected", 0)) + stats["expected"])
+    counts["input"] = int(counts.get("input", len(kept))) - int(previous.get("input", 0)) + stats["input"]
+    counts["output_index"] = len(items)
+    report["catalog_cleanup"] = catalog_cleanup_report(items)
+    report["catalog_integrity"] = {"index_body_ids_equal": True, "shards": 4, "count": len(items)}
+    report["heihe_conversion"] = {
+        "source": f"presets/{HEIHE_SOURCE}",
+        "author": stats["author"],
+        "license": stats["license"],
+        "input": stats["input"], "output": stats["output"], "files": stats["files"],
+        "note": "两份 Skill 原文本身就是可直接用作系统提示词的写作规范，整篇按原文入库（仅剥首尾空白），不改写业务规则。",
+        "excluded": stats["excluded"],
+        "audit": stats["audit"],
+    }
+    existing_desc = report.setdefault("descriptive_mentions", [])
+    known = {(row.get("id"), row.get("source")) for row in existing_desc}
+    for row in descriptive:
+        if (row["id"], row["source"]) not in known:
+            existing_desc.append(row)
+    products = report.setdefault("products", {})
+    prompt_output = {**prompt_bodies, **heihe_bodies}
+    products["catalog_index.json"] = {**products.get("catalog_index.json", {}), "items": len(items),
+                                      "bytes": len(json.dumps(index, ensure_ascii=False, indent=1).encode("utf-8"))}
+    products["bodies_prompt.json"] = {**products.get("bodies_prompt.json", {}), "items": len(prompt_output),
+                                      "bytes": len(json.dumps(prompt_output, ensure_ascii=False, indent=1).encode("utf-8"))}
+    write_json(out_dir / "catalog_index.json", index)
+    write_json(out_dir / "bodies_prompt.json", prompt_output)
+    write_json(out_dir / "conversion_report.json", report)
+    return index
+
+
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -1601,11 +1775,13 @@ def main() -> None:
     parser.add_argument("--append-gslh", action="store_true", help="幂等增补古手梨花合集预设，只写索引、prompt正文与JSON报告")
     parser.add_argument("--append-moss", action="store_true", help="幂等增补 MOSS 提示词套件，只写索引、prompt正文与JSON报告")
     parser.add_argument("--append-creative", action="store_true", help="幂等增补审核后的创作模板，按各条分类写入对应正文分片")
+    parser.add_argument("--append-heihe", action="store_true", help="幂等增补黑鹤 MOSS 提示词 Skill，只写索引、prompt正文与JSON报告")
     parser.add_argument("--refresh-prompts", action="store_true", help="幂等刷新内置规则及已核实模板清理，不需旧来源目录")
     parser.add_argument("--manju-dir", help="漫剧包根目录，默认仓库 skills/ai-manju-skills")
     parser.add_argument("--gslh-dir", help="古手梨花合集包根目录，默认仓库 presets/gushoulihua-skills")
     parser.add_argument("--moss-dir", help="MOSS 提示词套件包根目录，默认仓库 presets/moss-prompt-kit")
     parser.add_argument("--creative-dir", help="审核后的创作模板目录，默认仓库 presets/creative-prompt-kit")
+    parser.add_argument("--heihe-dir", help="黑鹤 MOSS 提示词 Skill 包根目录，默认仓库 presets/heihe-prompt-kit")
     parser.add_argument("--out-dir", default="public/studio")
     parser.add_argument("--report-md", help="可选：完整构建额外写Markdown报告；增补模式不写文档")
     args = parser.parse_args()
@@ -1630,9 +1806,16 @@ def main() -> None:
     creative_dir = Path(args.creative_dir) if args.creative_dir else None
     if creative_dir is not None and not creative_dir.is_absolute():
         creative_dir = here / creative_dir
+    heihe_dir = Path(args.heihe_dir) if args.heihe_dir else None
+    if heihe_dir is not None and not heihe_dir.is_absolute():
+        heihe_dir = here / heihe_dir
     if args.append_creative:
         index = creative_presets.append(sys.modules[__name__], out_dir, creative_dir)
         print(f"创作模板增补完成；catalog {index['count']} 条 -> {out_dir}")
+        return
+    if args.append_heihe:
+        index = append_heihe(out_dir, heihe_dir)
+        print(f"heihe {len(HEIHE_PRESETS)} 条；catalog {index['count']} 条；vs {index['modules']['vs']} 条；vi {index['modules']['vi']} 条 -> {out_dir}")
         return
     if args.append_manju:
         index = append_manju(out_dir, manju_dir)
@@ -1647,13 +1830,14 @@ def main() -> None:
         print(f"moss {len(MOSS_PRESETS)} 条；catalog {index['count']} 条；vs {index['modules']['vs']} 条；vi {index['modules']['vi']} 条 -> {out_dir}")
         return
     if not args.sources_dir:
-        parser.error("完整构建需要 --sources-dir；增补已有索引使用 --append-manju / --append-gslh / --append-moss")
+        parser.error("完整构建需要 --sources-dir；增补已有索引使用 --append-manju / --append-gslh / --append-moss / --append-heihe")
     source_dir = Path(args.sources_dir)
     if not source_dir.is_absolute():
         source_dir = here / source_dir
     manju_items, manju_bodies, manju_rejects, manju_stats, manju_desc = manju_family(manju_dir)
     gslh_items, gslh_bodies, gslh_rejects, gslh_stats, gslh_desc = gslh_family(gslh_dir)
     moss_items, moss_bodies, moss_rejects, moss_stats, moss_desc = moss_family(moss_dir)
+    heihe_items, heihe_bodies, heihe_rejects, heihe_stats, heihe_desc = heihe_family(heihe_dir)
 
     prompt_items, prompt_bodies, prompt_rejects, prompt_stats, prompt_desc = prompt_family(source_dir)
     script_items, script_bodies, script_rejects, script_stats, script_desc = script_family(source_dir)
@@ -1666,10 +1850,13 @@ def main() -> None:
         item["order"] += max((it["order"] for it in prompt_items), default=0)
     for item in moss_items:
         item["order"] += max((it["order"] for it in prompt_items + gslh_items), default=0)
-    items = prompt_items + gslh_items + moss_items + script_items + manju_items + game_items + style_items
-    bodies = {**prompt_bodies, **gslh_bodies, **moss_bodies, **script_bodies, **manju_bodies, **game_bodies, **style_bodies}
+    for item in heihe_items:
+        item["order"] += max((it["order"] for it in prompt_items + gslh_items + moss_items), default=0)
+    items = prompt_items + gslh_items + moss_items + heihe_items + script_items + manju_items + game_items + style_items
+    bodies = {**prompt_bodies, **gslh_bodies, **moss_bodies, **heihe_bodies, **script_bodies,
+              **manju_bodies, **game_bodies, **style_bodies}
     added_prompts = apply_prompt_updates(items, bodies)
-    rejects = (prompt_rejects + gslh_rejects + moss_rejects + script_rejects + manju_rejects
+    rejects = (prompt_rejects + gslh_rejects + moss_rejects + heihe_rejects + script_rejects + manju_rejects
                + game_rejects + style_rejects)
 
     problems = cross_check(items, bodies)
@@ -1677,7 +1864,7 @@ def main() -> None:
         raise SystemExit(f"契约校验失败：{json.dumps(problems, ensure_ascii=False)}")
 
     index = build_index(items)
-    descriptive_mentions = prompt_desc + gslh_desc + moss_desc + script_desc + manju_desc + game_desc + style_desc
+    descriptive_mentions = prompt_desc + gslh_desc + moss_desc + heihe_desc + script_desc + manju_desc + game_desc + style_desc
     index["sources"] = {
         "qiyuan_assets.prompt_library": omit_key(prompt_stats["qiyuan_assets.prompt_library"], "source"),
         "chat_studio_extra": omit_key(prompt_stats["chat_studio_extra"], "source"),
@@ -1687,6 +1874,7 @@ def main() -> None:
         MANJU_SOURCE: manju_stats,
         GSLH_SOURCE: gslh_stats,
         MOSS_SOURCE: moss_stats,
+        HEIHE_SOURCE: heihe_stats,
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1702,7 +1890,7 @@ def main() -> None:
         for pack in ("qiyuan_prompt_library", "chat_extra")
     )
     input_total += (script_stats["input"] + manju_stats["input"] + gslh_stats["input"]
-                    + moss_stats["input"] + game_stats["input"] + style_stats["input"] + added_prompts)
+                    + moss_stats["input"] + heihe_stats["input"] + game_stats["input"] + style_stats["input"] + added_prompts)
     sensitive_rejects = [r for r in rejects if r.get("sensitive")]
     empty_rejects = [r for r in rejects if "空正文" in (r.get("reason") or [])]
     dupe_rejects = [r for r in rejects if "重复ID" in (r.get("reason") or [])]
@@ -1710,7 +1898,8 @@ def main() -> None:
     report = OrderedDict([
         ("generated_at", BUILD_STAMP),
         ("counts", {
-            "expected_plan": EXPECTED_TOTAL + added_prompts + gslh_stats["expected"] + moss_stats["expected"],
+            "expected_plan": EXPECTED_TOTAL + added_prompts + gslh_stats["expected"] + moss_stats["expected"]
+                            + heihe_stats["expected"],
             "input": input_total,
             "output_index": len(items),
             "rejected": len(rejects),
@@ -1736,6 +1925,15 @@ def main() -> None:
             "note": "规则类（扩写/反推）按原文整篇入库；官方增强器只收 SKILL.md 与 layout 规则，按单文件合并。",
             "excluded": moss_stats["excluded"],
             "audit": moss_stats["audit"],
+        }),
+        ("heihe_conversion", {
+            "source": f"presets/{HEIHE_SOURCE}",
+            "author": heihe_stats["author"],
+            "license": heihe_stats["license"],
+            "input": heihe_stats["input"], "output": heihe_stats["output"], "files": heihe_stats["files"],
+            "note": "两份 Skill 原文本身就是可直接用作系统提示词的写作规范，整篇按原文入库（仅剥首尾空白），不改写业务规则。",
+            "excluded": heihe_stats["excluded"],
+            "audit": heihe_stats["audit"],
         }),
         ("descriptive_mentions", [
             {"id": row["id"], "source": row["source"], "markers": row["markers"]}

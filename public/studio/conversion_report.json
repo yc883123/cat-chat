@@ -1,9 +1,9 @@
 {
  "generated_at": "2026-10-22",
  "counts": {
-  "expected_plan": 665,
-  "input": 643,
-  "output_index": 663,
+  "expected_plan": 667,
+  "input": 645,
+  "output_index": 665,
   "rejected": 2,
   "sensitive": 2,
   "empty": 0,
@@ -2283,6 +2283,45 @@
      ]
     }
    ]
+  },
+  "heihe-prompt-kit": {
+   "collection": "黑鹤 · MOSS-Image 提示词 Skill",
+   "author": "黑鹤001（用户提供的本地文件）",
+   "license": "原件未附许可证；仅按用户本地导入使用，公开再分发前需原作者授权",
+   "input": 2,
+   "output": 2,
+   "expected": 2,
+   "dupes": 0,
+   "rejected": 0,
+   "files": 2,
+   "rejected_ids": [],
+   "excluded": [],
+   "audit": [
+    {
+     "id": "vs-224-heihe-moss-expand",
+     "files": [
+      {
+       "path": "originals/黑鹤001-通用-提示词-扩写.md",
+       "sha256": "13c7c6226b9632e8b9c87f4f447b5514b816bdaf8d686825866867fdb0bfd627",
+       "bytes": 9222
+      }
+     ],
+     "rules": [],
+     "output_sha1": "06bbbeba0eed22b3640b23c951892d6b0514f8f0"
+    },
+    {
+     "id": "vi-122-heihe-moss-reverse",
+     "files": [
+      {
+       "path": "originals/黑鹤001-通用-提示词-反推.md",
+       "sha256": "3328930d1902f6ad8671f1d3456c2be287fb88b082b941e9c7ebfd2a9a7c8090",
+       "bytes": 11350
+      }
+     ],
+     "rules": [],
+     "output_sha1": "01ed4e99d256624d61d6c8b6241a69706e6a7665"
+    }
+   ]
   }
  },
  "descriptive_mentions": [
@@ -2332,12 +2371,12 @@
  ],
  "products": {
   "catalog_index.json": {
-   "items": 663,
-   "bytes": 1107231
+   "items": 665,
+   "bytes": 1113445
   },
   "bodies_prompt.json": {
-   "items": 129,
-   "bytes": 2096270
+   "items": 131,
+   "bytes": 2117269
   },
   "bodies_script.json": {
    "items": 113,
@@ -2783,7 +2822,7 @@
  "catalog_integrity": {
   "index_body_ids_equal": true,
   "shards": 4,
-  "count": 663
+  "count": 665
  },
  "gslh_conversion": {
   "source": "presets/gushoulihua-skills",
@@ -4639,6 +4678,42 @@
      "面部地域印象改为可见形态，保留原文年龄不明时的非性感默认",
      "细节与媒介相容，禁止为了固定篇幅补无关素材"
     ]
+   }
+  ]
+ },
+ "heihe_conversion": {
+  "source": "presets/heihe-prompt-kit",
+  "author": "黑鹤001（用户提供的本地文件）",
+  "license": "原件未附许可证；仅按用户本地导入使用，公开再分发前需原作者授权",
+  "input": 2,
+  "output": 2,
+  "files": 2,
+  "note": "两份 Skill 原文本身就是可直接用作系统提示词的写作规范，整篇按原文入库（仅剥首尾空白），不改写业务规则。",
+  "excluded": [],
+  "audit": [
+   {
+    "id": "vs-224-heihe-moss-expand",
+    "files": [
+     {
+      "path": "originals/黑鹤001-通用-提示词-扩写.md",
+      "sha256": "13c7c6226b9632e8b9c87f4f447b5514b816bdaf8d686825866867fdb0bfd627",
+      "bytes": 9222
+     }
+    ],
+    "rules": [],
+    "output_sha1": "06bbbeba0eed22b3640b23c951892d6b0514f8f0"
+   },
+   {
+    "id": "vi-122-heihe-moss-reverse",
+    "files": [
+     {
+      "path": "originals/黑鹤001-通用-提示词-反推.md",
+      "sha256": "3328930d1902f6ad8671f1d3456c2be287fb88b082b941e9c7ebfd2a9a7c8090",
+      "bytes": 11350
+     }
+    ],
+    "rules": [],
+    "output_sha1": "01ed4e99d256624d61d6c8b6241a69706e6a7665"
    }
   ]
  }

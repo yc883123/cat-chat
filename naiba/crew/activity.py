@@ -77,9 +77,10 @@ def request_snapshot(messages, attachments, private):
 
 
 def _message(db, cid, ref, private):
-    row = db.execute('''SELECT m.*,d.status AS dispatch, i.consumed_by, root.status AS parent_state
-        FROM crew_messages m LEFT JOIN crew_dispatches d ON d.source_id=m.id
-        LEFT JOIN crew_inputs i ON i.message_id=m.id LEFT JOIN crew_dispatches root ON root.source_id=i.root_id
+    # 一个 root 有多条成员段记录：状态一律读聚合视图，直接 JOIN crew_dispatches 会翻倍。
+    row = db.execute('''SELECT m.*,r.status AS dispatch, i.consumed_by, p.status AS parent_state
+        FROM crew_messages m LEFT JOIN crew_root_status r ON r.root_id=m.id
+        LEFT JOIN crew_inputs i ON i.message_id=m.id LEFT JOIN crew_root_status p ON p.root_id=i.root_id
         WHERE m.crew_id=? AND m.id=?''',(cid,ref)).fetchone()
     meta = json.loads(row['metadata'])
     card = meta.get('approval') or {}

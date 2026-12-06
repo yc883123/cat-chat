@@ -306,6 +306,20 @@ def _merge_usage_summary(
 
 
 
+def _submit_guard(target: Any, conversation_id: str):
+    """Per-conversation submission gate.
+
+    The mixin is also exercised bare (``ConversationRunMixin()`` with only ``app``
+    set), so a target without the per-conversation registry keeps the old
+    process-wide behaviour instead of raising.
+    """
+    getter = getattr(target, "conversation_submit_lock", None)
+    if callable(getter):
+        return getter(conversation_id)
+    from contextlib import nullcontext
+    return getattr(target, "_submit_lock", None) or nullcontext()
+
+
 class ConversationRunMixin:
     def submit_chat(
         self, body: dict[str, Any], *, execution_key: str = "",
@@ -354,7 +368,7 @@ class ConversationRunMixin:
             shown = "、".join(missing_uploads[:5]) + (" 等" if len(missing_uploads) > 5 else "")
             raise ValueError(f"附件文件已丢失（可能已被缓存清理）：{shown}。请重新上传后再发送。")
 
-        with self._submit_lock:
+        with self.conversation_submit_lock(conversation_id):
             goals = getattr(self.app, "goals", None)
             if goals is not None:
                 from naiba.storage.goals import GOAL_TERMINAL, GoalConflict
@@ -765,9 +779,10 @@ class ConversationRunMixin:
         )
 
     def submit_plan(self, plan_id: str, web_search_enabled: bool = False) -> dict[str, Any]:
-        with self._submit_lock:
-            plan = self.app.plans.validate_execution(plan_id)
-            conversation_id = str(plan.get("conversation_id") or "")
+        # 计划校验只读；先拿到归属会话，再按该会话的提交锁串行。
+        plan = self.app.plans.validate_execution(plan_id)
+        conversation_id = str(plan.get("conversation_id") or "")
+        with self.conversation_submit_lock(conversation_id):
             active = self.app.storage.active_run(conversation_id)
             if active:
                 raise ActiveRunError(str(active["id"]))
@@ -1537,7 +1552,7 @@ class ConversationRunMixin:
             # 消息末尾"修改文件"总结：仅在本轮确实有文件落盘时携带，避免空数组刷屏。
             if changed_files:
                 metadata[MetadataKeys.FILES] = changed_files
-            with self._submit_lock:
+            with self.conversation_submit_lock(conversation_id):
                 current = self.app.storage.get_background_task(run_id)
                 if (cancel_event.is_set() or not current or current.get("cancel_requested")
                         or current.get("status") in {"cancelling", "cancelled"}):
@@ -1930,7 +1945,8 @@ class ConversationRunMixin:
             "ranges": [{"through": len(raw_trace), "kept_groups": 2}], "messages": projected,
         }
         try:
-            with getattr(self, "_submit_lock", nullcontext()):
+            # 半装配的 mixin（测试替身）没有提交锁登记表，按老办法退回全局锁。
+            with _submit_guard(self, str(run.get("conversation_id") or "")):
                 if cancel_event.is_set():
                     raise TaskCancelled("任务已取消")
                 if run.get("id"):

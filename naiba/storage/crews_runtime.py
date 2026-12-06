@@ -1,10 +1,36 @@
-"""Private dispatch ledger. A transcript replay never creates work."""
+"""Private dispatch ledger. A transcript replay never creates work.
+
+One crew task ("root") is a chain of *member segments*: each (root, member) pair
+owns its own status and checkpoint, so two idle members can work on two different
+roots at the same time. Within one root the baton still moves one member at a
+time — only the segment that carries the position may run; every other segment
+is a ``queued`` placeholder (未接手) or a finished one.
+"""
 from contextlib import nullcontext
 from types import SimpleNamespace
 import json
 import uuid
 
 from naiba.crew.store import CrewConflict, CrewStore, digest, encoded
+
+# 派生视图：一个 root 的聚合状态。所有原来按单行读 `crew_dispatches.status` 的地方
+# 都改读它，避免「一个 root 多行」被当成多个任务。
+ROOT_STATUS_VIEW = '''CREATE VIEW IF NOT EXISTS crew_root_status AS
+    SELECT d.source_id AS root_id, MAX(d.crew_id) AS crew_id,
+        CASE
+            WHEN SUM(d.status='running')>0 THEN 'running'
+            WHEN SUM(d.status='waiting_approval')>0 THEN 'waiting_approval'
+            WHEN SUM(d.status='interrupted')>0 THEN 'interrupted'
+            WHEN SUM(d.status='queued')>0 THEN 'queued'
+            WHEN SUM(d.status='failed')>0 THEN 'failed'
+            WHEN SUM(d.status='waiting_user')>0 THEN 'waiting_user'
+            ELSE 'completed'
+        END AS status,
+        MIN(CASE WHEN d.status IN ('running','waiting_approval') THEN d.member_id END) AS active_member_id,
+        MAX(CASE WHEN COALESCE(k.inflight,'')!='' THEN 1 ELSE 0 END) AS inflight
+    FROM crew_dispatches d
+    LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
+    GROUP BY d.source_id'''
 
 
 def migrate_runtime(db):
@@ -39,6 +65,125 @@ def migrate_control(db):
     migrate_approvals(db)
 
 
+def _primary_key(db, table):
+    return [row[1] for row in db.execute(f'PRAGMA table_info({table})') if row[5]]
+
+
+def _table_exists(db, table):
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
+
+
+def _segments(row):
+    """Expand one legacy root row into ``(member_id, status, position, inflight)``.
+
+    The order and meaning of the old single-row record are preserved exactly:
+    members before ``position.index`` already had their turn, the member holding
+    the baton keeps its live status/position, and members that never ran stay
+    ``queued`` placeholders so the scheduler can reach them later in order.
+    """
+    try:
+        recipients = json.loads(row['recipient_ids'] or '[]')
+    except ValueError:
+        recipients = []
+    try:
+        position = json.loads(row['position'] or '{}')
+    except ValueError:
+        position = {}
+    if not isinstance(position, dict):
+        position = {}
+    status = row['status']
+    index = position.get('index')
+    index = index if type(index) is int and index >= 0 else 0
+    active = str(row['member_id'] or position.get('mid') or '')
+    if not active and index < len(recipients):
+        active = str(recipients[index] or '')
+    live = status in ('queued', 'running', 'waiting_approval')
+    segments = {}
+    for slot, member in enumerate(recipients):
+        if not isinstance(member, str) or not member or member in segments:
+            continue
+        if member == active:
+            segments[member] = (status, position, row['inflight'])
+        elif slot < index:
+            segments[member] = ('completed', {}, '')
+        elif live:
+            # 还没轮到的收件人：登记占位行，等前面的成员交付后才被激活。
+            segments[member] = ('queued', {}, '')
+    if active and active not in segments:
+        segments[active] = (status, position, row['inflight'])
+    return [(member, *state) for member, state in segments.items()]
+
+
+def migrate_member_segments(db):
+    """v45: root 单值主键 → (root, member) 段，并把旧数据按收件人展开。
+
+    ``crew_dispatches``/``crew_checkpoints`` 改复合主键后，另外三张表对
+    ``crew_dispatches(source_id)`` 的单列外键不再指向唯一键（SQLite 会报
+    foreign key mismatch），因此它们一并重建、改为引用 ``crew_messages(id)``。
+    重建会丢掉 v40 的触发器，末尾重新创建。
+    """
+    db.execute(ROOT_STATUS_VIEW)
+    if not _table_exists(db, 'crew_dispatches') or 'member_id' in _primary_key(db, 'crew_dispatches'):
+        return
+    # 旧数据先落到无约束影子表：拆表顺序就不会被外键卡住。
+    db.execute('CREATE TABLE _v45_dispatches AS SELECT source_id,crew_id,status,member_id FROM crew_dispatches')
+    db.execute('CREATE TABLE _v45_checkpoints AS SELECT root_id,position,inflight FROM crew_checkpoints')
+    db.execute('CREATE TABLE _v45_inputs AS SELECT message_id,root_id,consumed_by FROM crew_inputs')
+    db.execute('CREATE TABLE _v45_calls AS SELECT run_id,root_id,sent,input_tokens,output_tokens FROM crew_model_calls')
+    snapshots = ('SELECT run_id,request,status,output,error,history_result FROM crew_call_snapshots'
+                 if _table_exists(db, 'crew_call_snapshots') else None)
+    if snapshots:
+        db.execute('CREATE TABLE _v45_snapshots AS ' + snapshots)
+    rows = db.execute('''SELECT d.source_id,d.crew_id,d.status,d.member_id,m.recipient_ids,
+            COALESCE(k.position,'{}') AS position,COALESCE(k.inflight,'') AS inflight
+        FROM _v45_dispatches d JOIN crew_messages m ON m.id=d.source_id
+        LEFT JOIN _v45_checkpoints k ON k.root_id=d.source_id''').fetchall()
+    dispatches, checkpoints = [], []
+    for row in rows:
+        for member, status, position, inflight in _segments(dict(row)):
+            dispatches.append((row['source_id'], member, row['crew_id'], status))
+            checkpoints.append((row['source_id'], member, encoded(position), inflight))
+    # 先丢子表再丢父表；影子表没有外键，所以这个顺序不会触发约束检查。
+    for table in ('crew_call_snapshots', 'crew_inputs', 'crew_checkpoints', 'crew_model_calls', 'crew_dispatches'):
+        db.execute(f'DROP TABLE IF EXISTS {table}')
+    db.execute('''CREATE TABLE crew_dispatches (
+        source_id TEXT NOT NULL, member_id TEXT NOT NULL, crew_id TEXT NOT NULL, status TEXT NOT NULL,
+        PRIMARY KEY(source_id,member_id),
+        FOREIGN KEY(crew_id,source_id) REFERENCES crew_messages(crew_id,id))''')
+    db.execute('CREATE INDEX crew_dispatches_crew ON crew_dispatches(crew_id,status)')
+    db.execute('''CREATE TABLE crew_checkpoints (
+        root_id TEXT NOT NULL, member_id TEXT NOT NULL,
+        position TEXT NOT NULL DEFAULT '{}', inflight TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(root_id,member_id),
+        FOREIGN KEY(root_id) REFERENCES crew_messages(id))''')
+    db.execute('''CREATE TABLE crew_inputs (
+        message_id TEXT PRIMARY KEY REFERENCES crew_messages(id),
+        root_id TEXT NOT NULL REFERENCES crew_messages(id),
+        consumed_by TEXT NOT NULL DEFAULT '')''')
+    db.execute('CREATE INDEX crew_inputs_root ON crew_inputs(root_id,consumed_by)')
+    db.execute('''CREATE TABLE crew_model_calls (
+        run_id TEXT PRIMARY KEY REFERENCES crew_run_bindings(run_id),
+        root_id TEXT NOT NULL REFERENCES crew_messages(id),
+        sent INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER, output_tokens INTEGER)''')
+    db.execute('CREATE INDEX crew_model_calls_root ON crew_model_calls(root_id)')
+    db.execute('''CREATE TABLE crew_call_snapshots (
+        run_id TEXT PRIMARY KEY REFERENCES crew_model_calls(run_id),
+        request TEXT NOT NULL, status TEXT NOT NULL, output TEXT, error TEXT, history_result TEXT)''')
+    db.executemany('INSERT INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,?)', dispatches)
+    db.executemany('INSERT INTO crew_checkpoints(root_id,member_id,position,inflight) VALUES(?,?,?,?)', checkpoints)
+    db.execute('INSERT INTO crew_inputs(message_id,root_id,consumed_by) SELECT message_id,root_id,consumed_by FROM _v45_inputs')
+    db.execute('INSERT INTO crew_model_calls(run_id,root_id,sent,input_tokens,output_tokens) '
+               'SELECT run_id,root_id,sent,input_tokens,output_tokens FROM _v45_calls')
+    if snapshots:
+        db.execute('INSERT INTO crew_call_snapshots(run_id,request,status,output,error,history_result) '
+                   'SELECT run_id,request,status,output,error,history_result FROM _v45_snapshots')
+        db.execute('DROP TABLE IF EXISTS _v45_snapshots')
+    for table in ('_v45_dispatches', '_v45_checkpoints', '_v45_inputs', '_v45_calls'):
+        db.execute(f'DROP TABLE IF EXISTS {table}')
+    from naiba.storage.crew_activity import create_triggers
+    create_triggers(db)
+
+
 def in_transaction(db):
     # Let the existing ledger writer BEGIN its normal transaction. The host owns commit,
     # so the companion dispatch/frozen binding and the receipt appear together.
@@ -62,6 +207,14 @@ def save_bound_config(store, crew_id, body, name, rules, members, profiles):
         return crew
 
 
+def initial_position(root, member_id):
+    """New position for one member's segment of ``root``."""
+    recipients = root['recipient_ids']
+    index = recipients.index(member_id) if member_id in recipients else 0
+    return {'stage':'model','index':index,'mid':member_id,'source':root['id'],
+            'remaining':len(recipients)+12,'returned':[],'failed':False,'waiting_user':False}
+
+
 class DispatchLedger:
     def __init__(self, store):
         self.store = store
@@ -69,12 +222,14 @@ class DispatchLedger:
 
     def interrupt(self):
         # An admitted transport may have reached the provider. Only known safe
-        # positions survive a process boundary, and all of them require resume.
+        # positions survive a process boundary, and all of them require resume:
+        # an empty checkpoint in-flight marks a position that was never sent.
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('''UPDATE crew_dispatches SET status='interrupted',member_id=''
-                WHERE status IN ('queued','running','waiting_approval') AND source_id NOT IN
-                (SELECT root_id FROM crew_checkpoints WHERE inflight='')''')
+            db.execute('''UPDATE crew_dispatches SET status='interrupted'
+                WHERE status IN ('queued','running','waiting_approval') AND NOT EXISTS
+                (SELECT 1 FROM crew_checkpoints k WHERE k.root_id=crew_dispatches.source_id
+                 AND k.member_id=crew_dispatches.member_id AND k.inflight='')''')
             db.execute("""UPDATE crew_member_queue SET status='failed',error='群任务已中断' WHERE kind='group' AND status='queued'
                 AND receipt IN (SELECT source_id FROM crew_dispatches WHERE status='interrupted')""")
             db.execute('''UPDATE crew_call_snapshots SET status='interrupted',error='运行已中断，模型结果未知'
@@ -102,36 +257,62 @@ class DispatchLedger:
 
     def next_root(self, crew_id):
         with self.connect() as db:
-            row = db.execute('''SELECT d.source_id,d.status,c.position FROM crew_dispatches d
-                JOIN crew_messages m ON m.id=d.source_id JOIN crew_checkpoints c ON c.root_id=d.source_id
+            row = db.execute('''SELECT d.source_id,d.member_id,d.status,
+                    COALESCE(k.position,'{}') FROM crew_dispatches d
+                JOIN crew_messages m ON m.id=d.source_id
+                LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
                 WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval')
+                AND (d.status!='queued' OR d.member_id=json_extract(m.recipient_ids,'$[0]'))
                 ORDER BY m.seq LIMIT 1''', (crew_id,)).fetchone()
-            return (row[0], row[1], json.loads(row[2])) if row else None
+            return (row[0], row[1], row[2], json.loads(row[3] or '{}')) if row else None
 
-    def runnable_root(self, crew_id):
-        # A later user instruction can pass an automatic handoff, including when
-        # the two roots target the same member. Never pass an older human ticket.
+    def runnable_tasks(self, crew_id):
+        """Every (root, member) whose next step this crew may run right now.
+
+        A member is claimed by the first root that can use it in this pass, so two
+        roots never hand work to the same member at the same time. A later user
+        instruction can pass an automatic handoff, including when two roots target
+        the same member; never pass an older human ticket.
+        """
         from naiba.crew.member_queue import head
         with self.connect() as db:
-            rows = db.execute("""SELECT d.source_id,d.status,c.position,m.recipient_ids FROM crew_dispatches d
-                JOIN crew_messages m ON m.id=d.source_id JOIN crew_checkpoints c ON c.root_id=d.source_id
-                WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval') ORDER BY m.seq""",(crew_id,)).fetchall()
-            choices = []
-            for root,status,raw,recipients in rows:
-                pos = json.loads(raw)
-                if pos.get('stage','model') != 'model':
-                    choices.append((1 if pos['stage']!='approval' else 3, root,status,pos))
+            rows = db.execute("""SELECT d.source_id,d.member_id,d.status,k.position,m.recipient_ids,r.status AS root_status
+                FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id
+                LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
+                LEFT JOIN crew_root_status r ON r.root_id=d.source_id
+                WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval') ORDER BY m.seq""",
+                (crew_id,)).fetchall()
+            claimed, choices = set(), []
+            for root, mid, status, raw, recipients, root_status in rows:
+                if mid in claimed:
                     continue
-                mid = pos.get('mid') or json.loads(recipients)[0]
+                pos = json.loads(raw or '{}')
+                if status == 'queued' and pos.get('mid') != mid:
+                    # 占位段：还没接过这一棒。只有整条根还在排队时，第一个收件人才起步；
+                    # 否则后面的人要等前面的人交付（接棒会把它的段改成 running）。
+                    first = (json.loads(recipients or '[]') or [''])[0]
+                    if root_status != 'queued' or mid != first:
+                        claimed.add(mid)
+                        continue
+                if status != 'queued' and pos.get('stage','model') != 'model':
+                    choices.append((1 if pos['stage']!='approval' else 3, root, mid, status, pos))
+                    claimed.add(mid)
+                    continue
                 first = head(db,crew_id,mid)
                 if first and (first['kind']!='group' or first['receipt']!=root):
+                    # 这位成员的队头是别的票（人工直聊或另一条群任务）：本段现在发不出去，
+                    # 但成员并没有被本段占用——队头属于哪条根，那条根就能接手这一棒。
                     continue
-                binding = db.execute('SELECT conversation_id FROM crew_member_sessions WHERE crew_id=? AND member_id=?',(crew_id,mid)).fetchone()
+                binding = db.execute('SELECT conversation_id FROM crew_member_sessions WHERE crew_id=? AND member_id=?',
+                                     (crew_id,mid)).fetchone()
                 if binding and self.store.storage._active_top_level_run_id(db,binding[0]):
+                    claimed.add(mid)
                     continue
-                choices.append((0 if first else 2,root,status,pos))
+                choices.append((0 if first else 2, root, mid, status, pos))
+                claimed.add(mid)
             if choices:
-                return min(choices,key=lambda item:item[0])[1:]
+                # 低分优先只是同一次唤醒里的顺序；每个成员只出现一次。
+                return [item[1:] for item in sorted(choices,key=lambda item:item[0])]
             return 'busy' if rows else None
 
     def is_paused(self, crew_id):
@@ -139,16 +320,46 @@ class DispatchLedger:
             row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             return bool(row and row[0])
 
-    def save(self, root, position, status='running', *, inflight='', connection=None):
+    def save(self, root, member, position, status='running', *, inflight='', connection=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
-            if not db.execute('''UPDATE crew_dispatches SET status=?,member_id=? WHERE source_id=?
+            if not db.execute('''UPDATE crew_dispatches SET status=? WHERE source_id=? AND member_id=?
                 AND status IN ('running','queued','waiting_approval')''',
-                (status, position.get('mid','') if status=='running' else '',root)).rowcount:
+                (status,root,member)).rowcount:
                 raise CrewConflict('本轮已中断')
             if status in ('failed','interrupted','completed','waiting_user'):
                 db.execute("UPDATE crew_member_queue SET status='failed',error='群任务已结束' WHERE kind='group' AND receipt=? AND status='queued'",(root,))
-            db.execute('UPDATE crew_checkpoints SET position=?,inflight=? WHERE root_id=?',
-                       (encoded(position),inflight,root))
+            db.execute('UPDATE crew_checkpoints SET position=?,inflight=? WHERE root_id=? AND member_id=?',
+                       (encoded(position),inflight,root,member))
+
+    def activate(self, root, member, position, *, connection=None):
+        """Give the baton to ``member``: its segment becomes running with a fresh position."""
+        with (nullcontext(connection) if connection is not None else self.connect()) as db:
+            db.execute('''INSERT OR IGNORE INTO crew_dispatches(source_id,member_id,crew_id,status)
+                SELECT id,?,crew_id,'running' FROM crew_messages WHERE id=?''',(member,root))
+            db.execute("UPDATE crew_dispatches SET status='running' WHERE source_id=? AND member_id=?",(root,member))
+            db.execute('INSERT OR IGNORE INTO crew_checkpoints(root_id,member_id) VALUES(?,?)',(root,member))
+            db.execute("UPDATE crew_checkpoints SET position=?,inflight='' WHERE root_id=? AND member_id=?",
+                       (encoded(position),root,member))
+
+    def close_segment(self, root, member, status, *, connection=None):
+        """End one member's turn without touching the root's other segments."""
+        if status not in ('completed','failed','waiting_user','interrupted'):
+            raise ValueError('段状态无效')
+        with (nullcontext(connection) if connection is not None else self.connect()) as db:
+            db.execute('UPDATE crew_dispatches SET status=? WHERE source_id=? AND member_id=?',(status,root,member))
+            db.execute("UPDATE crew_checkpoints SET inflight='' WHERE root_id=? AND member_id=?",(root,member))
+
+    def hand_over(self, root, source_member, target, position, *, status='completed'):
+        """End one segment and start the next one in the same transaction.
+
+        A crash between the two writes would leave the root with no active
+        segment, which is exactly the state the next ``activate`` repairs; the
+        single transaction keeps the ordinary path free of that window.
+        """
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.close_segment(root, source_member, status, connection=db)
+            self.activate(root, target, position, connection=db)
 
     def inputs(self, root, *, connection=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
@@ -182,8 +393,7 @@ class DispatchLedger:
             msg = in_transaction(db).append_message(crew_id, **args, revision=revision, source_message_id=root,
                 metadata={'delivery_status':'interjection_pending','root_message_id':root})
             if db.total_changes:
-                current = self.active_root(db,crew_id)
-                if not current or current[0] != root:
+                if not self.root_status(db,crew_id,root):
                     raise CrewConflict('原任务已结束或已切换，插话未投递')
                 inputs = self.inputs(root, connection=db)
                 if len(inputs)>=16 or sum(len(text) for _,text in inputs)+len(msg['content'])>32000:
@@ -191,11 +401,15 @@ class DispatchLedger:
                 from naiba.storage.crew_approvals import invalidate_approvals
                 invalidate_approvals(db, crew_id)
                 db.execute('INSERT INTO crew_inputs(message_id,root_id) VALUES(?,?)',(msg['id'],root))
-            state = db.execute('''SELECT i.consumed_by,d.status FROM crew_inputs i JOIN crew_dispatches d
-                ON d.source_id=i.root_id WHERE i.message_id=?''',(msg['id'],)).fetchone()
+            state = db.execute('''SELECT i.consumed_by,COALESCE(s.status,'interrupted') FROM crew_inputs i
+                LEFT JOIN crew_root_status s ON s.root_id=i.root_id WHERE i.message_id=?''',(msg['id'],)).fetchone()
             if state[0]:
                 return msg, 'interjection_delivered'
             return msg, 'interjection_pending' if state[1] in ('queued','running','waiting_approval') else 'interrupted'
+
+    def root_status(self, db, crew_id, root):
+        row = db.execute('SELECT status FROM crew_root_status WHERE root_id=? AND crew_id=?',(root,crew_id)).fetchone()
+        return row[0] if row and row[0] in ('queued','running','waiting_approval') else ''
 
     def admit(self, crew_id, args, queued, capacity, *, member_queue=False):
         with self.connect() as db:
@@ -205,22 +419,29 @@ class DispatchLedger:
             msg = in_transaction(db).append_message(crew_id, metadata=metadata, **args)
             fresh = bool(db.total_changes)
             if fresh:
-                queued_count = db.execute("SELECT count(*) FROM crew_dispatches WHERE crew_id=? AND status='queued'", (crew_id,)).fetchone()[0]
+                queued_count = db.execute("SELECT count(*) FROM crew_root_status WHERE crew_id=? AND status='queued'",
+                                          (crew_id,)).fetchone()[0]
                 if queued_count >= capacity:
                     raise CrewConflict('协作队列已满或已关闭，请稍后发送')
-                db.execute("INSERT INTO crew_dispatches(source_id,crew_id,status) VALUES(?,?,'queued')", (msg['id'],crew_id))
-                db.execute('INSERT INTO crew_checkpoints(root_id) VALUES(?)', (msg['id'],))
+                # 每个收件人一条段：第一个接棒，其余先占位，按顺序等到自己的回合。
+                for member in dict.fromkeys(msg['recipient_ids']):
+                    db.execute("INSERT INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,'queued')",
+                               (msg['id'],member,crew_id))
+                    db.execute('INSERT INTO crew_checkpoints(root_id,member_id) VALUES(?,?)', (msg['id'],member))
                 if member_queue:
                     from naiba.crew.member_queue import enqueue
                     for member in msg['recipient_ids']:
                         enqueue(db,self.store.storage,crew_id,member,msg['revision'],'group',msg['id'],{},msg['content'])
-            state = db.execute('SELECT status FROM crew_dispatches WHERE source_id=?', (msg['id'],)).fetchone()
+            state = db.execute('SELECT status FROM crew_root_status WHERE root_id=?', (msg['id'],)).fetchone()
             return msg, fresh, state[0] if state else metadata.get('delivery_status','interrupted')
 
     def set_state(self, root, status, member=''):
         with self.connect() as db:
-            return db.execute('''UPDATE crew_dispatches SET status=?,member_id=? WHERE source_id=?
-                AND status IN ('queued','running')''', (status,member,root)).rowcount == 1
+            if member:
+                return db.execute('''UPDATE crew_dispatches SET status=? WHERE source_id=? AND member_id=?
+                    AND status IN ('queued','running')''', (status,root,member)).rowcount == 1
+            return db.execute('''UPDATE crew_dispatches SET status=? WHERE source_id=?
+                AND status IN ('queued','running')''', (status,root)).rowcount > 0
 
     def binding_matches(self, crew, member, profile):
         with self.connect() as db:
@@ -235,10 +456,10 @@ class DispatchLedger:
         with self.connect() as db:
             if not db.execute('''INSERT INTO crew_run_bindings(run_id,crew_id,revision,member_id,source_message_id)
                 SELECT ?,s.crew_id,s.revision,?,s.id FROM crew_messages s JOIN crew_dispatches d
-                ON d.crew_id=s.crew_id AND d.source_id=? JOIN crew_messages r ON r.id=d.source_id AND r.revision=s.revision
+                ON d.crew_id=s.crew_id AND d.source_id=? AND d.member_id=? JOIN crew_messages r ON r.id=d.source_id AND r.revision=s.revision
                 WHERE s.id=? AND s.crew_id=? AND s.revision=?
                 AND EXISTS (SELECT 1 FROM json_each(s.recipient_ids) WHERE value=?)''',
-                (rid,member,root,source['id'],source['crew_id'],source['revision'],member)).rowcount:
+                (rid,member,root,member,source['id'],source['crew_id'],source['revision'],member)).rowcount:
                 raise ValueError('运行、会话或来源消息不匹配')
             db.execute('INSERT INTO crew_model_calls(run_id,root_id) VALUES(?,?)', (rid,root))
         return rid
@@ -254,7 +475,7 @@ class DispatchLedger:
             if snapshot is not None:
                 db.execute("INSERT INTO crew_call_snapshots(run_id,request,status) VALUES(?,?,'running')",
                            (rid,encoded(snapshot)))
-            self.save(root,position,inflight=rid,connection=db)
+            self.save(root,position.get('mid',''),position,inflight=rid,connection=db)
             db.executemany("UPDATE crew_inputs SET consumed_by=? WHERE message_id=? AND root_id=? AND consumed_by=''",
                            [(rid,key,root) for key,_ in inputs])
             return True
@@ -270,7 +491,7 @@ class DispatchLedger:
             db.execute('''UPDATE crew_call_snapshots SET status=?,output=?,error=? WHERE run_id=? AND status='running' ''',
                        ('failed' if error else 'completed',output,error,rid))
             if position is not None:
-                self.save(root,position,connection=db)
+                self.save(root,position.get('mid',''),position,connection=db)
 
     def route_failure(self, rid, note):
         with self.connect() as db:
@@ -279,7 +500,7 @@ class DispatchLedger:
     def save_history(self, rid, result, root, position):
         with self.connect() as db:
             db.execute('UPDATE crew_call_snapshots SET history_result=? WHERE run_id=?', (result,rid))
-            self.save(root,position,connection=db)
+            self.save(root,position.get('mid',''),position,connection=db)
 
     def page(self, crew_id, after, limit):
         # Read the cursor and runtime state from one WAL snapshot. Pollers can stop
@@ -290,10 +511,13 @@ class DispatchLedger:
             ids = [m['id'] for m in page['messages'] if m['kind']=='user']
             if ids:
                 slots = ','.join('?' for _ in ids)
-                states = dict(db.execute(f'SELECT source_id,status FROM crew_dispatches WHERE source_id IN ({slots})', ids))
+                states = dict(db.execute(f'''SELECT r.root_id,r.status FROM crew_root_status r
+                    WHERE r.root_id IN ({slots})''', ids))
                 states.update(db.execute(f'''SELECT i.message_id, CASE WHEN i.consumed_by!='' THEN 'interjection_delivered'
-                    WHEN d.status IN ('queued','running','waiting_approval') THEN 'interjection_pending' ELSE 'interrupted' END
-                    FROM crew_inputs i JOIN crew_dispatches d ON d.source_id=i.root_id WHERE i.message_id IN ({slots})''', ids))
+                    WHEN COALESCE(s.status,'interrupted') IN ('queued','running','waiting_approval') THEN 'interjection_pending'
+                    ELSE 'interrupted' END
+                    FROM crew_inputs i LEFT JOIN crew_root_status s ON s.root_id=i.root_id
+                    WHERE i.message_id IN ({slots})''', ids))
                 for message in page['messages']:
                     if message['id'] in states:
                         message['metadata']['delivery_status'] = states[message['id']]
@@ -301,42 +525,52 @@ class DispatchLedger:
             return page
 
     @staticmethod
-    def active_root(db, crew_id):
+    def active_roots(db, crew_id):
         # An older automatic handoff may be waiting behind a newer human task.
         # The correction target is the actual in-flight step, not the oldest root.
-        return db.execute("""SELECT d.source_id,d.status FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id
-            JOIN crew_checkpoints c ON c.root_id=d.source_id WHERE d.crew_id=?
-            AND d.status IN ('queued','running','waiting_approval') ORDER BY (c.inflight!='') DESC,m.seq LIMIT 1""",(crew_id,)).fetchone()
+        return [(row[0], row[1]) for row in db.execute('''SELECT r.root_id,r.status FROM crew_root_status r
+            JOIN crew_messages m ON m.id=r.root_id WHERE r.crew_id=?
+            AND r.status IN ('queued','running','waiting_approval')
+            ORDER BY r.inflight DESC,m.seq''', (crew_id,))]
+
+    @staticmethod
+    def active_root(db, crew_id):
+        rows = DispatchLedger.active_roots(db, crew_id)
+        return rows[0] if rows else None
 
     def summary(self, crew_id, *, connection=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
             if connection is None:
                 db.execute('BEGIN')
-            active = db.execute("SELECT member_id FROM crew_dispatches WHERE crew_id=? AND status='running'", (crew_id,)).fetchall()
-            queued = db.execute("SELECT count(*) FROM crew_dispatches WHERE crew_id=? AND status='queued'", (crew_id,)).fetchone()[0]
-            last = db.execute('''SELECT d.status FROM crew_dispatches d JOIN crew_messages m ON d.source_id=m.id
-                WHERE d.crew_id=? ORDER BY m.seq DESC LIMIT 1''', (crew_id,)).fetchone()
+            active = db.execute('''SELECT active_member_id FROM crew_root_status
+                WHERE crew_id=? AND status='running' AND active_member_id IS NOT NULL''', (crew_id,)).fetchall()
+            queued = db.execute("SELECT count(*) FROM crew_root_status WHERE crew_id=? AND status='queued'",
+                                (crew_id,)).fetchone()[0]
+            last = db.execute('''SELECT r.status FROM crew_root_status r JOIN crew_messages m ON m.id=r.root_id
+                WHERE r.crew_id=? ORDER BY m.seq DESC LIMIT 1''', (crew_id,)).fetchone()
             usage = db.execute('''SELECT count(*) AS calls,
                 CASE WHEN count(input_tokens)=count(*) THEN sum(input_tokens) END AS input_tokens,
                 CASE WHEN count(output_tokens)=count(*) THEN sum(output_tokens) END AS output_tokens
-                FROM crew_model_calls c JOIN crew_dispatches d ON d.source_id=c.root_id
-                WHERE d.crew_id=? AND c.sent=1''', (crew_id,)).fetchone()
+                FROM crew_model_calls c WHERE c.sent=1 AND c.root_id IN
+                (SELECT root_id FROM crew_root_status WHERE crew_id=?)''', (crew_id,)).fetchone()
             paused_row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             paused = bool(paused_row and paused_row[0])
             # 检查点的 inflight 指向正在等模型回包的那次调用：它比 activity 更准，也不额外扫表。
             steps = db.execute('''SELECT d.member_id,c.run_id FROM crew_dispatches d
-                JOIN crew_checkpoints k ON k.root_id=d.source_id
+                JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
                 JOIN crew_model_calls c ON c.run_id=k.inflight AND c.sent=1
                 WHERE d.crew_id=? AND d.status='running' AND k.inflight!='' ''',(crew_id,)).fetchall()
             from naiba.crew.member_queue import queued_view
             member_queue = queued_view(db,crew_id)
-            first = self.active_root(db,crew_id)
+            roots = self.active_roots(db, crew_id)
             from naiba.crew.tasks import active_tasks, project
             projection = project(db, crew_id)
+        first = roots[0] if roots else None
         status = 'paused' if paused else first[1] if first else last[0] if last else 'idle'
         active_steps = [{'member_id':row[0],'step':'model'} for row in steps if row[0]]
         return {'status':'idle' if status=='completed' else status, 'active_member_ids':[r[0] for r in active if r[0]],
-                'paused':paused, 'active_root_id':first[0] if first else '', 'queued_count':queued, 'member_queue':member_queue,
+                'paused':paused, 'active_root_id':first[0] if first else '',
+                'active_root_ids':[r[0] for r in roots], 'queued_count':queued, 'member_queue':member_queue,
                 'active_steps':active_steps, 'usage':dict(usage),
                 'active_tasks':active_tasks(projection['tasks']),
                 'root_summaries':projection['root_summaries'],

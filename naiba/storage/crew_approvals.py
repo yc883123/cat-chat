@@ -74,7 +74,8 @@ def invalidate_approvals(db, crew_id):
 
 def check_binding(db, crew_id, revision, source_id, member_id, run_id, *, proposing):
     row = db.execute('''SELECT c.root_id,d.status,g.revision FROM crew_run_bindings b
-        JOIN crew_model_calls c ON c.run_id=b.run_id JOIN crew_dispatches d ON d.source_id=c.root_id
+        JOIN crew_model_calls c ON c.run_id=b.run_id
+        JOIN crew_dispatches d ON d.source_id=c.root_id AND d.member_id=b.member_id
         JOIN crews g ON g.id=b.crew_id JOIN crew_messages s ON s.crew_id=b.crew_id AND s.id=b.source_message_id
         WHERE b.crew_id=? AND b.revision=? AND b.source_message_id=? AND b.member_id=? AND b.run_id=?
         AND NOT g.archived AND g.status!='paused' AND d.crew_id=b.crew_id

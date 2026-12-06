@@ -1,0 +1,266 @@
+"""真并发：不同根可以由不同成员同时推进，同一 root 与同一成员的互斥不变。
+
+三条既有互斥（成员插队队列、成员普通会话的 Run 互斥、单个 root 的阶段机位）在并发下
+必须原样成立；本模块只用确定性的假模型，不联网。
+"""
+import json
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from naiba.crew.service import CrewService
+from naiba.storage import store as storage_module
+from tests import test_crew_p1 as fixtures
+
+
+def _crew_harness(test, runtime=True):
+    """与 tests/test_crew_runtime.py 相同的隔离夹具：真 HTTP + 真 SQLite，假模型。"""
+    fixtures.CrewP1Tests.setUp(test)
+    test.calls = []
+    for mid, agent in test.agents.items():
+        agent['system_prompt'] = 'identity-' + mid
+    if runtime:
+        test.app.crews = CrewService(test.app, enable_runtime=True)
+        test.runtime = test.app.crews.runtime
+        test.addCleanup(test.runtime.shutdown)
+
+
+class ConcurrencyTests(unittest.TestCase):
+    serve = fixtures.CrewP1Tests.serve
+    http = fixtures.CrewP1Tests.http
+    create = fixtures.CrewP1Tests.create
+
+    def setUp(self):
+        _crew_harness(self)
+
+    def member_of(self, messages):
+        head = str(messages[0]['content'])
+        for mid in ('a', 'b', 'c'):
+            if 'identity-' + mid in head:
+                return mid
+        raise AssertionError('无法识别调用成员')
+
+    def run_until_idle(self, cid, deadline=10):
+        limit = time.monotonic() + deadline
+        while time.monotonic() < limit:
+            summary = self.runtime.ledger.summary(cid)
+            if summary['status'] not in ('queued', 'running'):
+                return summary
+            time.sleep(.02)
+        self.fail('并发任务没有在期限内收尾')
+
+    def send(self, cid, root, recipients, content='任务'):
+        return self.app.crews.post_message(cid, {'request_id':root, 'content':content,
+                                                 'recipient_ids':recipients})['message']['id']
+
+    def test_two_idle_members_run_two_roots_at_the_same_time(self):
+        """两条根分别发给两位组长：两次模型调用必须真的同时在飞。"""
+        cid = self.create()
+        entered = threading.Barrier(2, timeout=5)
+        state = {'active': 0, 'peak': 0}
+        lock = threading.Lock()
+
+        def complete(profile, messages, options):
+            self.assertTrue(options['before_request_send']())
+            with lock:
+                state['active'] += 1
+                state['peak'] = max(state['peak'], state['active'])
+            try:
+                entered.wait()
+            finally:
+                with lock:
+                    state['active'] -= 1
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return '并发回复'
+
+        self.app.models.complete = complete
+        first = self.send(cid, 'root-a', ['a'], '甲任务')
+        second = self.send(cid, 'root-b', ['b'], '乙任务')
+        summary = self.run_until_idle(cid)
+        self.assertEqual(summary['status'], 'idle')
+        self.assertEqual(state['peak'], 2, '两位空闲成员应当同时在跑各自的根')
+        # 数据层：两条根各自一行段，状态独立。
+        with self.app.storage._connect() as db:
+            rows = {(r[0], r[1]): r[2] for r in db.execute(
+                'SELECT source_id,member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,))}
+        self.assertEqual(rows[(first, 'a')], 'completed')
+        self.assertEqual(rows[(second, 'b')], 'completed')
+
+    def test_one_member_never_runs_two_roots_at_once(self):
+        """两条根都发给同一位成员：任何时刻只有一轮在跑，两条根先后收尾。"""
+        cid = self.create()
+        state = {'active': 0, 'peak': 0, 'calls': 0}
+        lock = threading.Lock()
+
+        def complete(profile, messages, options):
+            self.member_of(messages)
+            self.assertTrue(options['before_request_send']())
+            with lock:
+                state['active'] += 1
+                state['calls'] += 1
+                state['peak'] = max(state['peak'], state['active'])
+            time.sleep(.05)
+            with lock:
+                state['active'] -= 1
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return '顺序回复'
+
+        self.app.models.complete = complete
+        self.send(cid, 'root-a', ['a'], '甲任务')
+        self.send(cid, 'root-b', ['a'], '乙任务')
+        summary = self.run_until_idle(cid)
+        self.assertEqual(summary['status'], 'idle')
+        self.assertEqual(state['calls'], 2)
+        self.assertEqual(state['peak'], 1, '同一成员任意时刻只能有一轮在跑')
+
+    def test_one_root_still_walks_its_recipients_in_order(self):
+        """同一 root 的收件人仍按顺序：a 跑完 b 才接手，两轮不重叠。"""
+        cid = self.create()
+        events, lock = [], threading.Lock()
+
+        def complete(profile, messages, options):
+            mid = self.member_of(messages)
+            self.assertTrue(options['before_request_send']())
+            with lock:
+                events.append((mid, 'start'))
+            time.sleep(.03)
+            with lock:
+                events.append((mid, 'end'))
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return mid + ' 的回复'
+
+        self.app.models.complete = complete
+        # 只有 a 是组长；c 报给 a，所以 [a, c] 是一条根里真正的顺序链。
+        self.send(cid, 'root-order', ['a', 'c'], '按顺序处理')
+        summary = self.run_until_idle(cid)
+        self.assertEqual(summary['status'], 'idle')
+        self.assertEqual(events, [('a', 'start'), ('a', 'end'), ('c', 'start'), ('c', 'end')])
+        # 同一 root 的两条段各自保留自己的终态，不再是「一行被反复覆盖」。
+        with self.app.storage._connect() as db:
+            statuses = {r[0]: r[1] for r in db.execute(
+                'SELECT member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,))}
+        self.assertEqual(statuses, {'a': 'completed', 'c': 'completed'})
+
+    def test_pause_stops_every_concurrent_worker(self):
+        """并发时暂停要把每位在跑的成员都收住，不能只停一个。"""
+        cid = self.create()
+        inside = {'count': 0}
+        both_in = threading.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+
+        def complete(profile, messages, options):
+            if not options['before_request_send']():
+                raise RuntimeError('transport refused')
+            with lock:
+                inside['count'] += 1
+                if inside['count'] >= 2:
+                    both_in.set()
+            release.wait(8)
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return '回复'
+
+        self.app.models.complete = complete
+        self.send(cid, 'root-a', ['a'], '甲任务')
+        self.send(cid, 'root-b', ['b'], '乙任务')
+        self.assertTrue(both_in.wait(8), '两位成员应当同时在跑')
+        self.assertEqual(set(self.runtime.ledger.summary(cid)['active_member_ids']), {'a', 'b'})
+        self.app.crews.runtime.set_paused(cid, True, 'pause-all')
+        release.set()
+        lane = self.runtime.lane(cid)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            with lane.lock:
+                if not lane.workers:
+                    break
+            time.sleep(.02)
+        with lane.lock:
+            self.assertEqual(lane.workers, {}, '暂停后不应还挂着 worker')
+        summary = self.runtime.ledger.summary(cid)
+        self.assertTrue(summary['paused'])
+        self.assertEqual(summary['status'], 'paused')
+
+
+class MigrationTests(unittest.TestCase):
+    """v45：旧单行调度记录展开成 (root, member) 段，顺序与进度原样保留。"""
+
+    serve = fixtures.CrewP1Tests.serve
+    http = fixtures.CrewP1Tests.http
+    create = fixtures.CrewP1Tests.create
+
+    def setUp(self):
+        _crew_harness(self, runtime=False)
+        self.path = self.root / 'before.db'
+
+    def legacy_db(self):
+        with patch.object(storage_module, 'CURRENT_SCHEMA_VERSION', 44):
+            self.app.storage = storage_module.ChatStorage(self.path)
+        self.app.crews = CrewService(self.app)
+        self.store = self.app.crews.store
+        return self.create()
+
+    def test_upgrade_expands_one_row_into_ordered_member_segments(self):
+        cid = self.legacy_db()
+        # 旧形态的一条 root：收件人 [a,c]，位置停在 index=1 的 c 上（a 已跑完）。
+        root = self.store.append_message(cid, request_id='legacy-root', kind='user', sender_id='user',
+                                         recipient_ids=['a', 'c'], content='旧的三段任务')
+        position = {'stage': 'model', 'index': 1, 'mid': 'c', 'source': root['id'], 'remaining': 9,
+                    'returned': [], 'failed': False, 'waiting_user': False}
+        with self.app.storage._connect() as db:
+            db.execute("INSERT INTO crew_dispatches(source_id,crew_id,status,member_id) VALUES(?,?,'running','c')",
+                       (root['id'], cid))
+            db.execute('INSERT INTO crew_checkpoints(root_id,position,inflight) VALUES(?,?,?)',
+                       (root['id'], json.dumps(position), 'call-in-flight'))
+            before = db.execute('PRAGMA user_version').fetchone()[0]
+        self.assertEqual(before, 44, '夹具必须真的停在旧版本上')
+
+        self.app.storage = storage_module.ChatStorage(self.path)
+        with self.app.storage._connect() as db:
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0],
+                             storage_module.CURRENT_SCHEMA_VERSION)
+            rows = {(r[0], r[1]): (r[2], json.loads(r[3])) for r in db.execute(
+                'SELECT d.source_id,d.member_id,d.status,COALESCE(k.position,\'{}\') FROM crew_dispatches d '
+                'LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id '
+                'WHERE d.crew_id=?', (cid,))}
+            status = db.execute('SELECT status FROM crew_root_status WHERE root_id=?', (root['id'],)).fetchone()[0]
+            inflight = db.execute('SELECT inflight FROM crew_checkpoints WHERE root_id=? AND member_id=?',
+                                  (root['id'], 'c')).fetchone()[0]
+        self.assertEqual(rows[(root['id'], 'a')][0], 'completed', '跑过的收件人保留完成')
+        self.assertEqual(rows[(root['id'], 'c')][0], 'running', '在跑的那一步原样续上')
+        self.assertEqual(rows[(root['id'], 'c')][1]['mid'], 'c')
+        self.assertEqual(inflight, 'call-in-flight', '在途调用必须留着，重启后不能重发')
+        self.assertEqual(status, 'running', '根级状态按段聚合')
+
+    def test_upgrade_queues_members_that_never_started(self):
+        cid = self.legacy_db()
+        root = self.store.append_message(cid, request_id='legacy-queued', kind='user', sender_id='user',
+                                         recipient_ids=['a', 'b'], content='还没开始的任务')
+        with self.app.storage._connect() as db:
+            db.execute("INSERT INTO crew_dispatches(source_id,crew_id,status,member_id) VALUES(?,?,'queued','')",
+                       (root['id'], cid))
+            db.execute("INSERT INTO crew_checkpoints(root_id,position) VALUES(?,'{}')", (root['id'],))
+        self.app.storage = storage_module.ChatStorage(self.path)
+        with self.app.storage._connect() as db:
+            rows = {(r[0], r[1]): r[2] for r in db.execute(
+                'SELECT source_id,member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,))}
+        self.assertEqual(rows[(root['id'], 'a')], 'queued')
+        self.assertEqual(rows[(root['id'], 'b')], 'queued', '还没轮到的收件人也要有独立占位段')
+
+    def test_upgrade_is_idempotent(self):
+        cid = self.legacy_db()
+        root = self.store.append_message(cid, request_id='legacy-twice', kind='user', sender_id='user',
+                                         recipient_ids=['a', 'b'], content='重复开库')
+        with self.app.storage._connect() as db:
+            db.execute("INSERT INTO crew_dispatches(source_id,crew_id,status,member_id) VALUES(?,?,'completed','a')",
+                       (root['id'], cid))
+            db.execute("INSERT INTO crew_checkpoints(root_id,position) VALUES(?,'{}')", (root['id'],))
+        self.app.storage = storage_module.ChatStorage(self.path)
+        with self.app.storage._connect() as db:
+            first = sorted(tuple(r) for r in db.execute(
+                'SELECT source_id,member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,)))
+        self.app.storage = storage_module.ChatStorage(self.path)
+        with self.app.storage._connect() as db:
+            second = sorted(tuple(r) for r in db.execute(
+                'SELECT source_id,member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,)))
+        self.assertEqual(first, second, '重复开库不能重复展开')

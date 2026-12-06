@@ -22,6 +22,8 @@ const drafts = new Map();
 const summaryOpen = new Set();
 let epoch = 0, controller, timer, pollingEpoch, refreshPending = false, disposeSetup, rows = [], selected = '', crew, messages = [], mode = 'list';
 let memberId = '', handoffMode = 'all', menuOpen = false, panelOpen = false, memberFind = '', composing = false, showMenu = false;
+// 真并发后可以有多条根同时推进，「改为插话」必须先选补给哪一条（payload 仍只带一个根）。
+let targetPickerOpen = false;
 let memberView = null, nativeCursor = null, runtimeCursor = null;
 let olderArtifacts = [], latestArtifacts = [], hasOlderArtifacts = false, loadingArtifacts = false;
 // 连接状态与任务状态分开：断线只是看不到最新状态，不代表后端停了。
@@ -888,12 +890,23 @@ function pendingApprovalFor(id) {
 }
 // 「这位成员此刻真的在回复」的**唯一判据**：圆点、胶囊、成员面板、任务卡状态脚全用它。
 //
-// 为什么只认 active_member_ids：同一 root 的收件人是**顺序**处理的，一回 dispatch 只有
-// 一个 member_id 在跑（后端 CrewRuntimeStatus.active_member_ids 同源）。任务投影里的
-// `running` 是「轮到你了」的推断，排在后面的成员还没接手——把它也算成「回复中」，
-// 界面就会只亮一盏绿灯、却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
+// 为什么只认 active_member_ids：它是后端按「已经真正接棒、正在跑」的成员段算出来的；
+// 任务投影里的 `running` 只是该段的当前状态，排在后面的成员还没接手。把它也算成
+// 「回复中」，界面就会只亮一盏绿灯、却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
+// 真并发下这里仍只有一个判据，只是名单可以同时有多个成员——同一 root 同一时刻仍只有一位。
 function memberReplying(memberId) {
   return activeIds().includes(memberId);
+}
+// 本轮失败的成员：取任务投影里 status=failed 的那些段（按成员，不看根级全局状态）。
+// 并发时 A 失败、B 还在跑，根级 status 是 running，只看它会漏掉 A 的失败红卡。
+function failedMembers() {
+  const ids = [];
+  for (const summary of Array.isArray(runState?.root_summaries) ? runState.root_summaries : []) {
+    for (const task of Array.isArray(summary?.tasks) ? summary.tasks : []) {
+      if (task?.status === 'failed' && task.member_id) ids.push(task.member_id);
+    }
+  }
+  return ids;
 }
 function memberState(m) {
   if (pendingApprovalFor(m.member_id)) return 'approval';
@@ -928,6 +941,7 @@ function syncGhosts(previous, next) {
   const now = Date.now();
   const ids = Array.isArray(next?.active_member_ids) ? next.active_member_ids : [];
   const before = Array.isArray(previous?.active_member_ids) ? previous.active_member_ids : [];
+  const failed = failedMembers();
   for (const id of ids) {
     const ghost = ghosts.get(id);
     if (ghost?.failedUntil) ghosts.delete(id);
@@ -938,7 +952,8 @@ function syncGhosts(previous, next) {
     if (ghost.failedUntil) { if (ghost.failedUntil <= now) ghosts.delete(id); continue; }
     // 成员这一轮失败且没写出可见回复：留住红卡，等后端那条 system（带 member_id）替换它；
     // 那条一直不来就在 GHOST_FAILED_HOLD_MS 后自己收掉，不能永远挂着一张红卡。
-    if (!ghost.hidden && before.includes(id) && next?.status === 'failed') {
+    // 判据必须按成员：并发时 A 失败、B 还在跑，根级状态仍是 running。
+    if (!ghost.hidden && before.includes(id) && failed.includes(id)) {
       ghosts.set(id,{since:ghost.since,failedUntil:now + ghostFailedHoldMs});
       continue;
     }
@@ -1082,7 +1097,8 @@ function activeTasks() {
   return Array.isArray(runState?.active_tasks) ? runState.active_tasks : [];
 }
 // 真正在跑的成员：等确认的成员没在跑（那一步被卡住了），不能算进「回复中」；
-// 投影里「轮到你了」的 running 也不算——同一 root 顺序执行，排在后面的还没接手。
+// 投影里「轮到你了」的 running 也不算——那一位还没接手。真并发下同一时刻可以有
+// 多位成员各自在不同根上跑，但同一 root 里仍然只有一位。
 function activeMemberNames() {
   return activeIds().map(memberName);
 }
@@ -1696,6 +1712,20 @@ function interjectTargetText(root) {
   const tasks = activeTasks().filter(t => t.root_id === root && ['running', 'waiting_approval', 'queued'].includes(t.status));
   return tasks.map(t => t.name).join('、');
 }
+// 「改为插话」要补给哪一条根：并发时有多个根在跑，得让用户自己选。
+// 只选一条，payload 仍带单个 source_message_id——补错了会污染无关任务的上下文。
+function interjectRootLabel(root) {
+  const summary = (runState?.root_summaries || []).find(s => s.root_id === root);
+  const message = messages.find(m => m.id === root);
+  const text = String(message?.content || '').replace(/\s+/gu, ' ').trim();
+  const targets = interjectTargetText(root);
+  const slot = summary ? `第 ${summary.seq} 条任务` : '任务';
+  return {lead: text ? text.slice(0, 40) : slot, meta: `${slot}${targets ? ` · ${targets}` : ''}`};
+}
+function interjectRootButton(root) {
+  const label = interjectRootLabel(root);
+  return `<button type="button" data-interject-root="${esc(root)}"><span><b>${esc(label.lead)}</b><small>${esc(label.meta)}</small></span></button>`;
+}
 function renderComposer() {
   const d = draft(), picked = resolveRecipients(d.text,crew.members,d.ids);
   if (!$('#crewInput')) return;
@@ -1739,9 +1769,12 @@ function renderComposer() {
   $('#crewInput').disabled = d.sending;
   $('[data-send]').textContent = interject ? '插话' : '发送';
   $('[data-send]').disabled = !!(correctionError || (!interject && picked.error) || d.sending || d.uploading || (!d.text.trim() && !d.files.length));
-  if (interject) showMenu = false;
-  $('#crewMention').hidden = !showMenu;
-  if (showMenu) $('#crewMention').innerHTML = crew.members.map(m => `<button type="button" data-recipient="${esc(m.member_id)}">${avatar(m)}<span><b>${esc(m.name)}</b><small>${m.reports_to === 'user' ? '组长' : '组员'} · ${esc(routeName(m))} · ${esc(m.member_id)}</small></span></button>`).join('');
+  if (interject) { showMenu = false; targetPickerOpen = false; }
+  // 浮层只有一块地方：要么是 @ 成员候选，要么是「补给哪条根」的选择器。
+  const picking = targetPickerOpen && !interject && liveRoots.length > 1;
+  $('#crewMention').hidden = !(showMenu || picking);
+  if (picking) $('#crewMention').innerHTML = liveRoots.map(interjectRootButton).join('');
+  else if (showMenu) $('#crewMention').innerHTML = crew.members.map(m => `<button type="button" data-recipient="${esc(m.member_id)}">${avatar(m)}<span><b>${esc(m.name)}</b><small>${m.reports_to === 'user' ? '组长' : '组员'} · ${esc(routeName(m))} · ${esc(m.member_id)}</small></span></button>`).join('');
 }
 async function send() {
   if (memberId) return;
@@ -1921,9 +1954,21 @@ function handleAction(e) {
     return void copyText(el.closest('.code-block')?.querySelector('code')?.textContent || '');
   }
   const d = draft(); if (memberId || d.sending) return;
-  if ('mode' in data) { d.targetRoot = d.targetRoot ? '' : (runState?.active_root_id || ''); d.error = ''; }
-  else if ('pick' in data) { d.targetRoot = ''; showMenu = !showMenu; }
-  else if ('mention' in data) { d.targetRoot = ''; showMenu = !showMenu; }
+  if ('mode' in data) {
+    // 退出插话：清掉目标。进入插话：只有一个在跑根就直接选中，多个就弹出选择器，
+    // 不能默认拿 active_root_id——并发时那只是其中一条，用户想补另一条就发不出去。
+    targetPickerOpen = false;
+    if (d.targetRoot) d.targetRoot = '';
+    else {
+      const live = interjectRoots();
+      if (live.length > 1) { targetPickerOpen = true; showMenu = false; }
+      else d.targetRoot = live[0] || '';
+    }
+    d.error = '';
+  }
+  else if ('interjectRoot' in data) { d.targetRoot = data.interjectRoot; targetPickerOpen = false; d.error = ''; }
+  else if ('pick' in data) { d.targetRoot = ''; targetPickerOpen = false; showMenu = !showMenu; }
+  else if ('mention' in data) { d.targetRoot = ''; targetPickerOpen = false; showMenu = !showMenu; }
   else if ('recipient' in data) { d.ids = [...new Set([...d.ids,data.recipient])]; d.text = d.text.replace(/(?:^|\s)@[^\s@]*$/u,' '); $('#crewInput').value = d.text; showMenu = false; $('#crewInput').focus(); }
   else if ('removeId' in data) d.ids = d.ids.filter(id=>id!==data.removeId);
   else if ('attach' in data) return $('#crewUpload').click();
@@ -1956,6 +2001,7 @@ export function bindCrewChat() {
     }
     if (memberId || e.target.id !== 'crewInput') return;
     const d = draft(); d.text = e.target.value;
+    targetPickerOpen = false;
     if (d.ids.length || /(?:^|\s)@/u.test(d.text)) d.targetRoot = '';
     showMenu = !d.targetRoot && /(?:^|\s)@[^\s@]*$/u.test(d.text); renderComposer();
   });
@@ -1965,7 +2011,7 @@ export function bindCrewChat() {
   });
   // 管理页行点击已由 handleAction 统一处理（无按钮时落到行展开），这里不再重挂。
   $('#crewBody').addEventListener('keydown',e=> {
-    if (e.key === 'Escape' && (showMenu || menuOpen || panelOpen)) { showMenu = menuOpen = panelOpen = false; renderComposer(); renderMenu(); renderMemberPanel(); return; }
+    if (e.key === 'Escape' && (showMenu || menuOpen || panelOpen || targetPickerOpen)) { showMenu = menuOpen = panelOpen = targetPickerOpen = false; renderComposer(); renderMenu(); renderMemberPanel(); return; }
     if (e.target.id === 'crewInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !composing && e.keyCode !== 229) { e.preventDefault(); void send(); }
     // 管理页：Esc 收浮层与弹层；改名输入框回车直接保存。
     if (mode === 'manage') {

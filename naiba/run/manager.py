@@ -64,6 +64,10 @@ class ConversationRunManager(ConversationRunMixin):
         self.bus = getattr(app, "event_bus", None) or EventBus(app)
         self._lock = threading.RLock()
         self._submit_lock = threading.RLock()
+        # 每会话一把提交锁：不同会话（例如两个协作成员）可以同时提交 Run，
+        # 同一会话仍然串行。_submit_lock 保留给没有会话归属的路径。
+        self._submit_locks: dict[str, threading.RLock] = {}
+        self._submit_locks_guard = threading.Lock()
         self._events: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
         self._executors: dict[str, Any] = {}
@@ -115,17 +119,34 @@ class ConversationRunManager(ConversationRunMixin):
             result[key] = value[:800] + ("…（已截断）" if len(value) > 800 else "")
         return result
 
+    def conversation_submit_lock(self, conversation_id: str) -> threading.RLock:
+        """The submission gate for one conversation.
+
+        Chat runs, plan runs, final-response persistence and compaction markers of
+        the *same* conversation must stay serial, but unrelated conversations have
+        no reason to wait for each other: a crew needs two members' Runs in flight
+        at once. An empty id — or a half-assembled test double without the lock
+        registry — falls back to the process-wide lock.
+        """
+        key = str(conversation_id or "").strip()
+        guard = getattr(self, "_submit_locks_guard", None)
+        locks = getattr(self, "_submit_locks", None)
+        if not key or guard is None or locks is None:
+            return self._submit_lock
+        with guard:
+            return locks.setdefault(key, threading.RLock())
+
     @contextmanager
     def supervised_submission_guard(self, conversation_id: str):
         """Serialize human input and automatic dispatch through the same gate.
 
-        The existing submission RLock is intentionally reused: final response
-        persistence already uses it, and nested internal submit_chat is safe.
-        No supervision coordinator lock may be acquired by the human hook.
+        The per-conversation submission RLock is intentionally reused: final
+        response persistence already uses it, and nested internal submit_chat is
+        safe. No supervision coordinator lock may be acquired by the human hook.
         """
         if not str(conversation_id or "").strip():
             raise ValueError("conversation_id 不能为空")
-        with self._submit_lock:
+        with self.conversation_submit_lock(conversation_id):
             yield
 
     def _supervised_human_input(self, conversation_id: str) -> None:
@@ -319,12 +340,13 @@ class ConversationRunManager(ConversationRunMixin):
         return self.bus.wait_for_events(run_id, after, timeout)
 
     def cancel(self, run_id: str, *, goal_control: bool = False) -> dict[str, Any] | None:
+        run = None
         if not goal_control:
             run = self.get(run_id)
             goals = getattr(self.app, "goals", None)
             if run and goals is not None and goals.pause_run(run_id, str(run.get("conversation_id") or "")):
                 return self.get(run_id)
-        with self._submit_lock:
+        with self.conversation_submit_lock(str((run or {}).get("conversation_id") or "")):
             run = self.get(run_id)
             if not run:
                 return None

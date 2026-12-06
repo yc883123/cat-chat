@@ -9,8 +9,8 @@ from naiba.crew.sessions import bind
 def execute(turn, rid, messages, attachments, cancel, admit):
     app = turn.runtime.app
     from naiba.crew.member_queue import head, MemberSlotBusy
-    with turn.lane.lock, app.runs._submit_lock:
-        binding = bind(app.crews, turn.cid, turn.mid, turn.crew['revision'])
+    binding = bind(app.crews, turn.cid, turn.mid, turn.crew['revision'])
+    with turn.lane.lock, app.runs.conversation_submit_lock(binding['conversation_id']):
         with app.storage._connect() as db:
             first = head(db,turn.cid,turn.mid)
             if (app.storage._active_top_level_run_id(db,binding['conversation_id']) or
@@ -38,7 +38,7 @@ def execute(turn, rid, messages, attachments, cancel, admit):
                                     # 人看的用户气泡用群里原文；模型输入仍是上面已脱敏的 message。
                                     'display_message':str(source.get('content') or ''), 'attachments':attachments},
                                    crew_dispatch=dispatch)
-        turn.lane.run_id = run['id']
+        turn.lane.run_ids[turn.mid] = run['id']
     try:
         while not (cancel.is_set() or turn.runtime.closed):
             row = app.runs.get(rid)
@@ -64,7 +64,8 @@ def execute(turn, rid, messages, attachments, cancel, admit):
         return reply['content'], json.loads(reply['usage'] or '{}')
     finally:
         with turn.lane.lock:
-            turn.lane.run_id = ''
+            if turn.lane.run_ids.get(turn.mid) == rid:
+                turn.lane.run_ids.pop(turn.mid, None)
 
 
 def observe_model(app, dispatch, complete):

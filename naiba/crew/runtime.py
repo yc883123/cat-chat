@@ -1,4 +1,10 @@
-"""Bounded crew execution with durable positions and one admission gate per crew."""
+"""Bounded crew execution with durable positions and one admission gate per crew.
+
+A crew runs one worker per busy member: two idle members can work on two
+different roots at the same time, while the three existing mutual exclusions
+(the member inbox ticket, the member's own top-level Run and one root's single
+position) still decide *which* (root, member) pairs are runnable.
+"""
 import json
 import logging
 import threading
@@ -9,7 +15,7 @@ from naiba.crew.approvals import CrewApprovals
 from naiba.crew.context import _public_row
 from naiba.crew.store import CrewConflict, digest
 from naiba.crew.runtime_member import MemberError, control, member_input, resolve_member, split_action
-from naiba.storage.crews_runtime import DispatchLedger
+from naiba.storage.crews_runtime import DispatchLedger, initial_position
 
 
 NOTES = {'queued':'已进入成员队列', 'running':'成员正在处理', 'completed':'成员已完成此轮处理',
@@ -26,9 +32,17 @@ from naiba.crew.member_queue import MemberSlotBusy
 class _Lane:
     def __init__(self):
         self.lock = threading.RLock()
-        self.worker = None
-        self.run_id = ''
+        self.workers = {}          # member_id -> Thread
+        self.run_ids = {}          # member_id -> 正在跑的成员 Run ID
         self.cancel = threading.Event()
+
+    @property
+    def worker(self):
+        """The single busy worker, or ``None``; kept for single-member callers/tests."""
+        for thread in self.workers.values():
+            if thread.is_alive():
+                return thread
+        return None
 
 
 class CrewRuntime:
@@ -51,18 +65,29 @@ class CrewRuntime:
                 raise CrewConflict('协作运行器已关闭')
             return self.lanes.setdefault(crew_id, _Lane())
 
+    def _runnable_members(self, crew_id, lane):
+        rows = self.ledger.runnable_tasks(crew_id)
+        if rows is None or isinstance(rows, str):
+            return []
+        return rows
+
     def kick(self, crew_id, lane):
-        # Caller owns lane.lock. Inspection, worker release and wake-up are
+        # Caller owns lane.lock. Selection, worker release and wake-up are
         # serialized, so a decision racing a worker's exit cannot be lost.
         with self.lock:
-            if self.closed or lane.worker:
+            if self.closed or self.ledger.is_paused(crew_id):
                 return
-            lane.worker = threading.Thread(target=self._work, args=(crew_id,lane),
-                                           name='crew-dispatch', daemon=True)
-            lane.worker.start()
+            for row in self._runnable_members(crew_id, lane):
+                member = row[1]
+                worker = lane.workers.get(member)
+                if worker and worker.is_alive():
+                    continue
+                worker = threading.Thread(target=self._work, args=(crew_id,lane,member),
+                                          name=f'crew-dispatch:{member}', daemon=True)
+                lane.workers[member] = worker
+                worker.start()
 
     def wake_member(self, crew_id):
-        from naiba.crew.store import CrewConflict
         try:
             lane = self.lane(crew_id)
         except CrewConflict:
@@ -88,9 +113,10 @@ class CrewRuntime:
         lane = self.lane(crew_id)
         with lane.lock:
             self.ledger.pause(crew_id,paused,key)
-            if paused and lane.run_id:
-                self.app.runs.cancel(lane.run_id)
-            if not paused:
+            if paused:
+                for run_id in [value for value in lane.run_ids.values() if value]:
+                    self.app.runs.cancel(run_id)
+            else:
                 self.kick(crew_id,lane)
             return {'runtime':self.ledger.summary(crew_id)}
 
@@ -106,12 +132,17 @@ class CrewRuntime:
         lane = self.lane(crew_id)
         with lane.lock:
             page = self.ledger.page(crew_id, after, limit)
-            page['runtime']['active_run_id'] = lane.run_id
-            page['runtime']['run_confirmations'] = self.app.runs.confirmation_snapshot(lane.run_id) if lane.run_id else []
+            runs = [{'member_id':mid,'run_id':rid} for mid,rid in lane.run_ids.items() if rid]
+            page['runtime']['active_runs'] = runs
+            page['runtime']['active_run_id'] = runs[0]['run_id'] if runs else ''
+            confirmations = []
+            for item in runs:
+                confirmations.extend(self.app.runs.confirmation_snapshot(item['run_id']))
+            page['runtime']['run_confirmations'] = confirmations
             page['approvals'] = self.approvals.cards(crew_id)
-            if page['runtime']['status'] == 'waiting_approval' and not lane.worker:
+            if page['runtime']['status'] == 'waiting_approval':
                 row = self.ledger.next_root(crew_id)
-                if row and not any(c['id']==row[2].get('approval') and c['status']=='pending' for c in page['approvals']):
+                if row and not any(c['id']==row[3].get('approval') and c['status']=='pending' for c in page['approvals']):
                     self.kick(crew_id,lane)
             return page
 
@@ -121,7 +152,7 @@ class CrewRuntime:
                 return
             self.closed = True
             lanes = list(self.lanes.values())
-            workers = [lane.worker for lane in lanes if lane.worker]
+            workers = [worker for lane in lanes for worker in lane.workers.values() if worker]
         for lane in lanes:
             lane.cancel.set()
         self.direct_drain.shutdown()
@@ -130,41 +161,54 @@ class CrewRuntime:
             worker.join(max(0,deadline-time.monotonic()))
         self.ledger.interrupt()
 
-    def _work(self, crew_id, lane):
+    def _work(self, crew_id, lane, member_id):
         try:
             while True:
                 with lane.lock:
-                    native = getattr(self.app,'runs',None) is not None
-                    row = self.ledger.runnable_root(crew_id) if native else self.ledger.next_root(crew_id)
-                    if self.closed or not row or self.ledger.is_paused(crew_id):
-                        lane.worker = None
+                    if self.closed or self.ledger.is_paused(crew_id):
                         return
-                    task = 'busy'
-                    if row != 'busy':
-                        root, status, position = row
-                        turn = _Turn(self,crew_id,root,position,lane)
+                    rows = self._runnable_members(crew_id, lane)
+                    if rows is None:
+                        return
+                    if isinstance(rows, str):
+                        # 有段等着跑，但没有一段可以跑（成员队列/在途 Run 占着）。
+                        # 保留 worker 轮询，等占用的那一方放手。
+                        turn, task = None, None
+                    else:
+                        row = next((item for item in rows if item[1] == member_id), None)
+                        if row is None:
+                            # 本成员此刻没有可跑的段：自己的活干完了，让位给别的成员。
+                            return
+                        root, _, _, position = row
+                        turn = _Turn(self,crew_id,root,member_id,position,lane)
                         try:
                             task = turn.prepare()
                         except Exception as exc:
                             turn.fail(exc)
+                            self.kick(crew_id,lane)
                             continue
                         if task == 'wait':
-                            lane.worker = None
                             return
-                if task == 'busy':
+                        # prepare() may have handed the baton to another member.
+                        self.kick(crew_id,lane)
+                if task is None:
                     time.sleep(.12)
-                if task == 'call':
+                elif task == 'call':
                     turn.call()
+                    # A failed or routed turn can hand work to another member; that
+                    # member needs a worker even though this one is about to exit.
+                    with lane.lock:
+                        self.kick(crew_id,lane)
         except Exception:
             logging.getLogger(__name__).exception('crew worker stopped')
         finally:
             with lane.lock:
-                if lane.worker is threading.current_thread():
-                    lane.worker = None
+                if lane.workers.get(member_id) is threading.current_thread():
+                    lane.workers.pop(member_id, None)
 
 
 class _Turn:
-    def __init__(self, runtime, crew_id, root, position, lane):
+    def __init__(self, runtime, crew_id, root, member_id, position, lane):
         self.runtime = runtime
         self.store = runtime.store
         self.ledger = runtime.ledger
@@ -173,15 +217,16 @@ class _Turn:
         self.root = self.store.get_message(crew_id, root)
         self.crew = self.store.get_crew(crew_id, self.root['revision'])
         self.members = {m['member_id']:m for m in self.crew['members']}
-        self.p = position or {'stage':'model','index':0,'mid':self.root['recipient_ids'][0],'source':root,
-                              'remaining':len(self.root['recipient_ids'])+12,'returned':[],'failed':False,
-                              'waiting_user':False}
+        self.mid = member_id
+        self.member = self.members[member_id]
+        self.failed_here = False
+        position = position or {}
+        # 占位段（还没轮到过）只有空 position：真正的位置在接棒这一刻才生成。
+        self.p = position if position.get('mid') == member_id else initial_position(self.root, member_id)
         self.source = self.store.get_message(crew_id,self.p['source'])
-        self.mid = self.p['mid']
-        self.member = self.members[self.mid]
 
     def save(self, status='running', inflight=''):
-        self.ledger.save(self.root['id'],self.p,status,inflight=inflight)
+        self.ledger.save(self.root['id'],self.mid,self.p,status,inflight=inflight)
 
     def write(self, source, sender, target, content, kind, rid='', **metadata):
         key = digest([source['id'],sender,target,kind,rid,metadata.get('member_id')])
@@ -189,18 +234,34 @@ class _Turn:
             recipient_ids=[target], content=content, revision=self.crew['revision'],source_message_id=source['id'],
             run_id=rid,metadata={'root_message_id':self.root['id'], **metadata})
 
+    def hand_over(self, source, mid):
+        """把这一棒的后续工作交给 ``mid``：当前段结束，目标段开始。"""
+        if mid == self.mid:
+            self.p.update(stage='model', source=source['id'])
+            self.save()
+            return
+        fresh = {'stage':'model','index':self.p['index'],'mid':mid,'source':source['id'],
+                 'remaining':self.p['remaining'],'returned':list(self.p['returned']),
+                 'failed':self.p['failed'],'waiting_user':self.p['waiting_user']}
+        self.ledger.hand_over(self.root['id'], self.mid, mid, fresh,
+                              status='failed' if self.failed_here else 'completed')
+        self.p = fresh
+        self.mid = mid
+        self.member = self.members[mid]
+        self.source = source
+        self.failed_here = False
+
     def advance(self, source=None, mid=None):
         for key in ('reply','rid','history','approval'):
             self.p.pop(key,None)
         if not mid:
             self.p['index'] += 1
-            if self.p['index'] == len(self.root['recipient_ids']):
+            if self.p['index'] >= len(self.root['recipient_ids']):
                 self.save('failed' if self.p['failed'] else 'waiting_user' if self.p['waiting_user'] else 'completed')
                 return
             mid = self.root['recipient_ids'][self.p['index']]
             source = self.root
-        self.p.update(stage='model',mid=mid,source=source['id'])
-        self.save()
+        self.hand_over(source, mid)
 
     @staticmethod
     def failure_note(exc):
@@ -213,6 +274,7 @@ class _Turn:
         self.write(self.source,'system','user',f"{self.member['name']}：{note}",'system',
                    delivery_status='failed', member_id=self.mid)
         self.p['failed'] = True
+        self.failed_here = True
         self.advance()
 
     def prepare(self):
@@ -245,6 +307,7 @@ class _Turn:
                 return
             if card['status']=='failed':
                 self.p['failed'] = True
+                self.failed_here = True
             elif card['status'] not in ('completed','submitted'):
                 self.p['waiting_user'] = True
             self.advance()

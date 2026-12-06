@@ -271,32 +271,32 @@ class ManagementTests(runtime_fixtures.RuntimeTests):
         del done
 
     def test_projection_reports_only_the_member_actually_running(self):
-        """同一 root 的收件人顺序处理；没轮到的人不能报 running。
+        """每个 (root, member) 段各自报状态；没轮到的成员不能报 running。
 
         投影的 `running` 曾按「root 在跑 ⇒ 所有还没轮到的收件人都在跑」推断，
-        与真实执行（一回 dispatch 只有一个 `member_id`）以及
+        与真实执行（同一 root 只有一位成员在跑）以及
         `CrewRuntimeStatus.active_member_ids` 对不上：界面上只亮一盏绿灯，
         胶囊却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
+        真并发后状态来自成员段自己：正在跑的段 running、跑完的段 delivered、
+        还没接手的占位段 pending（等前面交付）或 queued（整条根还在排队）。
         """
         from naiba.crew.tasks import _status
-        recipients = ['a', 'c']
         for mid, expected in (('a', 'running'), ('c', 'pending')):
             with self.subTest(mid=mid):
-                status, waiting = _status({'status': 'running'},
-                                          {'mid': 'a', 'index': 0, 'stage': 'model'},
-                                          mid, (None, ''), recipients)
+                segment = {'status': 'running'} if mid == 'a' else {'status': 'queued'}
+                status, waiting = _status(segment, None, (None, ''), 'running')
                 self.assertEqual(status, expected)
                 if mid == 'c':
                     self.assertEqual(waiting, '等前面成员交付',
                                      '排在后面的成员要写明在等前面交付')
-        # 轮到后面那位时反过来：第一位已经在 index=1 之前跑完，算已交付。
-        self.assertEqual(_status({'status': 'running'}, {'mid': 'c', 'index': 1}, 'c',
-                                 (None, ''), recipients)[0], 'running')
-        self.assertEqual(_status({'status': 'running'}, {'mid': 'c', 'index': 1}, 'a',
-                                 (None, ''), recipients)[0], 'delivered')
+        # 成员自己那一轮跑完：段是 completed，报已交付而不是继续 running。
+        self.assertEqual(_status({'status': 'completed'}, {'mid': 'a', 'index': 0}, (None, ''), 'running')[0],
+                         'delivered')
+        # 整条根还在排队：占位段就是排队中。
+        self.assertEqual(_status({'status': 'queued'}, None, (None, ''), 'queued'),
+                         ('queued', '排队中'))
         # 待确认同理：只有当前那位卡在确认上。
-        self.assertEqual(_status({'status': 'waiting_approval'}, {'mid': 'a', 'index': 0}, 'c',
-                                 (None, ''), recipients)[0], 'pending')
+        self.assertEqual(_status({'status': 'queued'}, None, (None, ''), 'waiting_approval')[0], 'pending')
 
     def test_root_summary_carries_its_tasks_as_the_contract_declares(self):
         """`CrewRootSummary` 声明了 `tasks`，`project()` 就必须真的给出来。

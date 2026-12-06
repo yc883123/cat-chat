@@ -107,6 +107,7 @@
   "test_config_migration",
   "test_context_reset_tool",
   "test_core_tools_parity",
+  "test_crew_concurrency",
   "test_events_contract",
   "test_file_download",
   "test_file_panel_freshness",

@@ -508,7 +508,10 @@ await poll(epoch);
 assert.ok(!ghostHtml().includes('data-filter="director"'),'正文落库后占位卡原地让位');
 assert.ok(ghostHtml().includes('data-filter="writer"'),'还在跑的成员不受影响');
 // 成员掉线且整轮失败：红卡留住一轮，等后端那条 system（带 member_id）替换。
-runtime=()=>({status:'failed',active_member_ids:[],queued_count:0,usage:{}});
+// 判据按成员：任务投影里这位成员的段 failed（并发时根级状态可能还是 running）。
+runtime=()=>({status:'failed',active_member_ids:[],queued_count:0,usage:{},
+  root_summaries:[{root_id:'r1',seq:1,revision:1,total:2,status:'failed',counts:{failed:1},tasks:[
+    {task_key:'r1:writer',root_id:'r1',member_id:'writer',name:'提示词师',status:'failed',waiting_on:''}]}]});
 await poll(epoch);
 assert.match(ghostHtml(),/本轮失败/);assert.match(ghostHtml(),/看原因/);
 // 别的成员这条系统提示不算数：红卡要留着等自己的那条。
@@ -777,7 +780,44 @@ assert.match($('#crewRecipients').textContent,/原任务已结束/);
 assert.deepEqual(unexpected,[]);
 ''')
 
-    def test_approval_wait_clock_advances_without_rebuilding_the_card(self):
+    def test_interject_mode_asks_which_live_root_to_pick(self):
+        """真并发下「改为插话」必须先选目标根：不能默默取单一的 active_root_id。"""
+        self.execute('35-crew-chat.js', INTERACTIONS + r'''
+await start();
+const task = (root,mid,status)=>({task_key:root+':'+mid,root_id:root,member_id:mid,name:mid,status,waiting_on:''});
+const two = () => ({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
+  runtime_cursor:'c-two',
+  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u1','director','running')]},
+                  {root_id:'u2',seq:2,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u2','writer','running')]}]});
+runtime=two;
+showRuntime(runtime());
+draft().targetRoot='';
+click({mode:''});
+assert.equal($('#crewMention').hidden,false,'多条根同时在跑时要弹出目标选择');
+assert.match($('#crewMention').innerHTML,/data-interject-root="u1"/);
+assert.match($('#crewMention').innerHTML,/data-interject-root="u2"/);
+assert.equal(draft().targetRoot,'','没选之前不能默认绑到某一条根');
+click({interjectRoot:'u2'});
+assert.equal(draft().targetRoot,'u2');
+assert.equal($('#crewMention').hidden,true,'选完收起选择器');
+assert.match($('#crewRecipients').textContent,/下步生效/);
+draft().text='只补这一条';renderComposer();
+assert.equal($('[data-send]').disabled,false);
+// 只有一条在跑根时不必多一步：直接进入插话，再点一次退回新任务。
+runtime=()=>({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
+  runtime_cursor:'c-one',
+  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u1','director','running')]}]});
+showRuntime(runtime());
+draft().targetRoot='';draft().text='';renderComposer();
+click({mode:''});
+assert.equal(draft().targetRoot,'u1','只有一条在跑根时直接选中，不弹选择器');
+assert.equal($('[data-mode]').textContent,'改为新任务');
+click({mode:''});
+assert.equal(draft().targetRoot,'','再点一次退回新任务');
+assert.equal($('[data-mode]').textContent,'改为插话');
+''')
+
+
         self.execute('35-crew-chat.js', r'''
 selected='room';crew={id:'room',name:'组',status:'running',rules:{},members:[{member_id:'director',name:'导演',reports_to:'user'}]};
 runState={status:'waiting_approval',active_member_ids:[],usage:{}};

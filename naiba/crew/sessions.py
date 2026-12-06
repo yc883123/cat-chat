@@ -104,7 +104,9 @@ def check_revision(db, owner, dispatch):
         raise ValueError('成员版本已更新，请重新打开成员会话')
     if dispatch:
         admitted = db.execute('''SELECT 1 FROM crew_run_bindings b JOIN crew_model_calls m USING(run_id)
-            JOIN crew_checkpoints p ON p.root_id=m.root_id LEFT JOIN crew_pauses cp ON cp.crew_id=b.crew_id
+            JOIN crew_dispatches d ON d.source_id=m.root_id AND d.member_id=b.member_id
+            JOIN crew_checkpoints p ON p.root_id=m.root_id AND p.member_id=b.member_id
+            LEFT JOIN crew_pauses cp ON cp.crew_id=b.crew_id
             WHERE b.run_id=? AND b.crew_id=? AND b.revision=? AND b.member_id=? AND b.source_message_id=?
             AND m.sent=1 AND p.inflight=b.run_id AND COALESCE(cp.paused,0)=0''',
             (dispatch['run_id'],owner['crew_id'],owner['revision'],owner['member_id'],dispatch['source_message_id'])).fetchone()
@@ -149,11 +151,12 @@ def mirror_reply(db, owner, rid, content, route_content=None):
             action = None
         if action and action['crew_action'] in ('assign','return'):
             root = row[0]
-            db.execute("INSERT OR IGNORE INTO crew_dispatches(source_id,crew_id,status,member_id) VALUES(?,?,'running',?)",
-                       (root,owner['crew_id'],owner['member_id']))
+            db.execute("INSERT OR IGNORE INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,'running')",
+                       (root,owner['member_id'],owner['crew_id']))
             position = {'stage':'route','index':0,'mid':owner['member_id'],'source':root,'remaining':12,
                         'returned':[],'failed':False,'waiting_user':False,'reply':json.dumps(action,ensure_ascii=False),'rid':rid}
-            db.execute('INSERT OR IGNORE INTO crew_checkpoints(root_id,position) VALUES(?,?)',(root,encoded(position)))
+            db.execute('INSERT OR IGNORE INTO crew_checkpoints(root_id,member_id,position) VALUES(?,?,?)',
+                       (root,owner['member_id'],encoded(position)))
             db.execute('INSERT OR IGNORE INTO crew_model_calls(run_id,root_id,sent) VALUES(?,?,1)',(rid,root))
             return
         in_transaction(db).append_message(owner['crew_id'],request_id='member-reply:'+rid,kind='assistant',

@@ -30,7 +30,11 @@ from naiba.crew.native_messages import migrate_native_updates
 from naiba.crew.member_queue import epoch as human_input_epoch, migrate as migrate_member_queue
 from naiba.crew.sessions import migrate as migrate_crew_sessions
 from naiba.storage.crews import migrate_crews
-from naiba.storage.crews_runtime import migrate_control as migrate_crew_control, migrate_runtime as migrate_crew_runtime
+from naiba.storage.crews_runtime import (
+    migrate_control as migrate_crew_control,
+    migrate_member_segments,
+    migrate_runtime as migrate_crew_runtime,
+)
 from naiba.storage.goals import (
     insert_goal, migrate_goal_continuous, migrate_goal_extensions, migrate_goals, require_no_goal,
 )
@@ -43,10 +47,14 @@ _METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # 当前数据库 schema 版本（user_version）。每次新增迁移 +1。
-CURRENT_SCHEMA_VERSION = 44
+CURRENT_SCHEMA_VERSION = 45
 
 # 自该版本起存在"数据改写型"迁移（v14 起），执行前自动备份整库。
 FIRST_DATA_WRITING_MIGRATION = 14
+
+# 之后的、同样会重写存量数据的迁移：升级到它们之前也要整库备份。
+# v45 把 root 单行调度记录展开成 (root, member) 段，属于不可逆的结构重写。
+LATER_DATA_WRITING_MIGRATIONS: tuple[int, ...] = (45,)
 
 # 出厂内置 Agent 的 id（**存储层冻结常量**，供迁移判定用）。
 # 为什么不 import `naiba.config.built_in_agent_ids()`：存储层是低层，反向依赖配置层会破坏
@@ -1178,6 +1186,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     42: migrate_native_updates,
     43: migrate_crew_artifacts,
     44: migrate_member_queue,
+    45: migrate_member_segments,
 }
 
 
@@ -1790,7 +1799,11 @@ class ChatStorage:
         # 并继续（被删除数据均有等价替代：合流保留全文、done 消息与 snapshot 历史
         # 均可在 messages 表重建语义等价内容）。
         current_version = self.get_user_version()
-        if 0 < current_version < FIRST_DATA_WRITING_MIGRATION:
+        rewrites = 0 < current_version < CURRENT_SCHEMA_VERSION and (
+            current_version < FIRST_DATA_WRITING_MIGRATION
+            or any(current_version < version <= CURRENT_SCHEMA_VERSION for version in LATER_DATA_WRITING_MIGRATIONS)
+        )
+        if rewrites:
             backup = self.backup_for_migration(self.data_dir / "backups")
             if backup.get("error"):
                 print(

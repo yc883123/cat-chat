@@ -81,7 +81,10 @@ class CrewRuntimeStatus(TypedDict):
     usage: CrewCallUsage
     paused: NotRequired[bool]
     active_root_id: NotRequired[str]
+    # 真并发：可以同时有多条根在推进，id 列表按「在途调用优先、再按根消息序号」排序。
+    active_root_ids: NotRequired[list[str]]
     active_run_id: NotRequired[str]
+    active_runs: NotRequired[list[dict[str, str]]]
     run_confirmations: NotRequired[list[RunConfirmationSnapshot]]
     active_steps: NotRequired[list[CrewActiveStep]]
     # 任务投影（只读推导）：在跑任务、按根汇总、以及「投影内容摘要」游标。

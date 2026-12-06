@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.1.1-beta
-  RELEASE_TAG: v5.1.1-beta
+  RELEASE_VERSION: 5.1.2-beta
+  RELEASE_TAG: v5.1.2-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.1.1-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.1.2-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.1.1-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.1.2-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -215,11 +215,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.1.1 Beta release
+      - name: Publish 5.1.2 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.1.1 Beta
+          name: Cat Chat 5.1.2 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -229,9 +229,11 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.1.1 Beta：成员状态灯口径统一与菜单可点击性
-            协作对话的成员状态灯与状态胶囊此前读两套数据：圆点读真正在跑的成员，胶囊与任务汇总卡读任务投影按收件人推断的「轮到你了」。同一任务枝其实只有一位成员在跑，于是界面只亮一盏绿灯、却写着「N 位成员回复中」、汇总卡写着「N 项在做」。现在三处统一为同一个判据：只有真正在跑的那位显示「回复中」，排在后面的成员改为「等前面成员交付」。
-            群聊头部的 ⋯ 菜单项与「显示交接」档位原本是透明底、无边框，只有鼠标悬停才有反馈；触屏没有悬停，整片菜单看起来像几行纯文字。现在静止态就有底色，悬停、按下、键盘聚焦各有反馈，触控高度提到 40px，桌面与手机都能一眼看出可以点。
-            修复汇总卡「看看 N 项」展开后是空列表：CrewRootSummary 契约声明了逐项任务字段，服务端此前没有真的输出。
-            验证：全量单测 5723 项通过（2 项按环境跳过）；未定义名、ESM 导入导出图与 TDZ 静态检查通过；桌面 1280 与手机 375 用真实浏览器验收通过（菜单底色、手型光标、触控高度、点击进入成员配置页、无页面报错与 4xx）。
-            Cat Chat 5.1.1 Beta Windows build。保留原有更新协议和双名称发布文件。
+            Cat Chat 5.1.2 Beta：协作对话真并发，多位成员可同时推进各自任务
+            协作对话真并发：同一个组里两位空闲成员可以各推一条任务，不再等前一条走完；同一成员、同一条任务内部仍严格串行，还没轮到的人继续排队。
+            调度账本改为按「每条任务的每位成员一段」存储，旧数据自动展开：跑过的成员保留完成、正在跑的那一步连在途调用一起续上、还没轮到的留占位；升级前自动整库备份。
+            任务投影按成员段各报各的：A 失败、B 还在跑时，A 的失败红卡不会被一起收掉。
+            多条任务同时在跑时，「改为插话」先让你选补给哪一条（只有一条时仍一步进入）；补错了会污染无关任务的上下文，所以不做默认广播。
+            不同会话的模型提交不再互等，同一会话仍串行；暂停与取消按成员逐个收口。
+            验证：全量单测 5734 项通过（2 项按环境跳过）；未定义名、ESM 导入导出图与 TDZ 静态检查通过；桌面 1280 与手机 375 用真实浏览器冒烟、协作对话浏览器验收通过；本机旧库迁移空跑（19 条任务、33 次调用、9 个触发器）结果与迁移前一致。
+            Cat Chat 5.1.2 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

@@ -191,7 +191,8 @@ class RuntimeTests(unittest.TestCase):
         legacy = plain.post_message(cid,body)
         self.assertEqual(self.send(cid,'legacy')['message'],legacy['message'])
         with self.store.storage._connect() as db:
-            db.execute("INSERT INTO crew_dispatches(source_id,crew_id,status) VALUES(?,?,'running')", (legacy['message']['id'],cid))
+            db.execute("INSERT INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,'running')",
+                       (legacy['message']['id'],'a',cid))
         self.runtime.shutdown()
         self.enable()
         self.assertEqual(self.send(cid,'legacy')['delivery_status'],'interrupted')

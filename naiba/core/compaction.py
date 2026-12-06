@@ -91,6 +91,56 @@ MIN_REGION_TOKENS = 1200
 SUMMARY_OUTPUT_SLACK = 1024
 # 估算时给「钩子位置尚未组装完的系统提示 + 技能注入」留的余量（token）。
 SYSTEM_ESTIMATE_SLACK = 4096
+# 请求前 in-flight 保护：给**下一次**请求留的安全余量，覆盖估算误差与刚完成的那一次
+# 工具结果（含多模态）。它不是输出预算，也不是把某家供应商的窗口写死——大窗口取固定
+# 上限，小窗口按窗口的 1/32 收紧（8k 窗口留 4k 余量等于把整轮掐死）。
+IN_FLIGHT_SAFETY_MARGIN_TOKENS = 4096
+IN_FLIGHT_MARGIN_FLOOR_TOKENS = 512
+
+
+def in_flight_margin(limit: int, *, margin: int = IN_FLIGHT_SAFETY_MARGIN_TOKENS) -> int:
+    """下一次请求的安全余量；窗口未知或小于下限时按比例退让。"""
+    margin = max(0, int(margin or 0))
+    limit = max(0, int(limit or 0))
+    if not margin or not limit:
+        return margin
+    return min(margin, max(IN_FLIGHT_MARGIN_FLOOR_TOKENS, limit // 32))
+
+
+def in_flight_usage(
+    *, estimate: int, last_input: int, estimate_at_last_input: int,
+    limit: int, budget: int, margin: int | None = None,
+) -> dict[str, Any]:
+    """下一次请求前的占用投影（纯函数，供循环内预算复查与测试共用）。
+
+    - 只用**最近一次**真实 ``input_tokens`` 校准：``used = last_input + 之后的增长``。
+      多次请求的 token 相加不是窗口占用，这里绝不做累加。
+    - ``estimate_at_last_input`` 是那次请求发出时的工作视图估算值，两者之差就是这个
+      请求之后新追加轨迹（工具结果为主）的估算增长量。
+    - ``projected`` 在 ``used`` 之上再加一份安全余量：估算偏乐观时先一步发现越界，
+      不要等下一次请求撞上去才知道。
+    - 没有可用校准值（首次请求、供应商不回 usage、估算值异常）时退回纯估算，
+      ``calibrated=False``，不因缺字段误判成窗口充足。
+    """
+    estimate = max(0, int(estimate or 0))
+    last_input = max(0, int(last_input or 0))
+    baseline = max(0, int(estimate_at_last_input or 0))
+    limit = max(0, int(limit or 0))
+    budget = max(0, int(budget or 0))
+    used, growth, calibrated = estimate, 0, False
+    if last_input and estimate >= baseline:
+        calibrated = True
+        growth = estimate - baseline
+        used = max(estimate, last_input + growth)
+    margin_value = in_flight_margin(limit, margin=IN_FLIGHT_SAFETY_MARGIN_TOKENS if margin is None else margin)
+    projected = used + margin_value
+    return {
+        "estimate": estimate, "last_input": last_input, "growth": growth,
+        "used": used, "margin": margin_value, "projected": projected,
+        "budget": budget, "limit": limit, "calibrated": calibrated,
+        "over_budget": bool(budget) and used > budget,
+        "near_budget": bool(budget) and projected > budget,
+    }
 
 
 def resolve_settings(raw: Any) -> dict[str, Any]:

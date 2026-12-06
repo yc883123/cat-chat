@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.1.2-beta
-  RELEASE_TAG: v5.1.2-beta
+  RELEASE_VERSION: 5.2.0-beta
+  RELEASE_TAG: v5.2.0-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.1.2-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.2.0-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.1.2-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.2.0-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -93,7 +93,8 @@ jobs:
             Write-Host "---- unittest tail ----"
             Get-Content $log -Tail 60
           }
-          exit $code
+          # 保持「以 python 的退出码收尾」这条既有判据；PowerShell 的 cmdlet 不改 $LASTEXITCODE。
+          exit $LASTEXITCODE
 
   release:
     needs: test
@@ -229,11 +230,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.1.2 Beta release
+      - name: Publish 5.2.0 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.1.2 Beta
+          name: Cat Chat 5.2.0 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -243,11 +244,13 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.1.2 Beta：协作对话真并发，多位成员可同时推进各自任务
-            协作对话真并发：同一个组里两位空闲成员可以各推一条任务，不再等前一条走完；同一成员、同一条任务内部仍严格串行，还没轮到的人继续排队。
-            调度账本改为按「每条任务的每位成员一段」存储，旧数据自动展开：跑过的成员保留完成、正在跑的那一步连在途调用一起续上、还没轮到的留占位；升级前自动整库备份。
-            任务投影按成员段各报各的：A 失败、B 还在跑时，A 的失败红卡不会被一起收掉。
-            多条任务同时在跑时，「改为插话」先让你选补给哪一条（只有一条时仍一步进入）；补错了会污染无关任务的上下文，所以不做默认广播。
+            Cat Chat 5.2.0 Beta：协作对话真并发与单轮 in-flight 上下文保护
+            协作对话真并发：同一个组里两位空闲成员可以各推一条任务，不再等前一条走完；同一成员、同一条任务内部仍严格串行，不设并发开关或名额。
+            调度账本改成「每条任务的每位成员一段」（v45 迁移），旧数据自动展开：跑过的成员保留完成、正在跑的那一步连在途调用一起续上、还没轮到的留占位；升级前自动整库备份。
+            任务状态按成员各报各的，失败红卡按成员保留；多条任务同时在跑时「改为插话」先让你选补给哪一条（只有一条时仍一步进入），不做默认广播。
             不同会话的模型提交不再互等，同一会话仍串行；暂停与取消按成员逐个收口。
-            验证：全量单测 5734 项通过（2 项按环境跳过）；未定义名、ESM 导入导出图与 TDZ 静态检查通过；桌面 1280 与手机 375 用真实浏览器冒烟、协作对话浏览器验收通过；本机旧库迁移空跑（19 条任务、33 次调用、9 个触发器）结果与迁移前一致。
-            Cat Chat 5.1.2 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            单轮 in-flight 保护：每次正式请求前用最近一次真实输入校准，并给下一次请求留一份随窗口收紧的安全余量（256k 窗口 4k、32k 1k、8k 0.5k）；下一次请求会越界时先整理轨迹，仍不够就停手，不发出注定失败的请求。
+            安全区间放宽：只剩两个已闭合工具组时，也能把更早那一组摘要掉，同时保证最近一组工具结果仍留在工作视图里；原始轨迹、工具结果与回放指纹一条不动。
+            停手时把「本轮上下文过大、部分结果已保留」和「压缩失败」分开说，并在 context_full 事件里带上触发来源、估算值、最近真实输入、增长量、余量、候选安全边界数与是否真的缩短。
+            验证：全量单测 5743 项通过（2 项按环境跳过）；未定义名、ESM 导入导出图与 TDZ 静态检查通过；桌面 1280 与手机 375 真实浏览器冒烟、协作对话浏览器验收通过；未触发保护时请求负载与基线逐项一致、触发整理时只改写被摘要的那段历史（单测覆盖）；真实模型的多图样本与供应商缓存命中率未在本机实测，按「无法实测」记录。
+            Cat Chat 5.2.0 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

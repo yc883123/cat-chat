@@ -490,7 +490,9 @@ _CONTEXT_FULL_NOTICE = (
 )
 
 _CONTEXT_LOOP_NOTICE = (
-    "上下文已达到窗口上限，已停止继续调用工具（本轮已完成的工具结果保留在上方）。"
+    "本轮的上下文已经装不下下一次模型请求，已停止继续调用工具：本轮已完成的工具结果与原始执行记录"
+    "都完整保留在上方，不是压缩失败。请把剩下的工作拆小（例如少带几张图、一次只处理一批文件）后再继续；"
+    "也可以按下面的办法换个会话接着做。"
     + _NEW_SESSION_HINT
 )
 
@@ -1391,13 +1393,23 @@ class SkillAgent:
                     context_extra_tokens += self._replay_footprint_tokens(item)
             context_watermark = len(messages)
             context_used = context_base_tokens + context_extra_tokens
-            if observed_dynamic_tokens and context_used >= observed_estimate_tokens:
-                context_used = max(context_used, observed_dynamic_tokens + context_used - observed_estimate_tokens)
+            # 请求前 in-flight 保护：用**最近一次**真实 input 校准（绝不把多次请求的 token
+            # 累加成窗口占用），再给下一次请求留一份安全余量。增长主要来自刚完成的那一组
+            # 工具结果（含多模态），估算偏乐观时靠这份余量提前发现，而不是等撞上去。
+            from naiba.core import compaction as compaction_mod
+            projection = compaction_mod.in_flight_usage(
+                estimate=context_used, last_input=observed_dynamic_tokens,
+                estimate_at_last_input=observed_estimate_tokens,
+                limit=context_limit, budget=context_budget,
+            )
+            context_used = int(projection["used"])
+            compaction_result: dict[str, Any] = {}
             compact_context = (run_context or {}).get("compact_context")
             if callable(compact_context) and (step > 0 or goal_cycle is not None):
                 compacted = compact_context(
                     messages, trace_start, context_limit, context_budget, context_used,
                 )
+                compaction_result = compacted if isinstance(compacted, dict) else {}
                 if isinstance(compacted, dict) and compacted.get("history") is not None:
                     # 压缩只替换已落库的历史；本轮轨迹仍完整留在尾部，收尾直接切片保存一次。
                     in_flight = compacted.get("trace", messages[trace_start:])
@@ -1427,17 +1439,37 @@ class SkillAgent:
                     observed_estimate_tokens = 0
                     if isinstance(run_context, dict):
                         run_context["context_estimate_pending"] = True
-            if context_used > context_budget:
-                event({
+            # 整理之后工作视图可能真的短了：按整理后的估算重算一次投影，
+            # 否则会拿着整理前的数字把这一轮提前掐掉（整理没发生时结果不变）。
+            projection = compaction_mod.in_flight_usage(
+                estimate=context_used, last_input=observed_dynamic_tokens,
+                estimate_at_last_input=observed_estimate_tokens,
+                limit=context_limit, budget=context_budget,
+            )
+            if projection["projected"] > context_budget:
+                diagnostics = {
                     "type": "context_full",
+                    "source": "in_flight_guard",
                     "limit": context_limit,
                     "used": context_used,
                     "budget": context_budget,
-                })
+                    "estimate": projection["estimate"],
+                    "last_input": projection["last_input"],
+                    "growth": projection["growth"],
+                    "margin": projection["margin"],
+                    "projected": projection["projected"],
+                    "calibrated": projection["calibrated"],
+                    "compacted": compaction_result.get("trace") is not None,
+                }
+                if "candidates" in compaction_result:
+                    diagnostics["candidates"] = int(compaction_result["candidates"] or 0)
+                event(diagnostics)
                 event({"type": "status", "message": "上下文已达窗口上限，已停止继续调用工具"})
                 logger.warning(
-                    "[context] 循环内复查越界：used=%s budget=%s limit=%s（已完成 %s 步）",
-                    context_used, context_budget, context_limit, step,
+                    "[context] in-flight 越界：used=%s projected=%s budget=%s limit=%s "
+                    "last_input=%s growth=%s margin=%s（已完成 %s 步）",
+                    context_used, projection["projected"], context_budget, context_limit,
+                    projection["last_input"], projection["growth"], projection["margin"], step,
                 )
                 content = "\n\n".join([*continued_parts, _CONTEXT_LOOP_NOTICE]).strip()
                 if isinstance(run_context, dict):

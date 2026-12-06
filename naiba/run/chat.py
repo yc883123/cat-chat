@@ -1812,8 +1812,11 @@ class ConversationRunMixin:
         settings = compaction_mod.resolve_settings(
             (getattr(self.app.config, "data", {}) or {}).get("auto_compaction"))
         effective_used = max(int(used), max(0, int(latest_input_tokens or 0)))
+        # 触发点比「当前估算已到阈值」再早一份 in-flight 余量：下一次请求还要带上刚完成的
+        # 工具结果与估算误差。余量只影响触发时机，不改写上报给用户的 used。
         if not compaction_mod.should_compact(
-            settings, used=effective_used, limit=limit, reserve=max(0, int(limit) - int(budget)),
+            settings, used=effective_used + compaction_mod.in_flight_margin(limit),
+            limit=limit, reserve=max(0, int(limit) - int(budget)),
         ):
             return {}
         mode = compaction_mod.effective_mode(settings, frozen_conversation)
@@ -1878,17 +1881,33 @@ class ConversationRunMixin:
 
         trace = messages[trace_start:]
         boundaries = complete_tool_boundaries(trace)
-        if len(boundaries) <= 2:
-            return {}
-        end = boundaries[-3]
-        protected = 0
-        for index, item in enumerate(trace[:end]):
-            if (item.get("role") in {"user", "system"}
-                    and not is_tool_result_message(item) and not is_summary_message(item)):
-                protected = index + 1
-        region = trace[protected:end]
-        tokens = compaction_mod.estimate_messages_tokens(region)
-        if tokens < compaction_mod.MIN_REGION_TOKENS:
+
+        def candidate(keep: int) -> tuple[int, int, list, int]:
+            """保留最近 ``keep`` 组已闭合工具结果时的候选区间。"""
+            end = boundaries[-1 - keep]
+            protected = 0
+            for index, item in enumerate(trace[:end]):
+                if (item.get("role") in {"user", "system"}
+                        and not is_tool_result_message(item) and not is_summary_message(item)):
+                    protected = index + 1
+            region = trace[protected:end]
+            return end, protected, region, compaction_mod.estimate_messages_tokens(region)
+
+        # 先按「保留最近两组」切；不够规模时退到「保留最近一组」——一个足够大的已闭合旧组
+        # 也值得摘要，只要它和当前指令隔离、且工作视图里还留着最近一组工具结果。
+        end = protected = 0
+        region: list = []
+        tokens = 0
+        for keep in (2, 1):
+            if len(boundaries) <= keep:
+                continue
+            end, protected, region, tokens = candidate(keep)
+            if tokens >= compaction_mod.MIN_REGION_TOKENS:
+                break
+            end = protected = tokens = 0
+            region = []
+        if not end or tokens < compaction_mod.MIN_REGION_TOKENS:
+            # 没有合格的安全区间：保持旧契约（空字典），由调用方按「没有进展」处理。
             return {}
         signature = trace_fingerprint(region)
         raw_tokens = compaction_mod.estimate_messages_tokens(list(getattr(messages, "trace", trace)))
@@ -1967,7 +1986,7 @@ class ConversationRunMixin:
                       "source_user_sha256": descriptor["source_user_sha256"],
                       "region_messages": end - protected, "freed_est": before - after}
         return {"history": messages[1:trace_start], "trace": projected, "trace_info": trace_info,
-                "limit": limit, "budget": budget}
+                "limit": limit, "budget": budget, "candidates": len(boundaries)}
 
     def _maybe_compact_context(
         self, *, run: dict[str, Any], snapshot: dict[str, Any], conversation_id: str,

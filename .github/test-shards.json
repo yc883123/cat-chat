@@ -113,6 +113,7 @@
   "test_file_panel_freshness",
   "test_first_turn",
   "test_http_range",
+  "test_in_flight_budget",
   "test_job_cancel_state",
   "test_job_parent_gate",
   "test_kvmem_config",

@@ -1160,6 +1160,19 @@ class EventPayload(TypedDict, total=False):
     context_tokens: int
     model_key: str
     context_limit_source: str
+    # context_full 的 in-flight 诊断（只进事件流，不进模型请求、不进消息正文）：
+    # source 说明是谁判定的越界，estimate/last_input/growth 是请求前的三份口径，
+    # margin 是给下一次请求留的安全余量，projected 是带余量的占用，candidates 是
+    # 最近一次整理看到的安全边界数，compacted 表示最后一次整理是否真的缩短了工作视图。
+    source: str
+    estimate: int
+    last_input: int
+    growth: int
+    margin: int
+    projected: int
+    calibrated: bool
+    candidates: int
+    compacted: bool
     # 存量形态（v24 前的 cancelled/error 事件会带，新契约不再发射；前端仍容忍重放旧事件流）。
     partial_message: dict[str, Any]
     # 工具流
@@ -1268,7 +1281,8 @@ EVENT_PAYLOAD_KEYS: dict[str, frozenset[str] | None] = {
     # （GET /api/conversations/<id>）拿完整消息；`message` 仍是短文案/错误原因本身。
     "cancelled": frozenset({"message"}),
     "run_failed": frozenset({"error"}),
-    "context_full": frozenset({"limit", "used", "budget"}),
+    "context_full": frozenset({"limit", "used", "budget", "source", "estimate", "last_input", "growth",
+                               "margin", "projected", "calibrated", "candidates", "compacted"}),
     # 自动整理：action=hint / started / compacted / estimated / failed；estimated 为完整请求估算。
     "compaction": frozenset({"action", "region_messages", "freed_est", "used", "limit", "message", "reason", "attempts", "error", "context_tokens", "model_key", "context_limit_source"}),
     # done **不带** `message`：终态消息由前端收尾时重载会话（GET /api/conversations/<id>）

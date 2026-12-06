@@ -173,7 +173,7 @@ function handleManageAction(el, data, e) {
   if ('manageOpen' in data) { manage.menu = ''; void openCrew(data.manageOpen); return true; }
   if ('manageEdit' in data) {
     const target = manage.rows.find(c => c.id === data.manageEdit);
-    if (target) { edit(target); } return true;
+    if (target) { edit(target, 'manage'); } return true;
   }
   if ('manageRename' in data) {
     const target = manage.rows.find(c => c.id === data.manageRename);
@@ -235,10 +235,13 @@ async function enter() {
     if (id) await openCrew(id); else empty();
   } catch (e) { if (current(token)) { notice(e.message); $('#crewBody').innerHTML = '<button data-refresh>重试读取对话</button>'; } }
 }
-function edit(existing) {
-  const token = resetPage('setup'); renderList(); if (!sidebarDesktop()) closeSidebar();
+// 成员与 API / 新建是从哪一页进来的：返回键与「取消」都回到那一页。
+// 从群聊进就回群聊，从管理页进就回管理页，而不是一律落到群聊。
+let setupReturn = 'list';
+function edit(existing, from = 'list') {
+  const token = resetPage('setup'); setupReturn = from; renderList(); if (!sidebarDesktop()) closeSidebar();
   disposeSetup = mountSetup($('#crewBody'), existing, {
-    cancel: () => { void enter(); },
+    cancel: () => { if (setupReturn === 'manage') void openManage(); else void enter(); },
     save: async body => {
       const result = await api(existing ? pathFor(existing.id) : '/api/crews',{method:existing ? 'PATCH':'POST',body});
       if (!current(token)) return;
@@ -435,6 +438,18 @@ function manageListMarkup(shown, narrow) {
   return shown.map(c => manageRow(c) + (narrow && manage.expanded === c.id
     ? `<div class="crew-manage-inline">${manageRoster(manage.rows.find(r => r.id === c.id))}</div>` : '')).join('');
 }
+// 搜索框每次按键只换列表，不重建外壳（否则输入框失焦、光标跳走）。
+// 但这样 DOM 就和缓存的 shell 对不上了：之后「清空筛选」算出的 shell 恰好与缓存相同，
+// 于是整页不重绘，列表停在上一次的空状态。局部更新后必须让整体缓存失效。
+function patchManageList() {
+  const host = $('#crewBody');
+  if (!host) return;
+  const list = host.querySelector?.('#crewManageList');
+  if (list) list.innerHTML = manageListMarkup(visibleCrews(), manageNarrowed);
+  const count = host.querySelector?.('.crew-manage-count');
+  if (count) count.textContent = `${visibleCrews().length} / ${manage.rows.length} 组`;
+  host.dataset.manageMarkup = '';
+}
 function renderManage() {
   const host = $('#crewBody');
   if (!host) return;
@@ -455,7 +470,11 @@ function renderManage() {
     + manageBatchBar()
     + `<div class="crew-manage-body"><div class="crew-manage-list" id="crewManageList">${manageListMarkup(shown, narrow)}</div>`
     + `<aside class="crew-manage-roster" id="crewManageRoster"${narrow ? ' hidden' : ''}>${manageRoster(manage.rows.find(c => c.id === manage.current))}</aside></div></div>`;
-  if (host.dataset.manageMarkup !== shell) {
+  // 缓存键挂在 #crewBody 上，而每次进入页面都会 replaceChildren 清空内容；
+  // 只比对 shell 字符串会让第二次进入以为「已经渲染过」，结果白屏。
+  // 内容已被清掉时缓存失效，必须重画。
+  const stale = !host.childElementCount;
+  if (stale || host.dataset.manageMarkup !== shell) {
     host.innerHTML = shell;
     host.dataset.manageMarkup = shell;
   }
@@ -471,7 +490,15 @@ function renderModal() {
     if (modal) { modal.hidden = true; modal.innerHTML = ''; }
     return;
   }
-  const markup = wantRename ? renameModal(manage.renamed) : deleteModal(managePickedCrews());
+  // 待删清单以 manage.deleting 为准：单条删除只写 deleting、不写 picked，
+  // 看 picked 会得到空列表 → 弹层只有遮罩没有按钮，整页被挡住。
+  const targets = manage.deleting.map(id => manage.rows.find(c => c.id === id)).filter(Boolean);
+  const markup = wantRename ? renameModal(manage.renamed) : deleteModal(targets);
+  // 空弹层会变成一层挡住整页的遮罩：没有内容就当没有弹层，直接收起。
+  if (!markup) {
+    if (modal) { modal.hidden = true; modal.innerHTML = ''; }
+    return;
+  }
   if (modal && modal.dataset.markup === markup) return;
   const dialog = `<div class="crew-manage-modal" id="crewManageModal" role="dialog" aria-modal="true" aria-label="${wantRename ? '改名' : '删除协作对话'}">${markup}</div>`;
   if (modal) { modal.outerHTML = dialog; }
@@ -1845,7 +1872,7 @@ function handleAction(e) {
   const data = el.dataset;
   // 管理页有一整套自己的动作，先分流，避免下面的 chat 分支把按钮吞掉。
   if (mode === 'manage' && handleManageAction(el, data, e)) return;
-  if ('new' in data) return edit(null);
+  if ('new' in data) return edit(null, mode === 'manage' ? 'manage' : 'list');
   if ('manage' in data) return void openManage();
   if ('olderArtifacts' in data) return void moreArtifacts();
   if ('refresh' in data) return void enter();
@@ -1924,10 +1951,7 @@ export function bindCrewChat() {
       manage.q = String(e.target.value || '');
       // 就地重绘列表：保留窄档展开态、⋯ 菜单与多选状态，只换可见行。
       manage.menu = '';
-      const list = $('#crewManageList');
-      if (list) list.innerHTML = manageListMarkup(visibleCrews(), manageNarrowed);
-      const count = $('#crewBody')?.querySelector?.('.crew-manage-count');
-      if (count) count.textContent = `${visibleCrews().length} / ${manage.rows.length} 组`;
+      patchManageList();
       return;
     }
     if (memberId || e.target.id !== 'crewInput') return;

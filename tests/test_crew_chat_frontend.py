@@ -246,6 +246,90 @@ dispose();
         # 触控目标高度：实测 40px（含内边距），低于 32px 会明显难点。
         self.assertIn('padding:9px 10px', item)
 
+    def test_manage_delete_modal_lists_the_rows_it_will_delete(self):
+        """管理页单条删除的确认框必须真的带按钮。
+
+        曾经的写法用多选集合 `managePickedCrews()` 取待删清单，而单条删除只写
+        `manage.deleting`、不写 `picked`：确认框拿到空数组 → 渲染出一个只有遮罩、
+        没有卡片和「删除」按钮的弹层，整页被挡住又点不动，删除也就从未发生。
+        这里同时钉住三件事：清单来源、空清单兜底、以及缓存不能吞掉重绘。
+        """
+        source = (ROOT / 'public/js/35-crew-chat.js').read_text('utf-8')
+        modal = source[source.index('function renderModal()'):]
+        modal = modal[:modal.index('\nfunction renameModal')]
+        self.assertIn('manage.deleting', modal, '待删清单必须来自 manage.deleting')
+        self.assertNotIn('deleteModal(managePickedCrews())', modal,
+                         '不能用多选集合代替待删清单，否则单条删除会得到空弹层')
+        # 空清单必须收起弹层，不能留一层挡住整页的遮罩。
+        self.assertIn('if (!markup)', modal, '空弹层要有兜底')
+        # #crewBody 每次进入页面都会被清空，缓存只比对字符串会让第二次进入白屏。
+        manage = source[source.index('function renderManage()'):]
+        manage = manage[:manage.index('\nfunction renderModal')]
+        self.assertIn('!host.childElementCount', manage, '内容被清空后缓存必须失效')
+
+    def test_manage_reentry_redraws_after_the_host_was_cleared(self):
+        """第二次进入「管理」页不能白屏。
+
+        `#crewBody` 在每次进入页面时都会 `replaceChildren()`；`renderManage()` 却只
+        比对缓存的 shell 字符串。数据没变时它以为「已经画过了」，整页留空。
+        这里直接驱动真实的 renderManage：清空宿主后再画一次，列表必须回来。
+        """
+        self.execute('35-crew-chat.js', r'''
+bindCrewChat();
+const room = {id:'room',name:'短片组',status:'idle',revision:1,archived:false,
+  members:[{member_id:'director',name:'导演',reports_to:'user',permission_mode:'confirm',reasoning_effort:'auto'}],
+  rules:{show_handoffs:true}};
+api = async path => {
+  if (path === '/api/crews') return {crews:[room]};
+  if (path === '/api/crews/room') return {crew:room};
+  throw Error('Unexpected request: ' + path);
+};
+state.appView = 'super-agent'; state.taskManagerTab = 'crew';
+const body = $('#crewBody');
+await openManage();
+assert.match(body.innerHTML, /crew-manage/, '第一次进入要画出管理页');
+// 离开页面：resetPage 会清空宿主，但缓存字符串还留在 dataset 上。
+await openCrew('room');
+assert.doesNotMatch(body.innerHTML, /crew-manage/);
+assert.equal((body.dataset.manageMarkup || '').length > 0, true, '缓存字符串仍留在 dataset 上');
+await openManage();
+assert.match(body.innerHTML, /crew-manage/, '再次进入要重新画出管理页');
+assert.match(body.innerHTML, /data-manage-row/, '再次进入要有行');
+''')
+
+    def test_setup_page_returns_to_the_page_it_was_opened_from(self):
+        """从管理页进「成员与 API」，返回键与「取消」都要回管理页。
+
+        此前 `edit()` 一律把 `cancel` 接到 `enter()`（群聊），于是从管理页进来再返回，
+        会落到某条群聊上、管理页的筛选和选中全丢。
+        """
+        source = (ROOT / 'public/js/35-crew-chat.js').read_text('utf-8')
+        self.assertIn("let setupReturn = 'list'", source)
+        self.assertIn("function edit(existing, from = 'list')", source)
+        self.assertIn("if (setupReturn === 'manage') void openManage();", source)
+        self.assertIn("edit(target, 'manage')", source, '管理页「成员与 API」要标记来源')
+        self.assertIn("edit(null, mode === 'manage' ? 'manage' : 'list')", source,
+                      '管理页「新建」取消后也要回管理页')
+
+    def test_manage_search_patch_does_not_freeze_the_whole_page(self):
+        """搜索框就地换列表后，整页缓存必须失效。
+
+        搜索框每次按键只替换 `#crewManageList` 与计数，不重建外壳（重建会让输入框
+        失焦）。但这样一来 DOM 与 `dataset.manageMarkup` 缓存的 shell 就对不上了：
+        之后点「清空筛选」算出的 shell 恰好等于缓存值，`renderManage()` 认为无需重绘，
+        列表停在上一次的空状态 —— 表现为「清空筛选点了没反应、还是 0 行」。
+        """
+        source = (ROOT / 'public/js/35-crew-chat.js').read_text('utf-8')
+        self.assertIn('function patchManageList()', source)
+        patch = source[source.index('function patchManageList()'):]
+        patch = patch[:patch.index('\nfunction renderManage')]
+        self.assertIn("host.dataset.manageMarkup = ''", patch, '局部更新后必须让整体缓存失效')
+        # 输入处理只能走这个入口，别再自己拼一份局部重绘。
+        handler = source[source.index("if (e.target.id === 'crewManageQuery'"):]
+        handler = handler[:handler.index('\n    }')]
+        self.assertIn('patchManageList()', handler)
+        self.assertNotIn('manageListMarkup', handler, '局部重绘只有一个出口')
+
     def test_member_rail_is_overlay_and_menu_entry_only_when_rail_hidden(self):
         css = (ROOT / 'public/styles.css').read_text('utf-8')
         # 成员页没有常显右栏：宽屏下也必须是整页覆盖，否则一列网格会把对话和右栏排成上下两行。

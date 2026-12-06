@@ -88,8 +88,15 @@ jobs:
           $ErrorActionPreference = $previous
           if ($code -ne 0) {
             # 下载作业日志要凭据，注解查询对公开仓库匿名可读，否则「CI 红、本地绿」只能靠猜。
-            Select-String -Path $log -Pattern '^(FAIL|ERROR): .+$' | Select-Object -First 20 |
-              ForEach-Object { Write-Host ("::error::" + ($_.Line -replace '%', '%25')) }
+            # 注解里连带失败行之后的几行 traceback：只给用例名，仍然不知道是超时还是断言不符。
+            $lines = Get-Content $log
+            $hits = Select-String -Path $log -Pattern '^(FAIL|ERROR): .+$' | Select-Object -First 15
+            foreach ($hit in $hits) {
+              $start = $hit.LineNumber - 1
+              $stop = [Math]::Min($lines.Count - 1, $start + 12)
+              $detail = ($lines[$start..$stop] -join " | ") -replace '%', '%25'
+              Write-Host ("::error::" + $detail)
+            }
             Write-Host "---- unittest tail ----"
             Get-Content $log -Tail 60
           }

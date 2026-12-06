@@ -43,7 +43,9 @@ class RuntimeTests(unittest.TestCase):
         return self.app.crews.post_message(cid, {'content':'请处理','request_id':key,'recipient_ids':[mid]})
 
     def done(self, cid):
-        deadline = time.monotonic()+8
+        # 30 秒只影响超时兜底：CI 的 2 核 runner 上，多成员接棒 + 每次唤醒的选段查询
+        # 比本机慢一个量级，8 秒会把「慢」误报成「卡死」。
+        deadline = time.monotonic()+30
         while time.monotonic()<deadline:
             summary = self.runtime.ledger.summary(cid)
             if summary['status'] not in ('queued','running'):

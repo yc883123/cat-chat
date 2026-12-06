@@ -12496,3 +12496,38 @@ html:is([data-chat-bg="on"],[data-model-skin="on"]) body[data-app-view="super-ag
 
 .crew-artifact { padding-block: .3rem; overflow-wrap: anywhere; }
 .crew-artifact small { display: block; }
+
+/* ── 协作对话：开着聊天背景 / 模型皮肤时，顶栏、会话头、输入区、右栏与主对话统一成半透明毛玻璃。
+   原来这四块用不透明实色，背景图透不出来，看上去是一圈实心黑框。 ── */
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-tabs,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-chat-head,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-manage-top,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-setup-side,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-side {
+  background: color-mix(in oklab, var(--surface) 46%, transparent);
+  border-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
+  -webkit-backdrop-filter: blur(16px) saturate(1.36);
+  backdrop-filter: blur(16px) saturate(1.36);
+}
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-compose {
+  background: transparent;
+  border-top-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
+}
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-input-box {
+  background: color-mix(in oklab, var(--surface) 78%, transparent);
+  border-color: color-mix(in oklab, var(--surface) 48%, var(--line-strong));
+  box-shadow: 0 8px 28px rgba(30, 33, 56, .10), inset 0 1px 0 color-mix(in oklab, var(--surface) 68%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.36);
+  backdrop-filter: blur(16px) saturate(1.36);
+}
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-queue,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-approval-bar {
+  background: color-mix(in oklab, var(--surface) 32%, transparent);
+}
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-usage > div,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-artifact-ic,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-page .crew-switcher .crew-grp,
+html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-page .crew-avs-more {
+  background: color-mix(in oklab, var(--surface) 62%, transparent);
+  border-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
+}

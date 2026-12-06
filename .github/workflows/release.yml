@@ -78,8 +78,22 @@ jobs:
           # discover 会把 tests/ 加进 sys.path，个别用例按裸名导入同目录桩（tool_testkit），
           # 显式列模块名时要自己补上，否则那几片会整片 ImportError。
           $env:PYTHONPATH = (Join-Path $PWD "tests")
-          python -u -X faulthandler -m unittest $(($mine | ForEach-Object { "tests.$_" })) -v
-          exit $LASTEXITCODE
+          $log = Join-Path $env:RUNNER_TEMP "unittest-shard-${{ matrix.shard }}.log"
+          # 保留原来的逐条输出（Tee 同时落盘），只在失败时额外发注解；这期间关掉
+          # Stop 策略，免得 unittest 写到 stderr 的进度被当成终止错误。
+          $previous = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          python -u -X faulthandler -m unittest $(($mine | ForEach-Object { "tests.$_" })) -v 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = $previous
+          if ($code -ne 0) {
+            # 下载作业日志要凭据，注解查询对公开仓库匿名可读，否则「CI 红、本地绿」只能靠猜。
+            Select-String -Path $log -Pattern '^(FAIL|ERROR): .+$' | Select-Object -First 20 |
+              ForEach-Object { Write-Host ("::error::" + ($_.Line -replace '%', '%25')) }
+            Write-Host "---- unittest tail ----"
+            Get-Content $log -Tail 60
+          }
+          exit $code
 
   release:
     needs: test

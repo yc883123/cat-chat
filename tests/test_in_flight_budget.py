@@ -193,6 +193,28 @@ class InFlightBudgetTests(unittest.TestCase):
         self.assertTrue(projection["near_budget"])
         self.assertFalse(projection["over_budget"], "余量只提前触发，不改写已用量")
 
+    def test_uncompacted_step_does_not_calibrate_twice(self):
+        """未整理时不能把校准后的值再喂回投影：同一校准基准每步只算一次。
+
+        否则 ``used`` 会变成 ``estimate + 2*(last_input - baseline)``，把「真实输入比估算
+        偏大」的这份偏差叠加两遍——越界判得比实际更早、诊断里的 used/projected 也虚高。
+        """
+        calls = []
+        real = compaction.in_flight_usage
+
+        def spy(**kwargs):
+            calls.append(kwargs)
+            return real(**kwargs)
+
+        with patch.object(compaction, "in_flight_usage", side_effect=spy):
+            observed = self.transport(parts=3, size=40, window=80000, mode="off")
+        self.assertGreaterEqual(len(calls), 3)
+        pairs = [(call["last_input"], call["estimate_at_last_input"]) for call in calls]
+        self.assertEqual(len(pairs), len(set(pairs)),
+                         "同一校准基准下重复投影 = 把 (真实输入 - 估算) 的偏差叠加两遍")
+        self.assertFalse([e for e in observed["events"] if e["type"] == "context_full"],
+                         "大窗口下不该出现上下文上限事件")
+
     # ---- 未触发保护：wire 载荷与基线逐字节一致 ------------------------------
 
     def test_untouched_run_sends_identical_payloads_at_any_window(self):

@@ -1404,6 +1404,7 @@ class SkillAgent:
             )
             context_used = int(projection["used"])
             compaction_result: dict[str, Any] = {}
+            compaction_applied = False
             compact_context = (run_context or {}).get("compact_context")
             if callable(compact_context) and (step > 0 or goal_cycle is not None):
                 compacted = compact_context(
@@ -1411,6 +1412,7 @@ class SkillAgent:
                 )
                 compaction_result = compacted if isinstance(compacted, dict) else {}
                 if isinstance(compacted, dict) and compacted.get("history") is not None:
+                    compaction_applied = True
                     # 压缩只替换已落库的历史；本轮轨迹仍完整留在尾部，收尾直接切片保存一次。
                     in_flight = compacted.get("trace", messages[trace_start:])
                     messages.replace_view([messages[0], *compacted["history"], *in_flight], 1 + len(compacted["history"]))
@@ -1439,13 +1441,16 @@ class SkillAgent:
                     observed_estimate_tokens = 0
                     if isinstance(run_context, dict):
                         run_context["context_estimate_pending"] = True
-            # 整理之后工作视图可能真的短了：按整理后的估算重算一次投影，
-            # 否则会拿着整理前的数字把这一轮提前掐掉（整理没发生时结果不变）。
-            projection = compaction_mod.in_flight_usage(
-                estimate=context_used, last_input=observed_dynamic_tokens,
-                estimate_at_last_input=observed_estimate_tokens,
-                limit=context_limit, budget=context_budget,
-            )
+            if compaction_applied:
+                # 整理之后工作视图真的短了、校准基准也清零了，才按新估算重算一次投影。
+                # **不能无条件重算**：没整理时 last_input/基准都没变，而 context_used 已经是
+                # 第一次校准后的值，再喂回去等于把 (真实输入 - 估算) 的偏差叠加第二遍。
+                projection = compaction_mod.in_flight_usage(
+                    estimate=context_used, last_input=observed_dynamic_tokens,
+                    estimate_at_last_input=observed_estimate_tokens,
+                    limit=context_limit, budget=context_budget,
+                )
+                context_used = int(projection["used"])
             if projection["projected"] > context_budget:
                 diagnostics = {
                     "type": "context_full",

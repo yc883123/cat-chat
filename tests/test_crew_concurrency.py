@@ -142,6 +142,36 @@ class ConcurrencyTests(unittest.TestCase):
                 'SELECT member_id,status FROM crew_dispatches WHERE crew_id=?', (cid,))}
         self.assertEqual(statuses, {'a': 'completed', 'c': 'completed'})
 
+    def test_poll_heals_a_missing_worker(self):
+        """漏唤醒兜底：登记表被清空时，下一次轮询必须把剩下没做完的活接上。
+
+        worker 的「判定可以退出」与「注销自己」如果不在同一个临界区，就会出现这段窗口：
+        kick 看到线程还在就跳过，随后线程退出，谁也不再唤醒它——慢调度上会永久卡住。
+        """
+        cid = self.create()
+        gate, entered = threading.Event(), threading.Event()
+
+        def complete(profile, messages, options):
+            entered.set()
+            gate.wait(5)
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return '回复'
+
+        self.app.models.complete = complete
+        self.send(cid, 'root-a', ['a'], '甲任务')
+        self.assertTrue(entered.wait(8))
+        lane = self.runtime.lane(cid)
+        with lane.lock:
+            lane.workers.clear()
+        gate.set()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            page = self.runtime.page(cid, 0, 50)
+            if page['runtime']['status'] not in ('queued', 'running'):
+                return
+            time.sleep(.02)
+        self.fail('轮询没有把漏掉的 worker 接上')
+
     def test_pause_stops_every_concurrent_worker(self):
         """并发时暂停要把每位在跑的成员都收住，不能只停一个。"""
         cid = self.create()

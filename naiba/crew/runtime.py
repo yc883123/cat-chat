@@ -140,10 +140,11 @@ class CrewRuntime:
                 confirmations.extend(self.app.runs.confirmation_snapshot(item['run_id']))
             page['runtime']['run_confirmations'] = confirmations
             page['approvals'] = self.approvals.cards(crew_id)
-            if page['runtime']['status'] == 'waiting_approval':
-                row = self.ledger.next_root(crew_id)
-                if row and not any(c['id']==row[3].get('approval') and c['status']=='pending' for c in page['approvals']):
-                    self.kick(crew_id,lane)
+            runtime = page['runtime']
+            if runtime['status'] in ('queued', 'running', 'waiting_approval') and not lane.workers:
+                # 兜底唤醒：任何一次漏唤醒（或进程换来的第一轮）都能被下一次轮询接上，
+                # 不会让一条还在进行中的根任务永远没人跑。
+                self.kick(crew_id,lane)
             return page
 
     def shutdown(self):
@@ -161,14 +162,26 @@ class CrewRuntime:
             worker.join(max(0,deadline-time.monotonic()))
         self.ledger.interrupt()
 
+    def _release(self, lane, member_id):
+        """注销本成员的 worker；必须在 lane.lock 内调用。
+
+        注销与「选段」必须是同一个临界区：否则会出现这段窗口——worker 判定没活可干、
+        还没把自己摘掉，另一个线程 kick 看到「线程仍在」就跳过了，随后 worker 退出，
+        这个成员再也没有人唤醒（CI 的慢调度上就会偶发地永久卡住）。
+        """
+        if lane.workers.get(member_id) is threading.current_thread():
+            lane.workers.pop(member_id, None)
+
     def _work(self, crew_id, lane, member_id):
         try:
             while True:
                 with lane.lock:
                     if self.closed or self.ledger.is_paused(crew_id):
+                        self._release(lane, member_id)
                         return
                     rows = self._runnable_members(crew_id, lane)
                     if rows is None:
+                        self._release(lane, member_id)
                         return
                     if isinstance(rows, str):
                         # 有段等着跑，但没有一段可以跑（成员队列/在途 Run 占着）。
@@ -178,6 +191,7 @@ class CrewRuntime:
                         row = next((item for item in rows if item[1] == member_id), None)
                         if row is None:
                             # 本成员此刻没有可跑的段：自己的活干完了，让位给别的成员。
+                            self._release(lane, member_id)
                             return
                         root, _, _, position = row
                         turn = _Turn(self,crew_id,root,member_id,position,lane)
@@ -188,6 +202,7 @@ class CrewRuntime:
                             self.kick(crew_id,lane)
                             continue
                         if task == 'wait':
+                            self._release(lane, member_id)
                             return
                         # prepare() may have handed the baton to another member.
                         self.kick(crew_id,lane)
@@ -203,8 +218,7 @@ class CrewRuntime:
             logging.getLogger(__name__).exception('crew worker stopped')
         finally:
             with lane.lock:
-                if lane.workers.get(member_id) is threading.current_thread():
-                    lane.workers.pop(member_id, None)
+                self._release(lane, member_id)
 
 
 class _Turn:

@@ -211,6 +211,43 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertTrue(summary['paused'])
         self.assertEqual(summary['status'], 'paused')
 
+    def test_a_placeholder_slot_never_blocks_a_different_runnable_task(self):
+        """成员在一条还没轮到它的群发任务里占位排队，同时另一条任务直接指派给它、
+        此刻就能跑——占位不能把这个成员的坑占住，否则新任务会被误判成"忙"而永久排队。
+
+        复现的真实 bug：runnable_tasks() 曾对占位段也执行 claimed.add(mid)，导致同一个
+        成员在本轮扫描更靠后的、真正可跑的另一条根任务段被这个占位误伤，永不被选中。
+        """
+        cid = self.create()
+        gate_a = threading.Event()
+        done_c = threading.Event()
+        calls = []
+        lock = threading.Lock()
+
+        def complete(profile, messages, options):
+            mid = self.member_of(messages)
+            self.assertTrue(options['before_request_send']())
+            with lock:
+                calls.append(mid)
+            if mid == 'a':
+                gate_a.wait(5)  # 让 a 一直占着，c 在 root-a 里只是占位，还没真正轮到
+            else:
+                done_c.set()
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return mid + ' 的回复'
+
+        self.app.models.complete = complete
+        self.send(cid, 'root-a', ['a', 'c'], '甲任务')  # a 先起步，c 占位排队
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and 'a' not in calls:
+            time.sleep(.02)
+        self.assertIn('a', calls, 'a 应当立即起步')
+        self.send(cid, 'root-b', ['c'], '乙任务')  # 直接指派给 c，此刻应当立即可跑
+        self.assertTrue(done_c.wait(5), '占位记录把 c 的新任务坑位占住了，c 从未被调度')
+        gate_a.set()
+        summary = self.run_until_idle(cid)
+        self.assertEqual(summary['status'], 'idle')
+
 
 class MigrationTests(unittest.TestCase):
     """v45：旧单行调度记录展开成 (root, member) 段，顺序与进度原样保留。"""

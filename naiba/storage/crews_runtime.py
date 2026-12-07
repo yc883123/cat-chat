@@ -289,10 +289,11 @@ class DispatchLedger:
                 pos = json.loads(raw or '{}')
                 if status == 'queued' and pos.get('mid') != mid:
                     # 占位段：还没接过这一棒。只有整条根还在排队时，第一个收件人才起步；
-                    # 否则后面的人要等前面的人交付（接棒会把它的段改成 running）。
+                    # 否则后面的人要等前面的人交付（接棒会把它的段改成 running）。这一刻跑不动，
+                    # 但成员并没有被这一段占用——不能 claimed，否则这个成员在本轮扫描里排在
+                    # 更靠后、真正能跑的另一条根的段会被这个占位段误伤，永远排不上。
                     first = (json.loads(recipients or '[]') or [''])[0]
                     if root_status != 'queued' or mid != first:
-                        claimed.add(mid)
                         continue
                 if status != 'queued' and pos.get('stage','model') != 'model':
                     choices.append((1 if pos['stage']!='approval' else 3, root, mid, status, pos))

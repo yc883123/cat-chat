@@ -193,8 +193,9 @@
             <i id="kvmemStatusDot" class="kvmem-dot" aria-hidden="true"></i><span id="kvmemStatusLabel">KVMem</span>
           </button>
           <div class="kvmem-popover" id="kvmemPopover" hidden>
-            <p class="kvmem-popover-title">KVMem 本地服务</p>
+            <p class="kvmem-popover-title" id="kvmemPopoverTitle">KVMem 本地服务</p>
             <p class="kvmem-popover-summary" id="kvmemSummary"></p>
+            <div class="res-meter" data-res></div>
             <p class="kvmem-popover-error" id="kvmemError" hidden></p>
             <div class="kvmem-actions">
               <button class="control-button tiny" id="kvmemRefresh" type="button">刷新</button>
@@ -3094,19 +3095,34 @@
       <div class="settings-content">
         <section data-settings-panel="appearance">
           <div class="settings-panel-head"><h3>外观</h3><p>选择主题模式与界面皮肤，偏好会保存到当前 Cat Chat 服务。</p></div>
-          <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"></path></svg></span><div><h4>主题模式</h4><p>跟随系统会根据操作系统的浅色 / 深色设置自动切换。</p></div></div>
+
+          <!-- 实时预览窗：主题 / 皮肤 / 背景 / 卡片不透明度 / 字号字体全部走同一组全局变量，
+               所以下面任何一项改动都会立刻反映在这里，不需要额外 JS 刷新。
+               图层复用 .model-skin-layer 与 .chat-bg-surface（与对话区同一套取景渲染）。 -->
+          <div class="appearance-live" id="appearanceLivePreview" aria-hidden="true">
+            <span class="model-skin-layer"></span>
+            <span class="chat-bg-surface"></span>
+            <div class="appearance-live-inner">
+              <div class="appearance-live-bar"><i></i><i></i><i></i><span>实时预览</span></div>
+              <div class="appearance-live-stream">
+                <div class="appearance-live-bubble is-user">透明卡片能透出背景插画吗？</div>
+                <div class="appearance-live-bubble is-ai"><b>助手</b><span>换皮肤、调透明度、改字号字体，这里会同步变化。</span></div>
+              </div>
+              <div class="appearance-live-composer"><span>输入消息…</span></div>
+            </div>
+          </div>
+
+          <!-- 卡一：主题与皮肤 —— 「填满对话区背景」是同一件事，所以皮肤与聊天背景放在同一张卡里
+               （分开两张卡会让用户以为要各设一遍，而且两者互斥）。改动一律即时保存。 -->
+          <div class="settings-card appearance-card" id="chatBackgroundCard">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"></path></svg></span><div><h4>主题与皮肤</h4><p>对话区和工作台的背景从这里选：可以用角色插画皮肤，也可以用自己的图片或内置背景。两者互斥，模型的皮肤会优先显示；用图片时会自动切回配色皮肤。</p></div></div>
+            <div class="appearance-skin-group-label">主题模式</div>
             <div class="appearance-theme-options" role="radiogroup" aria-label="主题模式">
               <label class="appearance-option"><input type="radio" name="appearanceTheme" value="system"><span><b>跟随系统</b><small>自动同步设备</small></span></label>
               <label class="appearance-option"><input type="radio" name="appearanceTheme" value="light"><span><b>日间</b><small>明亮清晰</small></span></label>
               <label class="appearance-option"><input type="radio" name="appearanceTheme" value="dark"><span><b>夜间</b><small>低亮护眼</small></span></label>
             </div>
-          </div>
-          <!-- 背景与皮肤合成一张卡：界面皮肤与聊天背景都是「填满对话区/工作台背景」的
-               同一件事，分开两张卡会让用户以为要各设一遍（而且两者互斥）。
-               改动一律即时保存，页面底部只留「恢复默认外观」。 -->
-          <div class="settings-card appearance-card" id="chatBackgroundCard">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="8" height="8" rx="2.2"></rect><rect x="12.5" y="3.5" width="8" height="8" rx="2.2"></rect><rect x="3.5" y="12.5" width="8" height="8" rx="2.2"></rect><rect x="12.5" y="12.5" width="8" height="8" rx="2.2"></rect></svg></span><div><h4>背景与皮肤</h4><p>对话区和工作台的背景从这里选：可以用角色插画皮肤，也可以用自己的图片或内置背景。两者互斥，模型的皮肤会优先显示；用图片时会自动切回配色皮肤。</p></div></div>
+            <div class="appearance-skin-group-label">皮肤跟随方式</div>
             <div class="appearance-skin-mode" role="radiogroup" aria-label="皮肤跟随方式">
               <label class="appearance-option"><input type="radio" name="appearanceSkinMode" value="auto"><span><b>跟随模型</b><small>换模型时自动换皮肤</small></span></label>
               <label class="appearance-option"><input type="radio" name="appearanceSkinMode" value="manual"><span><b>手动选择</b><small>换模型不改皮肤</small></span></label>
@@ -3151,23 +3167,11 @@
             <p class="hint">数值越小背景越淡（最淡 5%）；100% 时背景图完全显示。「调整背景图」里可以拖动/缩放决定露出图片的哪一块。支持 PNG / JPG / WebP / GIF / BMP / AVIF。</p>
             <p class="hint" id="chatBackgroundStatus" role="status"></p>
           </div>
+
+          <!-- 卡二：阅读与输入 —— 都是「看得清、写得顺」这一件事：卡片通透度、正文字体、输入框放大底色。 -->
           <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"></path></svg></span><div><h4>输入框放大样式</h4><p>点击输入框右上角放大键时的底色风格；放大键仍保持一键展开与收起。</p></div></div>
-            <div class="appearance-composer-expand-options" role="radiogroup" aria-label="输入框放大样式">
-              <label class="appearance-option appearance-expand-option">
-                <input type="radio" name="appearanceComposerExpandStyle" value="frosted">
-                <span class="expand-style-swatch is-frosted" aria-hidden="true"></span>
-                <span><b>磨砂半透</b><small>轻磨砂玻璃感，四周带柔和描边</small></span>
-              </label>
-              <label class="appearance-option appearance-expand-option">
-                <input type="radio" name="appearanceComposerExpandStyle" value="fade_top">
-                <span class="expand-style-swatch is-fade-top" aria-hidden="true"></span>
-                <span><b>下实上透渐变</b><small>下半不透明，顶部全透明自然淡出</small></span>
-              </label>
-            </div>
-          </div>
-          <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3.5" stroke-dasharray="3 2"></rect><rect x="7" y="8" width="10" height="8" rx="2"></rect></svg></span><div><h4>消息卡片不透明度</h4><p>数值越低，自定义背景或模型皮肤越容易透过消息卡片和思考块看到。</p></div></div>
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6.5V5h14v1.5M12 5v14M8.5 19h7"></path></svg></span><div><h4>阅读与输入</h4><p>消息卡片的通透度、会话正文字体，以及输入框放大时的底色风格。顶部预览窗会同步变化。</p></div></div>
+            <div class="appearance-skin-group-label">消息卡片不透明度</div>
             <div class="chat-font-size-row message-card-opacity-row">
               <label for="messageCardOpacity">不透明度</label>
               <input id="messageCardOpacity" type="range" min="20" max="100" step="1" value="50" aria-describedby="messageCardOpacityValue">
@@ -3182,9 +3186,7 @@
               </div>
             </div>
             <p class="hint">数值越小越通透、背景越清晰（20%–100%，默认 50%），100% 为不透明实底；仅在启用模型皮肤或自定义背景时生效。</p>
-          </div>
-          <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6.5V5h14v1.5M12 5v14M8.5 19h7"></path></svg></span><div><h4>会话字体</h4><p>只影响消息区的正文与气泡，界面其它部分和代码块字体保持不变。</p></div></div>
+            <div class="appearance-skin-group-label">会话字体</div>
             <div class="chat-font-size-row">
               <label for="chatFontSize">字号</label>
               <input id="chatFontSize" type="range" min="13" max="18" step="1" value="15" aria-describedby="chatFontSizeValue">
@@ -3209,14 +3211,29 @@
             </div>
             <p class="chat-font-sample" id="chatFontSample">这是一段示例文字，用来预览当前字号与字体。The quick brown fox jumps over the lazy dog.</p>
             <p class="hint" id="chatFontStatus" role="status"></p>
+            <div class="appearance-skin-group-label">输入框放大样式</div>
+            <div class="appearance-composer-expand-options" role="radiogroup" aria-label="输入框放大样式">
+              <label class="appearance-option appearance-expand-option">
+                <input type="radio" name="appearanceComposerExpandStyle" value="frosted">
+                <span class="expand-style-swatch is-frosted" aria-hidden="true"></span>
+                <span><b>磨砂半透</b><small>轻磨砂玻璃感，四周带柔和描边</small></span>
+              </label>
+              <label class="appearance-option appearance-expand-option">
+                <input type="radio" name="appearanceComposerExpandStyle" value="fade_top">
+                <span class="expand-style-swatch is-fade-top" aria-hidden="true"></span>
+                <span><b>下实上透渐变</b><small>下半不透明，顶部全透明自然淡出</small></span>
+              </label>
+            </div>
           </div>
+
+          <!-- 卡三：提醒 —— 回复完成后的两种告知方式（声音 / 托盘卡片），都是即时保存的开关。 -->
           <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4z"></path><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.8a7.5 7.5 0 0 1 0 10.4"></path></svg></span><div><h4>完成提示音</h4><p>AI 回复结束后播放一声短提示音；出错或手动停止时不响。改动立即生效，同一服务上的其他设备同样适用。</p></div></div>
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4z"></path><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.8a7.5 7.5 0 0 1 0 10.4"></path></svg></span><div><h4>提醒</h4><p>AI 回复结束后怎么通知你：出声，或者在窗口藏进托盘时弹一张完成卡片。改动立即生效，同一服务上的其他设备同样适用。</p></div></div>
             <label class="checkbox-field">
               <input id="doneSoundToggle" type="checkbox">
               <span class="checkbox-text">
                 <b>播放完成提示音</b>
-                <small class="hint">默认开启。不想响的时候在这里关掉，无需静音整个系统。</small>
+                <small class="hint">默认开启。不想响的时候在这里关掉，无需静音整个系统；出错或手动停止时不响。</small>
               </span>
             </label>
             <div class="chat-font-size-row">
@@ -3226,23 +3243,21 @@
             </div>
             <p class="hint">提示音由程序现场合成，不占用任何音频文件；点「试听」可以在开关关闭时预听效果。</p>
             <div class="form-actions"><button class="control-button" id="previewDoneSound" type="button">试听</button></div>
-          </div>
-          <div class="settings-card appearance-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2.5"></rect><path d="M9 21h6M12 17v4"></path></svg></span><div><h4>任务完成悬浮卡</h4><p>窗口藏在托盘时，会话完成后在屏幕右下角弹出一张完成卡片，点击即可回到会话。改动立即生效。</p></div></div>
             <label class="checkbox-field">
               <input id="trayDoneToastToggle" type="checkbox">
               <span class="checkbox-text">
                 <b>托盘隐藏时弹出完成卡片</b>
-                <small class="hint">标题是会话名称，几秒后自动消失。桌面程序专属，浏览器打开时无效；出错或手动停止时不弹。</small>
+                <small class="hint">标题是会话名称，几秒后自动消失，点击即可回到会话。桌面程序专属，浏览器打开时无效；出错或手动停止时不弹。</small>
               </span>
             </label>
-          </div>            <!-- 外观全部即时保存，所以这里只留一个「恢复默认外观」；状态提示也放这里，
-                 不再夹在中间卡片里让人以为下面的设置要另外保存。 -->
-            <div class="appearance-footer">
-              <button class="control-button" id="resetAppearance" type="button">恢复默认外观</button>
-              <p class="hint" id="appearanceStatus" role="status"></p>
-            </div>
+          </div>
 
+          <!-- 外观全部即时保存，所以这里只留一个「恢复默认外观」；状态提示也放这里，
+               不再夹在中间卡片里让人以为下面的设置要另外保存。 -->
+          <div class="appearance-footer">
+            <button class="control-button" id="resetAppearance" type="button">恢复默认外观</button>
+            <p class="hint" id="appearanceStatus" role="status"></p>
+          </div>
         </section>
         <section data-settings-panel="models" hidden>
           <div class="settings-panel-head"><h3>API 供应商</h3><p>配置在线或本地模型服务；点开卡片可编辑模型、密钥与生成参数。</p></div>
@@ -3270,90 +3285,307 @@
           <div class="settings-panel-head"><h3>Agent 管理</h3><p>每个 Agent 都是一份可修改的配置：<b>点开卡片即可编辑系统提示词、工具集与固定 Skill</b>，内置 Agent 同样能改。工具集在会话开始时固化，改动请新开对话生效。</p></div>
           <div class="agent-cards" id="agentCards"></div>
         </section>
+        
         <section data-settings-panel="runtime" class="settings-panel" hidden>
           <div class="settings-panel-head">
             <h3>运行设置</h3>
             <p>超时、缓存与代理等运行参数，保存后立即生效。模型温度、上下文窗口和最大输出 Tokens 请在「API 供应商」中按供应商单独设置。</p>
           </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h14"></path><circle cx="9" cy="6" r="2"></circle><circle cx="15" cy="12" r="2"></circle><circle cx="10" cy="18" r="2"></circle></svg></span><div><h4>基础参数</h4></div></div>
-            <div class="field-grid">
-              <label>命令超时（秒）<input id="commandTimeout" type="number" min="10" max="900" step="10"><small class="hint">仅工具与命令执行有效；不控制在线或本地模型的响应超时。</small></label>
-              <label>上下文提醒阈值（%）<input id="contextWarningPercent" type="number" min="0" max="100" step="5"><small class="hint">上下文用量达到该百分比时弹窗提醒一次；0 = 关闭提醒。</small></label>
-              <label>自动整理上下文
-                <select id="autoCompactionMode">
+          <!-- 分组锚点：面板很长，顶部给一条直达各组的入口（按钮 + data-rt-jump，不改地址栏）。 -->
+          <div class="rt-anchors" role="group" aria-label="运行设置分组">
+            <button type="button" data-rt-jump="rtContext">上下文与整理</button>
+            <button type="button" data-rt-jump="rtTimeout">超时与步数</button>
+            <button type="button" data-rt-jump="rtReplay">插话与思考回放</button>
+            <button type="button" data-rt-jump="rtSeed">种子消息</button>
+            <button type="button" data-rt-jump="rtProxy">网络代理</button>
+            <button type="button" data-rt-jump="rtImaging">图片与缓存</button>
+            <button type="button" data-rt-jump="rtStorage">历史数据</button>
+          </div>
+
+          <!-- 1. 上下文与自动整理 -->
+          <div class="settings-card rt-card" id="rtContext">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"></path></svg></span><div><h4>上下文与自动整理</h4><p>决定什么时候提醒你、什么时候把较早的内容换成一份交接总结，让当前对话继续往下走。</p></div></div>
+
+            <!-- 阈值刻度：把「提醒线」和「整理线」画在同一条 0–100% 上，谁先谁后一眼可见。 -->
+            <div class="rt-meter" aria-hidden="true">
+              <div class="rt-meter-track">
+                <span class="rt-meter-mark warn" id="rtMarkWarn" style="left:80%"></span>
+                <span class="rt-meter-mark act" id="rtMarkAct" style="left:70%"></span>
+              </div>
+              <div class="rt-meter-legend">
+                <span>0%</span>
+                <span>提醒 <b id="rtLegendWarn">80%</b></span>
+                <span>开始整理 <b id="rtLegendAct">70%</b></span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="contextWarningPercent">上下文提醒阈值</label>
+                <span class="rt-sub">用量到这个百分比时弹窗提醒一次。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>上下文用量达到该百分比时弹窗提醒一次；0 = 关闭提醒。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="80">
+                  <span class="rt-box"><input id="contextWarningPercent" type="number" min="0" max="100" step="5"><span class="rt-unit">%</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 80</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+                <input type="range" class="rt-range" min="0" max="100" step="5" value="80" data-rt-range="contextWarningPercent" aria-label="上下文提醒阈值">
+              </div>
+            </div>
+
+            <div class="rt-row rt-row-wide">
+              <div class="rt-lbl">
+                <span class="rt-title" id="rtCompactionLabel">自动整理上下文</span>
+                <span class="rt-sub">接近模型上下文上限时，把较早的内容换成一份交接总结。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>整理时会用<b>当前对话正在用的这个模型</b>额外发一次总结请求（不换模型、不需要另配），所以会多花一次调用；完整聊天记录一条不删，整理位置会出现一张可展开、可撤销的整理卡。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <!-- 真实取值仍是 #autoCompactionMode（保存逻辑与守门测试都读它）；分段单选只是它的可视化外壳。 -->
+                <select id="autoCompactionMode" class="rt-hidden-select" tabindex="-1" aria-hidden="true">
                   <option value="auto">自动整理（默认）</option>
                   <option value="remind">整理前先提醒</option>
                   <option value="off">关闭</option>
                 </select>
-                <small class="hint">对话接近模型上下文上限时，把较早的内容换成一份交接总结，让当前对话继续往下走。整理时会用**当前对话正在用的这个模型**额外发一次总结请求（不换模型、不需要另配），所以会多花一次调用；完整聊天记录一条不删，整理位置会出现一张可展开、可撤销的整理卡。</small>
-              </label>
-              <label>自动整理触发阈值（%）<input id="autoCompactionThreshold" type="number" min="30" max="95" step="5"><small class="hint">上下文估算用量达到模型窗口的该百分比时开始整理。默认 70：整理要额外发一次总结请求、之后还要正常回复，所以要留出空间，不要等到快满再整理。</small></label>
-              <label>整理时保留最近几轮对话<input id="autoCompactionRetain" type="number" min="1" max="20" step="1"><small class="hint">按「完整轮次」保留：最近这几轮你的提问连同回复一起原样留下，只整理更早的部分。留得越多越不容易丢上下文，但释放的空间越少。</small></label>
-              <label>本地首字节超时（秒）<input id="localFirstByteTimeout" type="number" min="0" max="1800" step="10"><small class="hint">本地模型做 prefill 时往往长时间不输出内容，与「一直做不完」在界面上无法区分。连续该时长没有输出任何正文（链路的保活注释不算）即断开并报错。0 = 关闭（退回等满 30 分钟总超时的旧行为）。</small></label>
-              <label>Agent 最大步数<input id="agentStepLimit" type="number" min="0" max="1000" step="10"><small class="hint">单轮回复允许的模型调用次数上限（每次工具调用算一步）。达到上限会停止并说明原因，避免模型反复调工具停不下来。0 = 不限制。</small></label>
-              <label>图片编码记忆上限（MB）<input id="imageEncodeCacheMb" type="number" min="0" max="4096" step="64"><small class="hint">每轮发消息前，历史里的每张图片都要重新「读盘 → 解码 → 压到 1600px → base64」。这项把编码结果按「路径 + 大小 + 修改时间」在内存里记住，同一张图一个会话只编码一次（真实出图 3.9MB PNG 单张中位约 77ms，12 张一轮约 0.92 秒）。<b>只影响速度与内存，不影响发给模型的字节</b>，因此不会打断前缀缓存。图片被重新生成会自动重编码。0 = 关闭记忆。</small></label>
+                <div class="rt-seg" role="radiogroup" aria-labelledby="rtCompactionLabel">
+                  <label class="rt-opt"><input type="radio" name="autoCompactionModeUi" value="auto"><b>自动整理</b><small>到阈值直接整理（默认）</small></label>
+                  <label class="rt-opt"><input type="radio" name="autoCompactionModeUi" value="remind"><b>整理前先提醒</b><small>等你确认后再整理</small></label>
+                  <label class="rt-opt"><input type="radio" name="autoCompactionModeUi" value="off"><b>关闭</b><small>写满就停下</small></label>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="autoCompactionThreshold">自动整理触发阈值</label>
+                <span class="rt-sub">估算用量到这个百分比时开始整理。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>默认 70：整理要额外发一次总结请求、之后还要正常回复，所以要留出空间，不要等到快满再整理。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="70">
+                  <span class="rt-box"><input id="autoCompactionThreshold" type="number" min="30" max="95" step="5"><span class="rt-unit">%</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 70</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+                <input type="range" class="rt-range" min="30" max="95" step="5" value="70" data-rt-range="autoCompactionThreshold" aria-label="自动整理触发阈值">
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="autoCompactionRetain">整理时保留最近几轮对话</label>
+                <span class="rt-sub">最近这几轮提问连同回复原样留下，只整理更早的部分。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>按「完整轮次」保留：最近这几轮你的提问连同回复一起原样留下，只整理更早的部分。留得越多越不容易丢上下文，但释放的空间越少。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="3">
+                  <span class="rt-box"><input id="autoCompactionRetain" type="number" min="1" max="20" step="1"><span class="rt-unit">轮</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 3</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span><div><h4>插话</h4><p>模型运行中你仍可继续输入；这里决定这条新指令什么时候并进当前任务。</p></div></div>
-            <label class="checkbox-field">
+
+          <!-- 2. 超时与步数 -->
+          <div class="settings-card rt-card" id="rtTimeout">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 7.5V12l3 1.8"></path></svg></span><div><h4>超时与步数</h4><p>控制工具、本地模型和单轮回复的边界，避免卡死或反复调工具停不下来。</p></div></div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="commandTimeout">命令超时</label>
+                <span class="rt-sub">只管工具与命令执行，不管模型响应。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>仅工具与命令执行有效；不控制在线或本地模型的响应超时。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="120">
+                  <span class="rt-box"><input id="commandTimeout" type="number" min="10" max="900" step="10"><span class="rt-unit">秒</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 120</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="localFirstByteTimeout">本地首字节超时</label>
+                <span class="rt-sub">本地模型这么久没吐出任何正文就断开报错。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>本地模型做 prefill 时往往长时间不输出内容，与「一直做不完」在界面上无法区分。连续该时长没有输出任何正文（链路的保活注释不算）即断开并报错。0 = 关闭（退回等满 30 分钟总超时的旧行为）。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="120">
+                  <span class="rt-box"><input id="localFirstByteTimeout" type="number" min="0" max="1800" step="10"><span class="rt-unit">秒</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 120</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="agentStepLimit">Agent 最大步数</label>
+                <span class="rt-sub">单轮回复允许的模型调用次数上限。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>单轮回复允许的模型调用次数上限（每次工具调用算一步）。达到上限会停止并说明原因，避免模型反复调工具停不下来。0 = 不限制。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="200">
+                  <span class="rt-box"><input id="agentStepLimit" type="number" min="0" max="1000" step="10"><span class="rt-unit">步</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 200</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="imageEncodeCacheMb">图片编码记忆上限</label>
+                <span class="rt-sub">只影响速度与内存，不影响发给模型的字节。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>每轮发消息前，历史里的每张图片都要重新「读盘 → 解码 → 压到 1600px → base64」。这项把编码结果按「路径 + 大小 + 修改时间」在内存里记住，同一张图一个会话只编码一次（真实出图 3.9MB PNG 单张中位约 77ms，12 张一轮约 0.92 秒）。<b>只影响速度与内存，不影响发给模型的字节</b>，因此不会打断前缀缓存。图片被重新生成会自动重编码。0 = 关闭记忆。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="512">
+                  <span class="rt-box"><input id="imageEncodeCacheMb" type="number" min="0" max="4096" step="64"><span class="rt-unit">MB</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 512</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. 插话与思考回放 -->
+          <div class="settings-card rt-card" id="rtReplay">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.5 15a2 2 0 0 1-2 2H7l-4 3.5V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"></path></svg></span><div><h4>插话与思考回放</h4><p>模型运行中你仍可继续输入；这里决定新指令什么时候并进当前任务，以及历史里的思考回放留多长。</p></div></div>
+
+            <label class="checkbox-field rt-switch">
               <input id="interjectDirectSend" type="checkbox">
               <span class="checkbox-text">
                 <b>插话直达（免引导）</b>
-                <small class="hint">开启后，运行中输入的内容立即发给 AI（下一步生效），不再停在插话队列里等你点「引导」。与手动引导一致，这条新指令会撤掉当前等待你确认的工具卡片。改动立即生效，同一服务上的其他设备同样适用。</small>
+                <span class="rt-sub">运行中输入的内容立即发给 AI，不再停在插话队列里等你点「引导」。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>开启后，运行中输入的内容立即发给 AI（下一步生效）。与手动引导一致，这条新指令会撤掉当前等待你确认的工具卡片。改动立即生效，同一服务上的其他设备同样适用。</p></details>
               </span>
             </label>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"></path><path d="M3.5 4.5V10H9"></path><path d="M12 8v4.5l3 1.8"></path></svg></span><div><h4>思考回放</h4><p>模型思考（思维链）会随历史每轮原样回放，超长思考被反复回放会把模型锚定在同一个循环里。以下限长只截回放、不改聊天记录。</p></div></div>
-            <div class="field-grid">
-              <label>单条思考回放上限（字符）<input id="reasoningReplayMaxChars" type="number" min="0" max="1000000" step="500"><small class="hint">单条思考超过该长度即截断并附省略标记。<b>改动后下一次请求会重建一次缓存。</b>0 = 关闭限长。</small></label>
-              <label>整轮思考回放预算（字符）<input id="reasoningReplayTurnChars" type="number" min="0" max="1000000" step="1000"><small class="hint">同一轮内多条思考合计超过该预算时，<b>由新到旧</b>分配额度：最近的思考优先保留，更旧的压缩到保底 200 字符。调小省上下文，调大保留上轮思路。<b>改动后下一次请求会重建一次缓存。</b>0 = 关闭限长。</small></label>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="reasoningReplayMaxChars">单条思考回放上限</label>
+                <span class="rt-sub">单条思考超过该长度即截断并附省略标记。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>单条思考超过该长度即截断并附省略标记。<b>改动后下一次请求会重建一次缓存。</b>0 = 关闭限长。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="4000">
+                  <span class="rt-box"><input id="reasoningReplayMaxChars" type="number" min="0" max="1000000" step="500"><span class="rt-unit">字符</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 4000</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="reasoningReplayTurnChars">整轮思考回放预算</label>
+                <span class="rt-sub">同一轮多条思考合计的额度，由新到旧分配。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>同一轮内多条思考合计超过该预算时，<b>由新到旧</b>分配额度：最近的思考优先保留，更旧的压缩到保底 200 字符。调小省上下文，调大保留上轮思路。<b>改动后下一次请求会重建一次缓存。</b>0 = 关闭限长。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="16000">
+                  <span class="rt-box"><input id="reasoningReplayTurnChars" type="number" min="0" max="1000000" step="1000"><span class="rt-unit">字符</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 16000</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.5 15a2 2 0 0 1-2 2H7l-4 3.5V6a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2z"></path></svg></span><div><h4>新会话种子消息</h4><p>模型重置上下文后自动填入输入框。</p></div></div>
-            <label class="field-wide"><span class="sr-only">新会话种子消息模板</span>
+
+          <!-- 4. 新会话种子消息 -->
+          <div class="settings-card rt-card" id="rtSeed">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"></path></svg></span><div><h4>新会话种子消息</h4><p>模型重置上下文后自动填入输入框，填入后仍需你点发送。</p></div></div>
+            <label class="rt-textarea"><span class="sr-only">新会话种子消息模板</span>
               <textarea id="contextResetSeedTemplate" rows="4" maxlength="2000" spellcheck="false"
                         placeholder="留空使用内置默认模板"></textarea>
-              <small class="hint">占位符：{handoff_path} 交接文档路径 · {task_count} 后台任务数 · {task_list} 任务清单（无后台任务时含占位符的整行会自动去掉）。填入后仍需你点发送。</small>
             </label>
+            <p class="hint rt-hint">占位符：{handoff_path} 交接文档路径 · {task_count} 后台任务数 · {task_list} 任务清单（无后台任务时含占位符的整行会自动去掉）。</p>
           </div>
-          <div class="settings-card proxy-settings">
+
+          <!-- 5. 网络代理 -->
+          <div class="settings-card rt-card proxy-settings" id="rtProxy">
             <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"></circle><path d="M3.5 12h17M12 3.5c2.5 2.6 2.5 14.4 0 17M12 3.5c-2.5 2.6-2.5 14.4 0 17"></path></svg></span><div><h4>网络代理（出站请求）</h4><p>覆盖在线模型、联网搜索、更新检查与更新下载等所有外部请求；本地服务（127.0.0.1 / localhost / 局域网地址，如 Ollama、LM Studio、ComfyUI）始终直连。保存后立即生效，无需重启。</p></div></div>
-            <div class="proxy-mode-row">
-              <label class="proxy-option"><input type="radio" name="proxyMode" value="system" id="proxySystem"><span><b>跟随系统代理</b><small class="hint">读取 Windows 系统代理与环境变量</small></span></label>
-              <label class="proxy-option"><input type="radio" name="proxyMode" value="direct" id="proxyDirect"><span><b>关闭代理（强制直连）</b><small class="hint">所有外部请求直连，忽略系统/TUN 代理</small></span></label>
-              <label class="proxy-option"><input type="radio" name="proxyMode" value="manual" id="proxyManual"><span><b>手动代理</b><small class="hint">只走下方填写的地址</small></span></label>
+            <div class="rt-seg" role="radiogroup" aria-label="代理模式">
+              <label class="rt-opt"><input type="radio" name="proxyMode" value="system" id="proxySystem"><b>跟随系统代理</b><small>读取 Windows 系统代理与环境变量</small></label>
+              <label class="rt-opt"><input type="radio" name="proxyMode" value="direct" id="proxyDirect"><b>关闭代理（强制直连）</b><small>忽略系统 / TUN 代理</small></label>
+              <label class="rt-opt"><input type="radio" name="proxyMode" value="manual" id="proxyManual"><b>手动代理</b><small>只走下方填写的地址</small></label>
             </div>
             <div id="proxyManualRow" hidden>
-              <label class="field-wide">代理地址<input id="proxyUrl" type="text" placeholder="http://127.0.0.1:7890" autocomplete="off"><small class="hint">仅支持 http/https，需包含端口号。</small></label>
+              <label class="rt-text"><span class="rt-title">代理地址</span><input id="proxyUrl" type="text" placeholder="http://127.0.0.1:7890" autocomplete="off"><small class="hint rt-hint">仅支持 http/https，需包含端口号。</small></label>
             </div>
-            <p class="hint" id="proxyStateHint"></p>
+            <p class="hint rt-hint" id="proxyStateHint"></p>
           </div>
-          <div class="settings-card imaging-settings">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M4 17.5 8.5 13l4.5 4.5 3-3 4 4"></path></svg></span><div><h4>图片与缓存</h4></div></div>
-            <label class="checkbox-field">
+
+          <!-- 6. 图片与缓存 -->
+          <div class="settings-card rt-card imaging-settings" id="rtImaging">
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M4 17.5 8.5 13l4.5 4.5 3-3 4 4"></path></svg></span><div><h4>图片与缓存</h4><p>上传尺寸与磁盘清理阈值；被历史消息引用的文件永不自动删除。</p></div></div>
+
+            <label class="checkbox-field rt-switch">
               <input id="imageUploadOriginal" type="checkbox">
               <span class="checkbox-text">
                 <b>以原图片尺寸上传 / 缓存</b>
-                <small class="hint">开启：保存原图；关闭：超过下方上限时用 Lanczos 压缩。</small>
+                <span class="rt-sub">开启：保存原图；关闭：超过下方上限时用 Lanczos 压缩。</span>
               </span>
             </label>
-            <div class="imaging-grid">
-              <span id="imageCompressRow"><label class="field-narrow">上传最大像素数<input id="imageMaxPixels" type="number" min="1000" step="1000" value="2000000"><small class="hint">超过将压缩尺寸（保留原格式）。</small></label></span>
-              <label class="field-narrow">缩略图显示尺寸（像素）<input id="thumbnailMaxPixels" type="number" min="1000" step="1000" value="500000"><small class="hint">缩略图始终以 WebP 生成并保存在原图旁。</small></label>
+
+            <div class="rt-row" id="imageCompressRow">
+              <div class="rt-lbl">
+                <label for="imageMaxPixels">上传最大像素数</label>
+                <span class="rt-sub">超过将压缩尺寸（保留原格式）。</span>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="2000000">
+                  <span class="rt-box"><input id="imageMaxPixels" type="number" min="1000" step="1000" value="2000000"><span class="rt-unit">像素</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 2000000</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
             </div>
-            <div class="imaging-grid">
-              <label class="field-narrow">上传缓存清理阈值（MB）<input id="autoCleanLimitMb" type="number" min="0" step="64" value="256"><small class="hint">用户上传与视觉缓存（uploads）。超过该值时自动删除<strong>最旧且未被消息引用的</strong>文件；被历史消息引用的文件永不自动删除。填 0 = 关闭。</small></label>
-              <label class="field-narrow">生成产物清理阈值（MB）<input id="generatedCleanLimitMb" type="number" min="0" step="64" value="512"><small class="hint">工具与任务产物（generated）。产物落盘时超过该值即自动清理最旧且未被引用的文件。填 0 = 关闭。</small></label>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="thumbnailMaxPixels">缩略图显示尺寸</label>
+                <span class="rt-sub">缩略图始终以 WebP 生成并保存在原图旁。</span>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="500000">
+                  <span class="rt-box"><input id="thumbnailMaxPixels" type="number" min="1000" step="1000" value="500000"><span class="rt-unit">像素</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 500000</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
             </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="autoCleanLimitMb">上传缓存清理阈值</label>
+                <span class="rt-sub">超过即删除最旧且未被消息引用的文件。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>用户上传与视觉缓存（uploads）。超过该值时自动删除<strong>最旧且未被消息引用的</strong>文件；被历史消息引用的文件永不自动删除。填 0 = 关闭。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="256">
+                  <span class="rt-box"><input id="autoCleanLimitMb" type="number" min="0" step="64" value="256"><span class="rt-unit">MB</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 256</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="generatedCleanLimitMb">生成产物清理阈值</label>
+                <span class="rt-sub">工具与任务产物落盘时超过即清理最旧未引用文件。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>工具与任务产物（generated）。产物落盘时超过该值即自动清理最旧且未被引用的文件。历史消息与运行记录里仍在使用的文件会自动保留。填 0 = 关闭。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="512">
+                  <span class="rt-box"><input id="generatedCleanLimitMb" type="number" min="0" step="64" value="512"><span class="rt-unit">MB</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 512</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
+
             <div class="hint image-cache-row">上传缓存：<code id="uploadsCacheSize">-</code><span class="cache-ref-hint" id="uploadsCacheHint"></span><button class="control-button" id="cleanUploadsCache" type="button" title="按时间从旧到新清理 uploads 里未被引用的缓存文件（图片/PDF/视频等），按上方「上传缓存清理阈值」保留最新文件；聊天背景图与历史消息里仍在使用的文件会自动保留，不会被删除">清理上传缓存</button></div>
             <div class="hint image-cache-row">产物缓存：<code id="generatedCacheSize">-</code><span class="cache-ref-hint" id="generatedCacheHint"></span><button class="control-button" id="cleanGeneratedCache" type="button" title="按时间从旧到新清理 generated 里未被引用的工具/任务产物，按上方「生成产物清理阈值」保留最新文件；历史消息与运行记录里仍在使用的文件会自动保留，不会被删除">清理产物缓存</button></div>
             <div class="hint image-cache-row">合计：<code id="imageCacheSize">-</code></div>
           </div>
-          <div class="settings-card storage-maintenance">
+
+          <!-- 7. 历史数据管理 -->
+          <div class="settings-card rt-card storage-maintenance" id="rtStorage">
             <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"></ellipse><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"></path><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"></path></svg></span><div><h4>历史数据管理</h4><p>运行事件会随推理流自动合流；先到「异步任务 → 清理已结束」删除终态记录，再点「压缩数据库」回收磁盘空间。</p></div></div>
             <div class="storage-stat-row">
               数据库：<code id="dbSize">-</code>
@@ -3364,7 +3596,14 @@
               <button class="control-button" id="compactDatabase" type="button" title="回收已删除历史数据占用的磁盘空间（VACUUM），可能耗时数秒">压缩数据库</button>
             </div>
           </div>
-          <div class="form-actions"><button class="primary-button" id="saveRuntime" type="button">保存参数</button></div>
+
+          <!-- 吸底保存条：改了多少一眼可见，不用滚到面板底部再保存。 -->
+          <div class="rt-savebar">
+            <span class="rt-state" id="rtDirtyState" role="status" aria-live="polite">未修改</span>
+            <span class="rt-fill"></span>
+            <button class="control-button ghost" id="rtResetAll" type="button" disabled>全部恢复默认</button>
+            <button class="primary-button" id="saveRuntime" type="button" disabled>保存参数</button>
+          </div>
         </section>
         <section data-settings-panel="mcp" class="settings-panel" hidden>
           <div class="mcp-panel-head">
@@ -3532,63 +3771,108 @@
           </div>
         </section>
         <section data-settings-panel="skills" class="settings-panel" hidden>
-          <div class="skill-admin-grid" id="skillAdminCard">
-            <div class="skill-admin-left">
-              <label class="search-field skill-admin-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg><input id="skillAdminSearch" type="search" placeholder="搜索技能（名称 / 引用 / 别名 / 备注）"></label>
-              <div class="skill-admin-section-head"><b>已安装</b><small><span id="installedSkillCount">0</span></small></div>
-              <div class="skill-list skill-admin-list" id="installedSkillList"></div>
-              <div class="skill-admin-section-head"><b>已隐藏的技能</b><small><span id="hiddenSkillCount">0</span> 个</small></div>
-              <div class="skill-list skill-admin-list" id="hiddenSkillList"><small class="hint">无已隐藏的 Skill</small></div>
-              <div class="skill-admin-section-head skill-admin-recycle-head"><b>回收目录（<span id="recycledSkillCount">0</span>）</b><button class="danger-button skill-recycle-clear" id="clearSkillRecycle" type="button">清空回收目录</button></div>
-              <div class="skill-list skill-admin-list" id="recycledSkillList"><small class="hint">回收目录为空</small></div>
+          <!-- 面板头：标题 + 说明 + 主操作（导入 / 重新扫描） -->
+          <div class="skill-admin-panel-head">
+            <div class="settings-panel-head"><h3>Skills 管理</h3><p>管理已安装的技能：改显示名、写备注、隐藏或删除。技能在会话里用 <b>/引用名</b> 调用，别名只影响显示，不影响引用、Agent 固定与会话引用。</p></div>
+            <div class="skill-admin-head-actions">
+              <button class="control-button" id="rescanSkills" type="button" title="重新扫描 Skill 目录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 5v6h-6"></path></svg>重新扫描</button>
+              <button class="primary-button" id="openSkillImport" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"></path><path d="M5 19h14"></path></svg>导入 Skill</button>
             </div>
+          </div>
+
+          <!-- 分段标签：已安装 / 已隐藏 / 回收目录（三块常驻列表收成一行） -->
+          <div class="skill-admin-tabs" id="skillAdminTabs" role="tablist" aria-label="技能分组">
+            <button type="button" class="active" data-skill-tab="installed" role="tab" aria-selected="true">已安装<span class="skill-tab-count" id="installedSkillCount">0</span></button>
+            <button type="button" data-skill-tab="hidden" role="tab" aria-selected="false">已隐藏<span class="skill-tab-count" id="hiddenSkillCount">0</span></button>
+            <button type="button" data-skill-tab="recycle" role="tab" aria-selected="false">回收目录<span class="skill-tab-count" id="recycledSkillCount">0</span></button>
+            <span class="skill-admin-tabs-spacer"></span>
+            <button class="danger-button skill-recycle-clear" id="clearSkillRecycle" type="button" hidden>清空回收目录</button>
+          </div>
+
+          <!-- 工具栏：搜索 + 来源筛选（仅「已安装」分组显示） -->
+          <div class="skill-admin-toolbar" id="skillAdminToolbar">
+            <label class="search-field skill-admin-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg><input id="skillAdminSearch" type="search" placeholder="搜索技能（名称 / 引用 / 别名 / 备注 / 说明）" autocomplete="off" aria-label="搜索技能"></label>
+            <div class="skill-admin-filters" id="skillAdminFilters" role="group" aria-label="按来源筛选">
+              <button type="button" class="skill-filter-chip active" data-skill-filter="all">全部</button>
+              <button type="button" class="skill-filter-chip" data-skill-filter="builtin">内置</button>
+              <button type="button" class="skill-filter-chip" data-skill-filter="managed">自装</button>
+              <button type="button" class="skill-filter-chip" data-skill-filter="external">外部</button>
+              <button type="button" class="skill-filter-chip" data-skill-filter="note">有备注</button>
+            </div>
+          </div>
+
+          <div class="skill-admin-grid" id="skillAdminCard">
+            <!-- 列表区：三个分组共用一个滚动容器，切换标签时只换内容 -->
+            <div class="skill-list skill-admin-list" id="skillAdminList">
+              <div id="installedSkillList"></div>
+              <div id="hiddenSkillList" hidden></div>
+              <div id="recycledSkillList" hidden></div>
+            </div>
+
+            <!-- 详情卡（桌面右栏 / 手机底部抽屉） -->
             <div class="skill-admin-detail" id="skillDetailCard" hidden>
               <div class="skill-detail-head">
-                <label class="skill-detail-title-wrap">
-                  <input id="skillDetailName" type="text" maxlength="40" placeholder="别名（留空显示原名）">
-                </label>
-                <small class="hint" id="skillDetailOrig">-</small>
-                <small class="hint">别名仅改显示名，不影响 /引用、Agent 固定与会话引用。</small>
-                <div class="skill-detail-actions">
-                  <button class="control-button" id="skillDetailSaveAlias" type="button" hidden>保存</button>
-                  <button class="control-button" id="skillDetailCancelAlias" type="button" hidden>取消</button>
+                <span class="skill-detail-icon" id="skillDetailIcon" aria-hidden="true">?</span>
+                <div class="skill-detail-title">
+                  <h4 id="skillDetailTitle">-</h4>
+                  <div class="skill-detail-sub"><code id="skillDetailRef">-</code><span class="skill-detail-dot"></span><span id="skillDetailSource">-</span><span class="skill-detail-dot" id="skillDetailOrigDot" hidden></span><span id="skillDetailOrig" hidden>-</span></div>
                 </div>
+                <button class="icon-button skill-detail-close" id="skillDetailClose" type="button" title="关闭" aria-label="关闭详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
               </div>
+
               <div class="skill-detail-desc">
                 <b>技能说明</b>
                 <p id="skillDetailDesc">-</p>
-                <p class="hint" id="skillDetailDup" hidden></p>
-                <div class="skill-detail-chips" id="skillDetailChips"></div>
+                <p class="skill-detail-dup" id="skillDetailDup" hidden></p>
               </div>
-              <div class="skill-detail-actions-row" id="skillDetailActions"></div>
+
+              <!-- 元信息：两列信息格（脚本 / 正文规模 / 来源 / 目录） -->
+              <dl class="skill-detail-kv" id="skillDetailKv"></dl>
+
+              <div class="skill-detail-field">
+                <div class="skill-detail-field-head"><b>显示名（别名）</b><small>不影响 /引用、Agent 固定与会话引用</small></div>
+                <div class="skill-detail-field-row" id="skillDetailAliasRow">
+                  <input id="skillDetailName" type="text" maxlength="40" placeholder="留空则显示原名" aria-label="显示名（别名）">
+                  <button class="control-button primary" id="skillDetailSaveAlias" type="button" hidden>保存</button>
+                  <button class="control-button ghost" id="skillDetailCancelAlias" type="button" hidden>取消</button>
+                </div>
+              </div>
+
               <div class="skill-detail-note">
-                <div class="skill-detail-note-head"><b>我的备注</b><small id="skillDetailNoteCount">0 / 500</small></div>
-                <textarea id="skillDetailNote" rows="4" placeholder="记录这个技能的用法、注意事项……（备注可被搜索命中）"></textarea>
-                <div class="form-actions"><button class="control-button" id="skillDetailSaveNote" type="button" hidden>保存备注</button></div>
+                <div class="skill-detail-note-head"><b>我的备注</b><small>可被搜索命中</small></div>
+                <textarea id="skillDetailNote" rows="4" maxlength="500" placeholder="记录这个技能的用法、注意事项……"></textarea>
+                <div class="skill-detail-note-foot">
+                  <small id="skillDetailNoteCount">0 / 500</small>
+                  <button class="control-button primary" id="skillDetailSaveNote" type="button" hidden>保存备注</button>
+                </div>
               </div>
-              <p class="hint">引用方式：会话内输入 /引用 或在 Skill 弹窗中点击插入。</p>
+
+              <!-- 操作行：常规操作靠左，隐藏与删除用分隔线推到右侧 -->
+              <div class="skill-detail-actions-row" id="skillDetailActions"></div>
+              <p class="hint skill-detail-ref-hint">引用方式：会话内输入 /引用，或在 Skill 弹窗中点击插入。</p>
             </div>
-            <div class="skill-admin-detail" id="skillDetailEmpty">
+
+            <div class="skill-admin-detail skill-admin-empty" id="skillDetailEmpty">
               <p class="hint">点击左侧列表中的技能查看详情、设置别名与备注。</p>
             </div>
           </div>
-          <div class="form-actions skill-import-actions">
-            <button class="primary-button" id="openSkillImport" type="button">导入 Skill</button>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"></path><path d="M4 19h16"></path></svg></span><div><h4>Skill 大小上限</h4></div></div>
-            <div class="field-grid">
-              <label class="field-wide">上限（MB）
-                <input id="skillMaxSize" type="number" min="0" max="2048" step="1">
-                <small class="hint">0 = 使用内置默认（zip 包 80 MB / 文件夹 300 MB / 解压后 500 MB / AI 帮装 50 MB）。设为 10~2048 后所有 Skill 安装链路统一放宽到该值。过大可能占用较多内存。</small>
-              </label>
+          <!-- 手机窄屏详情抽屉的遮罩（桌面隐藏） -->
+          <div class="skill-admin-scrim" id="skillAdminScrim" hidden></div>
+
+          <!-- 大小上限：压成单行紧凑卡（仍保留默认口径说明） -->
+          <div class="skill-limit-card">
+            <div class="skill-limit-text">
+              <b>Skill 大小上限</b>
+              <span>0 = 内置默认（zip 80 MB / 文件夹 300 MB / 解压后 500 MB / AI 帮装 50 MB）。设为 10~2048 后所有安装链路统一放宽，过大可能占用较多内存。</span>
             </div>
-            <div class="form-actions">
-              <button class="primary-button" id="saveSkillMaxSize" type="button">保存上限</button>
+            <div class="skill-limit-ctl">
+              <input id="skillMaxSize" type="number" min="0" max="2048" step="1" aria-label="Skill 大小上限（MB）">
+              <span class="skill-limit-unit">MB</span>
+              <button class="control-button" id="saveSkillMaxSize" type="button">保存上限</button>
             </div>
-            <p class="hint" id="skillMaxSizeResult"></p>
+            <p class="hint skill-limit-result" id="skillMaxSizeResult"></p>
           </div>
-          <p class="hint">此前被隐藏的 Skill 可在「已隐藏的技能」中取消隐藏；回收目录中的内容可恢复，清空后将永久删除。</p>
+          <p class="hint">此前被隐藏的 Skill 可在「已隐藏」中取消隐藏；回收目录中的内容可恢复，清空后将永久删除。</p>
         </section>
         <section data-settings-panel="datamigration" hidden>
           <div class="settings-panel-head"><h3>数据与迁移</h3><p>数据库、上传文件与 Skills 目录的存放位置与健康状态。</p></div>
@@ -3874,6 +4158,7 @@
             <button class="control-button tiny" id="providerKvmemServiceStop" type="button">停止</button>
             <small class="hint" id="providerKvmemServiceHint"></small>
           </div>
+          <div class="res-meter" data-res></div>
           <label>控制台地址<input id="providerKvmemManagerUrl" type="url" placeholder="http://127.0.0.1:18199"></label>
           <small class="hint">只允许本机回环地址；控制程序没开时 Cat Chat 会后台拉起，不弹窗口。</small>
           <label>KVMem 安装目录<span class="kvmem-path-field"><input id="providerKvmemInstallDir" type="text" placeholder="例如 D:\kvmem-v0.19.1-windows-x64-nvidia-50-unified" spellcheck="false"><button class="control-button tiny" id="providerKvmemPickDir" type="button" data-local-picker title="在本机资源管理器里选安装目录（只在跑服务的这台电脑上可用）">选择…</button></span></label>
@@ -3905,6 +4190,52 @@
             <textarea id="providerKvmemConfigJson" rows="7" spellcheck="false" placeholder='{"schema_version": 1, "parameters": {"Context": 262144}}'></textarea>
             <small class="hint">JSON 结构 {schema_version: 1, parameters: {...}}；上方填写的模型路径、后端、GPU、视觉驻留保存时优先。API Key 不保存在这里，启动时自动使用本供应商的 API Key。</small>
           </details>
+        </div>
+        <div class="provider-field kvmem-provider-fields" id="basaltProviderFields" hidden>
+          <label class="checkbox-field"><input id="providerBasaltEnabled" type="checkbox"><span class="checkbox-text"><b>由 Basalt 管理（本机启停模型）</b><small class="hint">启动/停止按钮会出现在对话顶栏 Agent 右侧；Cat Chat 直接拉起 Basalt，不需要另开控制台。</small></span></label>
+          <div id="providerBasaltBlock" class="kvmem-provider-fields" hidden>
+            <div class="kvmem-service-row" id="providerBasaltServiceRow">
+              <span class="kvmem-service-status"><i id="providerBasaltServiceDot" class="kvmem-dot" aria-hidden="true"></i><span id="providerBasaltServiceText">状态：未知</span></span>
+              <button class="control-button tiny" id="providerBasaltServiceRefresh" type="button">刷新</button>
+              <button class="control-button tiny" id="providerBasaltServiceStart" type="button">启动</button>
+              <button class="control-button tiny" id="providerBasaltServiceStop" type="button">停止</button>
+              <small class="hint" id="providerBasaltServiceHint"></small>
+            </div>
+            <div class="res-meter" data-res></div>
+            <label>Basalt 安装目录<span class="kvmem-path-field"><input id="providerBasaltInstallDir" type="text" placeholder="例如 D:\basalt\app\basalt-v0.7.0-windows-x64" spellcheck="false"><button class="control-button tiny" id="providerBasaltPickDir" type="button" data-local-picker title="在本机资源管理器里选安装目录（只在跑服务的这台电脑上可用）">选择…</button></span></label>
+            <small class="hint">Basalt 解压后的根目录（里面有 bin\basalt.exe）。</small>
+            <label>模型文件路径<span class="kvmem-path-field"><input id="providerBasaltModelPath" type="text" placeholder="例如 D:\basalt\models\Qwen4-35B-A3B.basalt" spellcheck="false"><button class="control-button tiny" id="providerBasaltPickFile" type="button" data-local-picker title="在本机资源管理器里选 .basalt 模型文件">选择…</button></span></label>
+            <div class="kvmem-config-row">
+              <label>服务端口<input id="providerBasaltPort" type="number" min="1024" max="65535" placeholder="8080"></label>
+              <label>最大上下文<input id="providerBasaltMaxContext" type="number" min="512" max="4194304" placeholder="32768"></label>
+              <label>KV 缓存精度
+                <select id="providerBasaltKv">
+                  <option value="int8">int8（推荐，省显存）</option>
+                  <option value="fp8">fp8</option>
+                  <option value="q4_0">q4_0（最省显存）</option>
+                  <option value="fp16">fp16（最占显存）</option>
+                </select>
+              </label>
+            </div>
+            <small class="hint">端口只监听本机；推理地址会自动写成 http://127.0.0.1:端口/v1。</small>
+            <div class="kvmem-config-row">
+              <label>识图
+                <select id="providerBasaltVision">
+                  <option value="off">关闭（不能发图片）</option>
+                  <option value="dynamic">动态（借主显卡，推荐）</option>
+                  <option value="gpu">指定显卡</option>
+                </select>
+              </label>
+              <label id="providerBasaltVisionGpuWrap" hidden>显卡编号<input id="providerBasaltVisionGpu" type="number" min="0" max="15" placeholder="0"></label>
+            </div>
+            <small class="hint">图片始终在显卡上读取，不提供 CPU 选项。「动态」平时不占显存，读图的瞬间借用，读完自动归还。</small>
+            <label class="checkbox-field"><input id="providerBasaltStopComfy" type="checkbox"><span class="checkbox-text"><b>启动前让 ComfyUI 释放显存</b><small class="hint">默认关闭。开启后启动 Basalt 前会让 ComfyUI 卸载已加载的模型（不关闭 ComfyUI 本身）。</small></span></label>
+            <details class="kvmem-config-details" id="providerBasaltDetails">
+              <summary>附加启动参数（可选，已懂参数再改）</summary>
+              <textarea id="providerBasaltExtraArgs" rows="3" spellcheck="false" placeholder="例如 --max-running 2"></textarea>
+              <small class="hint">原样追加在 basalt serve 后面；端口、上下文、KV、识图、监听地址和密钥不能在这里改。</small>
+            </details>
+          </div>
         </div>
         <div class="provider-field provider-model-field">
           <label for="providerModelTrigger">模型名称</label>

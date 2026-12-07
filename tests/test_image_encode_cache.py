@@ -363,7 +363,7 @@ class WiringTests(unittest.TestCase):
         html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="imageEncodeCacheMb"', html, "运行设置里必须有这一项")
         start = html.index('id="imageEncodeCacheMb"')
-        block = html[start - 200:start + 900]
+        block = html[start - 1400:start + 900]
         self.assertIn("图片编码记忆上限", block)
         self.assertIn("0 = 关闭记忆", block)
         self.assertIn("不影响发给模型的字节", block, "必须说清它不会打断前缀缓存")

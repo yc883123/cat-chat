@@ -3,7 +3,7 @@
 // ============================================================
 
 import { $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
-import { applyConversationAgent, invalidateModelCatalogs, KVMEM_FAIL_STATES, KVMEM_POLL_INTERVAL_MS, KVMEM_POLL_LIMITS, kvmemLabel, loadModelCatalog, newConversationDefault, populateComposerModels, populateModels, renderAgents, syncComposerModelPicker, updateUnloadModelButton } from "./07-models-agents.js";
+import { ensureResourceMonitor, applyConversationAgent, invalidateModelCatalogs, KVMEM_FAIL_STATES, KVMEM_POLL_INTERVAL_MS, KVMEM_POLL_LIMITS, kvmemLabel, loadModelCatalog, newConversationDefault, populateComposerModels, populateModels, renderAgents, syncComposerModelPicker, updateUnloadModelButton } from "./07-models-agents.js";
 import { closeAgentPromptPresetPanel, currentAgentFixedSkillIds, renderAgentPromptPresetList } from "./08-conversations.js";
 import { skillList } from "./13-skill-refs.js";
 import { playDoneSound } from "./20-sound.js";
@@ -103,6 +103,8 @@ export function buildModelSkinCards() {
     const name = document.createElement('span');
     name.className = 'appearance-model-skin-name';
     name.textContent = entry.label;
+    // 紧凑网格里名称单行省略：完整名靠 title 给悬停/读屏。
+    card.title = entry.label;
     card.append(img, name);
     grid.append(card);
   });
@@ -607,6 +609,7 @@ export function applyProviderPreset(presetId) {
   $('#providerKind').value = local ? '1' : '0';
   state.providerKvmemEnabled = preset.id === 'kvmem';
   if ($('#providerKvmemEnabled')) $('#providerKvmemEnabled').checked = state.providerKvmemEnabled;
+  if ($('#providerBasaltEnabled')) $('#providerBasaltEnabled').checked = preset.id === 'basalt';
   $('#providerName').value = preset.name || '';
   $('#providerBaseUrl').value = preset.base_url || '';
   $('#providerFormat').value = preset.request_format || 'openai_chat';
@@ -862,6 +865,7 @@ export function showProviderForm(provider = {}, { isNew = false } = {}) {
   $('#providerKvmemCaptureHint').textContent = '';
   // 只读取已保存的 KVMem 配置，表单中的新配置要先保存。
   void refreshProviderKvmemService();
+  fillProviderBasaltForm(provider);
   $('#providerContextWindow').value = provider.context_window || provider.context_size || '';
   $('#providerMaxOutputTokens').value = provider.max_output_tokens || '';
   $('#providerTemperature').value = provider.temperature ?? '';
@@ -901,6 +905,8 @@ export function showProviderForm(provider = {}, { isNew = false } = {}) {
   updateUnloadModelButton();
   const dialog = $('#providerDialog');
   if (dialog && !dialog.open) dialog.showModal();
+  // 字段区在 showModal 之前刷新过，那时服务行还不可见，监控判定无需轮询；弹窗显示后补启动一次。
+  ensureResourceMonitor();
   $('#providerName').focus();
 }
 
@@ -1011,10 +1017,13 @@ export async function providerKvmemServiceAction(action) {
 export function updateProviderKvmemFields() {
   const local = $('#providerKind')?.value === '1';
   const enabled = $('#providerKvmemEnabled')?.checked;
+  updateProviderBasaltFields();
+  const basaltOn = Boolean(local && $('#providerBasaltEnabled')?.checked);
   const fields = $('#kvmemProviderFields');
   const active = Boolean(local && enabled);
   if (fields) fields.hidden = !active;
   if (active) {
+    ensureResourceMonitor();
     // 勾选即渲染服务行基态：已存卡随后由反显的自动刷新覆盖；新卡没 id，直接提示先保存。
     renderProviderKvmemService({ status: 'unknown' });
   }
@@ -1032,11 +1041,165 @@ export function updateProviderKvmemFields() {
       guide.textContent = KVMEM_FORMAT_GUIDE;
       guide.hidden = false;
     }
+  } else if (basaltOn) {
+    // Basalt 同样固定走 OpenAI 兼容 /v1，隐藏请求格式字段。
+    if (format) format.value = 'llama_cpp';
+    if (formatField) formatField.hidden = true;
+    if (guide) { guide.textContent = BASALT_FORMAT_GUIDE; guide.hidden = false; }
   } else {
     if (formatField) formatField.hidden = false;
     if (format) format.disabled = !state.providerEditing;
     updateProviderFormatGuide();
   }
+}
+
+const BASALT_FORMAT_GUIDE = 'Basalt 固定走 OpenAI 兼容 /v1 接口，无需选择请求格式。在下方填写安装目录和模型文件，即可在对话顶栏启动/停止模型。';
+const BASALT_DEFAULTS = { port: 8080, max_context: 32768, kv: 'int8', vision: 'off' };
+
+// —— Basalt 服务行：与 KVMem 同一套交互，接口走 /basalt/*。
+const providerBasaltServiceState = { busy: false, request: 0 };
+const BASALT_STATUS_LABELS = { stopped: '未启动', starting: '加载中', ready: '运行中', running: '运行中', failed: '启动失败', error: '读取失败', stopping: '停止中', unknown: '未知' };
+
+function providerBasaltServiceTarget() {
+  const id = $('#providerId')?.value.trim();
+  const saved = providerProfiles().find((provider) => provider.id === id);
+  if (saved?.kind !== 'local' || saved.service_manager !== 'basalt'
+      || $('#providerKind')?.value !== '1' || !$('#providerBasaltEnabled')?.checked) return null;
+  return `/api/providers/${encodeURIComponent(id)}/basalt`;
+}
+
+function renderProviderBasaltService(payload) {
+  const dot = $('#providerBasaltServiceDot');
+  if (!dot) return;
+  const status = payload?.status || 'unknown';
+  dot.dataset.status = status;
+  $('#providerBasaltServiceText').textContent = `状态：${BASALT_STATUS_LABELS[status] || '未知'}`;
+  const noTarget = !providerBasaltServiceTarget();
+  const hint = $('#providerBasaltServiceHint');
+  hint.textContent = noTarget ? '先保存供应商，才能在这里启停本机模型。'
+    : (payload?.external ? '该服务不是 Cat Chat 启动的，这里只显示状态，不能停止它。' : (payload?.error || ''));
+  const busy = providerBasaltServiceState.busy;
+  $('#providerBasaltServiceRefresh').disabled = busy;
+  $('#providerBasaltServiceStart').disabled = busy || noTarget || ['ready', 'running', 'starting'].includes(status);
+  $('#providerBasaltServiceStop').disabled = busy || noTarget || Boolean(payload?.external)
+    || ['stopped', 'stopping', 'unknown', 'error'].includes(status);
+}
+
+export async function refreshProviderBasaltService({ quiet = true } = {}) {
+  const request = ++providerBasaltServiceState.request;
+  const target = providerBasaltServiceTarget();
+  if (!target) { renderProviderBasaltService({ status: 'unknown' }); return null; }
+  try {
+    const payload = await api(`${target}/status`);
+    if (request !== providerBasaltServiceState.request) return null;
+    renderProviderBasaltService(payload);
+    return payload;
+  } catch (error) {
+    if (request !== providerBasaltServiceState.request) return null;
+    renderProviderBasaltService({ status: 'error', error: error.message });
+    if (!quiet) toast(`Basalt 状态读取失败：${error.message}`);
+    return null;
+  }
+}
+
+export async function providerBasaltServiceAction(action) {
+  if (providerBasaltServiceState.busy) return;
+  const target = providerBasaltServiceTarget();
+  if (!target) { toast('先保存供应商，再操作本机模型启停'); return; }
+  const current = await refreshProviderBasaltService();
+  if (!current) return;
+  const request = ++providerBasaltServiceState.request;
+  const alive = () => providerBasaltServiceState.busy && request === providerBasaltServiceState.request;
+  providerBasaltServiceState.busy = true;
+  renderProviderBasaltService({ ...current, status: action === 'start' ? 'starting' : 'stopping' });
+  try {
+    await api(`${target}/${action}`, { method: 'POST', body: { confirm: true } });
+    const targetStates = action === 'start' ? ['ready', 'running'] : ['stopped'];
+    const deadline = Date.now() + KVMEM_POLL_LIMITS[action];
+    let final = null;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, KVMEM_POLL_INTERVAL_MS));
+      if (!alive()) return;
+      const payload = await api(`${target}/status`).catch(() => null);
+      if (!alive()) return;
+      if (payload) renderProviderBasaltService(payload);
+      if (payload && (targetStates.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status))) { final = payload; break; }
+    }
+    if (!alive()) return;
+    if (final && targetStates.includes(final.status)) {
+      toast(action === 'start' ? 'Basalt 模型已就绪' : 'Basalt 模型已停止，显存已释放');
+    } else if (final && KVMEM_FAIL_STATES.includes(final.status)) {
+      toast(`Basalt ${action === 'start' ? '启动' : '停止'}未完成：${final.error || '请查看日志'}`);
+    } else {
+      toast(action === 'start' ? 'Basalt 启动仍在进行，可稍后点「刷新」查看状态' : 'Basalt 停止仍未确认，可稍后点「刷新」查看状态');
+    }
+  } catch (error) {
+    toast(`Basalt 操作失败：${error.message}`);
+  } finally {
+    providerBasaltServiceState.busy = false;
+    if (request === providerBasaltServiceState.request) void refreshProviderBasaltService();
+  }
+}
+
+export function updateProviderBasaltFields() {
+  const local = $('#providerKind')?.value === '1';
+  const checkbox = $('#providerBasaltEnabled');
+  // 互斥在各自的勾选事件里处理（见 15-bind-events.js）；这里只按当前勾选状态刷新显示。
+  const active = Boolean(local && checkbox?.checked);
+  const fields = $('#basaltProviderFields');
+  if (fields) fields.hidden = !active;
+  const block = $('#providerBasaltBlock');
+  if (block) block.hidden = !active;
+  const gpuMode = $('#providerBasaltVision')?.value === 'gpu';
+  const gpuWrap = $('#providerBasaltVisionGpuWrap');
+  if (gpuWrap) gpuWrap.hidden = !(active && gpuMode);
+  if (!active) return;
+  if (!$('#providerBasaltPort').value) $('#providerBasaltPort').value = BASALT_DEFAULTS.port;
+  if (!$('#providerBasaltMaxContext').value) $('#providerBasaltMaxContext').value = BASALT_DEFAULTS.max_context;
+  renderProviderBasaltService({ status: 'unknown' });
+  ensureResourceMonitor();
+}
+
+export function syncProviderBasaltPort() {
+  // 推理地址由端口决定，两处保持一致，避免用户改了一边忘了另一边。
+  const port = Number($('#providerBasaltPort')?.value);
+  if (Number.isInteger(port) && port >= 1024 && port <= 65535 && $('#providerBasaltEnabled')?.checked) {
+    $('#providerBaseUrl').value = `http://127.0.0.1:${port}/v1`;
+  }
+}
+
+function fillProviderBasaltForm(provider) {
+  const cfg = (provider.service_manager === 'basalt' && provider.basalt_config) || {};
+  $('#providerBasaltEnabled').checked = provider.service_manager === 'basalt';
+  $('#providerBasaltInstallDir').value = cfg.install_dir || '';
+  $('#providerBasaltModelPath').value = cfg.model || '';
+  $('#providerBasaltPort').value = cfg.port || '';
+  $('#providerBasaltMaxContext').value = cfg.max_context || '';
+  $('#providerBasaltKv').value = cfg.kv || BASALT_DEFAULTS.kv;
+  const vision = String(cfg.vision || 'off');
+  const isGpu = /^\d+$/.test(vision);
+  $('#providerBasaltVision').value = isGpu ? 'gpu' : (['off', 'dynamic'].includes(vision) ? vision : 'off');
+  $('#providerBasaltVisionGpu').value = isGpu ? vision : '';
+  $('#providerBasaltStopComfy').checked = Boolean(cfg.stop_comfyui);
+  $('#providerBasaltExtraArgs').value = cfg.extra_args || '';
+  $('#providerBasaltDetails').open = false;
+  void refreshProviderBasaltService();
+}
+
+function collectProviderBasaltConfig() {
+  const visionMode = $('#providerBasaltVision').value;
+  const gpu = $('#providerBasaltVisionGpu').value.trim();
+  if (visionMode === 'gpu' && !/^\d+$/.test(gpu)) throw new Error('识图选了「指定显卡」，请填写显卡编号（数字）');
+  return {
+    install_dir: $('#providerBasaltInstallDir').value.trim(),
+    model: $('#providerBasaltModelPath').value.trim(),
+    port: Number($('#providerBasaltPort').value) || BASALT_DEFAULTS.port,
+    max_context: Number($('#providerBasaltMaxContext').value) || BASALT_DEFAULTS.max_context,
+    kv: $('#providerBasaltKv').value,
+    vision: visionMode === 'gpu' ? gpu : visionMode,
+    stop_comfyui: $('#providerBasaltStopComfy').checked,
+    extra_args: $('#providerBasaltExtraArgs').value.trim(),
+  };
 }
 
 // 「读取当前运行配置」：把控制程序的 active_config / 默认参数回填进表单。
@@ -1084,10 +1247,11 @@ export async function captureProviderKvmem() {
 // 本机原生选择器：安装目录选文件夹、模型选文件。
 // 对话框弹在跑服务的那台电脑上，所以手机/局域网访问时这颗按钮由 hideLocalPickers() 藏掉，
 // 否则点了只会以为页面卡住。文件对话框不按扩展名过滤（.gguf / .ninfer / .safetensors 都有）。
-export async function pickKvmemPath(targetId, mode) {
+export async function pickKvmemPath(targetId, mode, service = 'KVMem') {
   const input = $('#' + targetId);
   if (!input) return;
-  const button = mode === 'file' ? $('#providerKvmemPickFile') : $('#providerKvmemPickDir');
+  const prefix = service === 'Basalt' ? 'providerBasaltPick' : 'providerKvmemPick';
+  const button = mode === 'file' ? $('#' + prefix + 'File') : $('#' + prefix + 'Dir');
   if (button) button.disabled = true;
   try {
     const result = await api('/api/fs/pick', {
@@ -1095,7 +1259,7 @@ export async function pickKvmemPath(targetId, mode) {
       body: {
         mode: mode === 'file' ? 'file' : 'dir',
         initial: input.value.trim(),
-        title: mode === 'file' ? '选择模型文件' : '选择 KVMem 安装目录',
+        title: mode === 'file' ? '选择模型文件' : `选择 ${service} 安装目录`,
       },
     });
     if (result.cancelled) return;
@@ -1283,6 +1447,8 @@ export function providerFormValue() {
   };
   const imageChoice = $('#providerSupportsImages').value;
   const kvmemEnabled = kind === 'local' && Boolean($('#providerKvmemEnabled')?.checked);
+  const basaltEnabled = kind === 'local' && !kvmemEnabled && Boolean($('#providerBasaltEnabled')?.checked);
+  const basaltConfig = basaltEnabled ? collectProviderBasaltConfig() : undefined;
   // KVMem 启动配置：专用字段（模型路径/后端/GPU/视觉驻留）保存时覆盖 JSON 里的同名键；
   // JSON 其余键（上下文、显存预算等）原样保留。非法 JSON 直接报错，不静默丢弃。
   let kvmemInstallDir;
@@ -1323,15 +1489,17 @@ export function providerFormValue() {
     kind,
     local_backend: kind === 'local' ? $('#providerFormat').value : undefined,
     request_format: $('#providerFormat').value,
-    service_manager: kvmemEnabled ? 'kvmem' : undefined,
+    service_manager: kvmemEnabled ? 'kvmem' : (basaltEnabled ? 'basalt' : ''),
+    basalt_config: basaltConfig,
     service_manager_url: kvmemEnabled ? $('#providerKvmemManagerUrl').value.trim() : undefined,
     kvmem_install_dir: kvmemInstallDir,
     kvmem_launch_config: kvmemLaunchConfig,
-    context_window: numberOrUndefined('#providerContextWindow'),
+    // 由 Basalt 管理时，上下文窗口默认等于它的最大上下文；识图选「自动」时按 Basalt 的识图开关同步。
+    context_window: numberOrUndefined('#providerContextWindow') ?? basaltConfig?.max_context,
     max_output_tokens: numberOrUndefined('#providerMaxOutputTokens'),
     temperature: numberOrUndefined('#providerTemperature'),
     reasoning_effort: $('#providerReasoningEffort').value,
-    supports_images: imageChoice === 'auto' ? null : imageChoice === 'true',
+    supports_images: imageChoice === 'auto' ? (basaltConfig ? basaltConfig.vision !== 'off' : null) : imageChoice === 'true',
     model_overrides: cloneModelOverrides(providerModelOverridesDraft),
     // 单价**不在这里提交**：定价已迁到「用量统计 → 右上角 费用单价」（按 base_url 分组 →
     // 模型），走 POST /api/providers/pricing 单点写入。不带价格键时后端不动旧值
@@ -1651,6 +1819,148 @@ export function populateRuntimeSettings() {
   renderCacheSizes(state.bootstrap || {});
   renderProxySettings();
   renderWorkspaceControl();
+  snapshotRuntimeBaseline();
+}
+
+/* ---------- 运行设置（改版）：默认值高亮 / 阈值刻度 / 未保存计数 ---------- */
+
+// 「插话直达」是即时保存的行为开关，不进「保存参数」也不参与未保存计数。
+const RUNTIME_IMMEDIATE_IDS = new Set(['interjectDirectSend']);
+
+function runtimePanel() {
+  return document.querySelector('[data-settings-panel="runtime"]');
+}
+
+// 当前表单快照：只用于「有没有未保存的修改」；「是否偏离默认值」看 data-rt-default。
+function runtimeValues() {
+  const panel = runtimePanel();
+  const values = {};
+  if (!panel) return values;
+  panel.querySelectorAll('.rt-num input').forEach((input) => {
+    if (!RUNTIME_IMMEDIATE_IDS.has(input.id)) values[input.id] = String(input.value ?? '').trim();
+  });
+  panel.querySelectorAll('input[type="checkbox"]').forEach((el) => {
+    if (!RUNTIME_IMMEDIATE_IDS.has(el.id)) values[el.id] = Boolean(el.checked);
+  });
+  // 单选按「组」记一个键：换一次选项只算一处修改（逐个 radio 记会把一次切换数成两处）。
+  const radioGroups = new Map();
+  panel.querySelectorAll('input[type="radio"]').forEach((el) => {
+    if (!RUNTIME_IMMEDIATE_IDS.has(el.id) && el.checked) radioGroups.set(el.name, el.value);
+  });
+  radioGroups.forEach((value, name) => { values[`radio:${name}`] = value; });
+  panel.querySelectorAll('textarea').forEach((el) => { values[el.id] = el.value; });
+  return values;
+}
+
+let runtimeBaseline = null;
+
+// 回填完（或保存成功后）调用：把「已保存状态」记成基线，未保存计数归零。
+// 必须先 sync（让分段单选 / 滑杆与真实取值对齐）再取快照，否则基线里记的是还没同步的旧状态。
+export function snapshotRuntimeBaseline() {
+  syncRuntimeUi();
+  runtimeBaseline = runtimeValues();
+  syncRuntimeUi();
+}
+
+export function syncRuntimeUi() {
+  const panel = runtimePanel();
+  if (!panel) return;
+
+  // 数值：偏离默认值就高亮，并给出「恢复默认」。
+  panel.querySelectorAll('.rt-num').forEach((wrap) => {
+    const input = wrap.querySelector('input');
+    if (!input) return;
+    const changed = String(input.value ?? '').trim() !== String(wrap.dataset.rtDefault);
+    wrap.classList.toggle('changed', changed);
+    const reset = wrap.querySelector('[data-rt-reset]');
+    if (reset) reset.hidden = !changed;
+  });
+
+  // 滑杆跟随数字框（数字框 → 滑杆方向；反向在 input 事件里先写回数字框）。
+  panel.querySelectorAll('.rt-range').forEach((range) => {
+    const input = document.getElementById(range.dataset.rtRange);
+    if (input && String(range.value) !== String(input.value)) range.value = input.value;
+  });
+
+  // 自动整理：隐藏 select 是唯一取值来源（保存逻辑与守门都读它），分段单选只做镜像。
+  // 反向（用户点单选 → 写回 select）在事件绑定里显式做，避免这里把「恢复默认」刚写好的值又覆盖回去。
+  const modeSelect = panel.querySelector('#autoCompactionMode');
+  if (modeSelect) {
+    panel.querySelectorAll('input[name="autoCompactionModeUi"]').forEach((radio) => {
+      radio.checked = radio.value === modeSelect.value;
+    });
+  }
+
+  // 阈值刻度：提醒线与整理线。
+  const warn = panel.querySelector('#contextWarningPercent');
+  const act = panel.querySelector('#autoCompactionThreshold');
+  const markWarn = panel.querySelector('#rtMarkWarn');
+  const markAct = panel.querySelector('#rtMarkAct');
+  if (warn && markWarn) {
+    markWarn.style.left = `${Math.min(100, Math.max(0, Number(warn.value) || 0))}%`;
+    const legend = panel.querySelector('#rtLegendWarn');
+    if (legend) legend.textContent = `${warn.value || 0}%`;
+  }
+  if (act && markAct) {
+    markAct.style.left = `${Math.min(100, Math.max(0, Number(act.value) || 0))}%`;
+    const legend = panel.querySelector('#rtLegendAct');
+    if (legend) legend.textContent = `${act.value || 0}%`;
+  }
+
+  // 吸底保存条：与基线比对，给出未保存项数。
+  const stateEl = panel.querySelector('#rtDirtyState');
+  const saveBtn = panel.querySelector('#saveRuntime');
+  const resetAll = panel.querySelector('#rtResetAll');
+  if (!stateEl) return;
+  const current = runtimeValues();
+  let dirty = 0;
+  if (runtimeBaseline) {
+    Object.keys(current).forEach((key) => {
+      if (current[key] !== runtimeBaseline[key]) dirty += 1;
+    });
+  }
+  stateEl.innerHTML = dirty
+    ? `已修改 <b>${dirty}</b> 项，保存后立即生效`
+    : '未修改';
+  if (saveBtn) saveBtn.disabled = !dirty;
+  // 「全部恢复默认」不只看未保存改动：已保存成非默认值的字段同样要能一键回默认，
+  // 否则用户改乱了只能先随便改一下才看得到这个按钮。
+  if (resetAll) {
+    // 种子模板是用户自己写的内容，不参与「是否偏离默认」的判定，也不会被恢复默认清掉。
+    const nonDefault = panel.querySelectorAll('.rt-num.changed').length > 0
+      || panel.querySelector('#autoCompactionMode')?.value !== 'auto'
+      || !panel.querySelector('#proxySystem')?.checked
+      || Boolean(panel.querySelector('#imageUploadOriginal')?.checked);
+    resetAll.disabled = !(dirty || nonDefault);
+  }
+}
+
+// 单个字段恢复默认值。
+export function resetRuntimeField(input) {
+  const wrap = input?.closest('.rt-num');
+  if (!wrap) return;
+  input.value = wrap.dataset.rtDefault;
+  syncRuntimeUi();
+}
+
+// 全部恢复默认（不自动保存，仍需点「保存参数」）。
+export function resetRuntimeDefaults() {
+  const panel = runtimePanel();
+  if (!panel) return;
+  panel.querySelectorAll('.rt-num input').forEach((input) => {
+    const wrap = input.closest('.rt-num');
+    if (wrap) input.value = wrap.dataset.rtDefault;
+  });
+  const modeSelect = panel.querySelector('#autoCompactionMode');
+  if (modeSelect) modeSelect.value = 'auto';
+  const system = panel.querySelector('#proxySystem');
+  if (system) system.checked = true;
+  const original = panel.querySelector('#imageUploadOriginal');
+  if (original) original.checked = false;
+  // 种子模板不动：那是用户写的内容，「恢复默认」只回参数，不清正文。
+  renderProxyRows();
+  renderImageCompressRow();
+  syncRuntimeUi();
 }
 
 // ---- Skill 大小上限（设置 → Skills 管理）----
@@ -5126,6 +5436,7 @@ export async function saveRuntimeSettings() {
   }
   renderWorkspaceControl();
   toast('运行参数已保存');
+  snapshotRuntimeBaseline();
 }
 
 export async function saveWorkspaceSettings() {

@@ -3959,17 +3959,44 @@ class ConfigStore:
             }
             service_manager = str(values.get("service_manager") or "").strip().lower()
             service_manager_url = str(values.get("service_manager_url") or "").strip().rstrip("/")
-            if service_manager:
+            if service_manager == "basalt":
+                if kind != "local":
+                    raise ValueError("服务管理器只能用于本地供应商")
+                from naiba.basalt import normalize_config as _basalt_config
+                payload["service_manager"] = "basalt"
+                if "basalt_config" in values:
+                    payload["basalt_config"] = _basalt_config(values.get("basalt_config"))
+                elif existing and isinstance(existing.get("basalt_config"), dict):
+                    payload["basalt_config"] = dict(existing["basalt_config"])
+                else:
+                    payload["basalt_config"] = _basalt_config({})
+                # Basalt 的推理地址由端口决定，保持与配置一致，避免两处各写一个。
+                from naiba.basalt import inference_url as _basalt_url
+                payload["base_url"] = _basalt_url(payload["basalt_config"]["port"])
+                service_manager = ""
+                service_manager_url = ""
+            elif service_manager:
                 if kind != "local" or service_manager != "kvmem":
-                    raise ValueError("服务管理器只能用于本地 KVMem 配置")
+                    raise ValueError("服务管理器只能用于本地 KVMem 或 Basalt 配置")
                 from naiba.kvmem import validate_manager_url
                 service_manager_url = validate_manager_url(service_manager_url)
                 payload["service_manager"] = service_manager
                 payload["service_manager_url"] = service_manager_url
+            elif existing and str(existing.get("service_manager") or "") == "basalt" and "service_manager" not in values:
+                # 编辑旧卡时前端没带管理字段，也不能静默抹掉 Basalt 绑定；显式传空串才是解绑。
+                payload["service_manager"] = "basalt"
+                if isinstance(existing.get("basalt_config"), dict):
+                    payload["basalt_config"] = dict(existing["basalt_config"])
             elif existing and str(existing.get("service_manager") or "") == "kvmem":
                 # 编辑旧卡时前端未带管理字段也不能静默抹掉 KVMem 绑定。
                 payload["service_manager"] = "kvmem"
                 payload["service_manager_url"] = str(existing.get("service_manager_url") or "")
+            if str(payload.get("service_manager") or "") != "basalt":
+                payload.pop("basalt_config", None)
+                if existing:
+                    existing.pop("basalt_config", None)
+                    if str(existing.get("service_manager") or "") == "basalt":
+                        existing.pop("service_manager", None)
             effective_kvmem = str(payload.get("service_manager") or "") == "kvmem"
             if effective_kvmem:
                 # KVMem 启停所需的持久配置（4.1）：安装目录 + 版本化完整启动参数，

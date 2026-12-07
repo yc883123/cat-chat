@@ -2347,63 +2347,189 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 .skill-item p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .skill-item em { color: var(--amber); background: var(--amber-soft); padding: 2px 5px; border-radius: 3px; font-size: 10px; font-style: normal; }
 
-/* ---- Skills 管理页（设置 → Skills 管理）：左列表 + 右详情双栏 ---- */
-.skill-admin-grid { display: grid; grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
-.skill-admin-left { display: grid; gap: 4px; min-width: 0; }
-.skill-admin-search { margin: 0 0 6px; }
-.skill-admin-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 2px 4px; }
-.skill-admin-section-head b { font-size: 13px; }
-.skill-admin-section-head small { color: var(--muted); font-size: 11px; }
-.skill-admin-recycle-head { align-items: center; }
-.skill-admin-list { height: auto; max-height: 300px; overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-.skill-admin-list .skill-item { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; text-align: left; font: inherit; cursor: pointer; padding: 10px 10px; border-bottom: 1px solid var(--line); }
-.skill-admin-list .skill-item:last-child { border-bottom: 0; }
-.skill-admin-list .skill-item:hover { background: var(--surface-2); }
-.skill-admin-list .skill-item.selected { background: var(--accent-soft); }
-.skill-admin-icon { flex: none; width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 15px; }
-.skill-admin-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.skill-admin-name-row b { font-size: 13px; word-break: break-word; }
+/* ---- Skills 管理页（设置 → Skills 管理）：面板头 + 分段标签 + 左列表 / 右详情 ---- */
+.skill-admin-panel-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+.skill-admin-panel-head .settings-panel-head { margin-bottom: 0; min-width: 0; flex: 1; }
+.skill-admin-head-actions { display: flex; gap: 8px; flex: none; }
+.skill-admin-head-actions .primary-button,
+.skill-admin-head-actions .control-button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.skill-admin-head-actions svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 分段标签：三块常驻列表收成一行 */
+.skill-admin-tabs { display: flex; align-items: center; gap: 2px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.skill-admin-tabs > button[data-skill-tab] { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px 10px; border: 0; background: transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.skill-admin-tabs > button[data-skill-tab]:hover { color: var(--text); }
+.skill-admin-tabs > button[data-skill-tab].active { color: var(--text); font-weight: 600; }
+.skill-admin-tabs > button[data-skill-tab].active::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.skill-tab-count { min-width: 20px; padding: 1px 6px; border-radius: var(--r-full); background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.skill-admin-tabs > button[data-skill-tab].active .skill-tab-count { background: var(--accent-soft); color: var(--accent); }
+.skill-admin-tabs-spacer { flex: 1; }
+.skill-admin-tabs .skill-recycle-clear { margin-bottom: 6px; }
+
+/* 工具栏：搜索 + 来源筛选 */
+.skill-admin-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.skill-admin-toolbar[hidden] { display: none; }
+.skill-admin-search { flex: 1 1 240px; min-width: 0; margin: 0; }
+.skill-admin-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.skill-filter-chip { height: 30px; padding: 0 11px; border: 1px solid var(--pill-border, var(--line)); border-radius: var(--r-full); background: var(--pill-bg, var(--surface-2)); color: var(--muted); font-size: 12px; white-space: nowrap; }
+.skill-filter-chip:hover { color: var(--text); }
+.skill-filter-chip.active { border-color: color-mix(in oklab, var(--accent) 44%, var(--line)); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* 主从双栏 */
+/* 列表列按比例封顶（不再固定吃 300–400px）：设置弹窗内容区只有 ~730px，
+   列表列一旦吃满 400px，右侧详情预览只剩 300 出头，整张卡被挤成一条长条。
+   详情是阅读区，必须拿到多数宽度；列表列保底 220px 仍够显示图标 + 名称 + 徽标。 */
+.skill-admin-grid { display: grid; grid-template-columns: minmax(260px, 40%) minmax(0, 1fr); gap: 14px; align-items: start; }
+.skill-admin-list { height: 512px; overflow: auto; padding: 5px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.skill-admin-list > div[hidden] { display: none; }
+.skill-admin-list .skill-item { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; gap: 11px; align-items: center; width: 100%; margin-bottom: 2px; padding: 10px 11px; border: 1px solid transparent; border-bottom: 1px solid color-mix(in oklab, var(--line) 64%, transparent); border-radius: 12px; background: none; text-align: left; font: inherit; color: var(--text); cursor: pointer; transition: background var(--t-fast), border-color var(--t-fast); }
+.skill-admin-list .skill-item:last-child { border-bottom-color: transparent; margin-bottom: 0; }
+.skill-admin-list .skill-item:hover { background: var(--pill-bg, var(--surface-2)); border-color: var(--pill-border, var(--line)); }
+.skill-admin-list .skill-item.selected { background: color-mix(in oklab, var(--accent) 14%, var(--surface)); border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
+.skill-admin-list .skill-admin-row-plain { cursor: default; }
+.skill-admin-icon { flex: none; width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 15px; }
+.skill-admin-main { display: grid; gap: 2px; min-width: 0; }
+.skill-admin-name-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.skill-admin-name-row b { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 引用名可收缩：列表列收窄后长引用名（如 /comfyui-llama-model）不能顶出去把右侧徽标挤掉，
+   超出部分用省略号收尾。 */
+/* 收缩优先级：名称比引用名重要，引用名先让位（flex-shrink 更大），名称尽量完整显示。 */
+.skill-admin-ref { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 11px; color: var(--skill-ref); }
+.skill-admin-desc { display: block; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-admin-path { font-family: var(--font-mono); font-size: 11px; }
+.skill-admin-side { display: grid; justify-items: end; gap: 4px; flex: none; }
+.skill-admin-badges { display: flex; gap: 4px; }
+.skill-admin-meta { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 徽标：来源 / 别名 / 备注 */
+.skill-admin-list .skill-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--r-full); border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.skill-admin-list .skill-tag.builtin { border-color: color-mix(in oklab, var(--success) 36%, var(--line)); background: var(--success-soft); color: var(--success); }
+.skill-admin-list .skill-tag.external { border-color: color-mix(in oklab, var(--warning) 36%, var(--line)); background: var(--warning-soft); color: var(--warning); }
+.skill-admin-list .skill-tag.alias,
+.skill-admin-list .skill-tag.note { border-color: color-mix(in oklab, var(--accent) 34%, var(--line)); background: var(--accent-soft); color: var(--accent); }
 .skill-tag.skill-ref-tag { color: var(--skill-ref); border-color: var(--skill-ref); }
 .skill-tag.alias { color: var(--accent); border-color: var(--accent); }
-.skill-admin-list .skill-item > div { flex: 1; min-width: 0; }
-.skill-admin-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
-.skill-admin-chevron { flex: none; width: 16px; height: 16px; color: var(--muted); }
-.skill-admin-chevron svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* 详情卡芯片/操作/删除拆分按钮 */
-.skill-detail-chips .skill-tag { font-size: 11px; }
-.skill-detail-dup { margin: 8px 0 0; padding: 7px 10px; border-radius: var(--radius); background: var(--amber-soft); color: var(--amber); font-size: 12px; }
+
+/* 空态块 */
+.skill-admin-empty-state { display: grid; justify-items: center; gap: 8px; padding: 52px 20px; color: var(--muted); text-align: center; }
+.skill-admin-empty-state svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.skill-admin-empty-state b { color: var(--text); font-size: 13px; font-weight: 600; }
+.skill-admin-empty-state p { margin: 0; max-width: 34ch; font-size: 12px; line-height: 1.55; }
+.skill-admin-empty-state .control-button { margin-top: 6px; }
+
+/* 详情卡 */
+.skill-admin-detail { display: grid; gap: 14px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px 20px; background: var(--surface); }
+.skill-admin-detail[hidden] { display: none; }
+.skill-admin-empty { place-items: center; min-height: 220px; }
+.skill-admin-empty .hint { margin: 0; text-align: center; }
+.skill-detail-head { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.skill-detail-icon { width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 18px; }
+.skill-detail-title { min-width: 0; }
+.skill-detail-title h4 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.skill-detail-sub { margin-top: 3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.skill-detail-sub code { font-family: var(--font-mono); font-size: 11.5px; color: var(--skill-ref); }
+.skill-detail-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--line-strong); }
+.skill-detail-dot[hidden], .skill-detail-sub span[hidden] { display: none; }
+.skill-detail-close { display: none; }
+.skill-detail-desc b { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.skill-detail-desc p { margin: 6px 0 0; color: var(--text); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.skill-detail-dup { margin: 8px 0 0; padding: 9px 11px; border-radius: 12px; background: var(--amber-soft); color: var(--amber); font-size: 12px; line-height: 1.5; }
+.skill-detail-dup[hidden] { display: none; }
+/* 元信息：两列信息格 */
+/* 信息格按容器宽度自适应：宽时两列，窄到放不下两列时自动收成一列，
+   不再硬撑两列把「目录」这类长路径折成碎行。 */
+.skill-detail-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 0; }
+.skill-detail-kv > div { min-width: 0; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--pill-bg, var(--surface-2)); }
+.skill-detail-kv dt { color: var(--muted); font-size: 11px; }
+.skill-detail-kv dd { margin: 2px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.skill-detail-kv dd.mono { font-family: var(--font-mono); font-size: 11.5px; }
+/* 别名栏 */
+.skill-detail-field { display: grid; gap: 7px; }
+/* 标题行：标签不折行，说明放不下时整块换到下一行，
+   不再出现「标签折成两行 + 说明被挤成三行」的错位。 */
+.skill-detail-field-head,
+.skill-detail-note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; }
+.skill-detail-field-head b,
+.skill-detail-note-head b { white-space: nowrap; }
+.skill-detail-field-head b,
+.skill-detail-note-head b { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.skill-detail-field-head small,
+.skill-detail-note-head small { color: var(--muted); font-size: 11px; }
+.skill-detail-field-row { display: flex; gap: 8px; align-items: center; }
+.skill-detail-field-row input { flex: 1; min-width: 0; }
+.skill-detail-field-row .control-button[hidden],
+.skill-detail-note .control-button[hidden] { display: none; }
+/* 备注 */
+.skill-detail-note { display: grid; gap: 7px; }
+.skill-detail-note textarea { width: 100%; min-height: 86px; margin: 0; resize: vertical; }
+.skill-detail-note-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.skill-detail-note-foot small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.skill-detail-note-foot small.is-error { color: var(--red); }
+/* 操作行：常规靠左，危险操作推到右侧 */
+.skill-detail-actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
+.skill-detail-actions-row .control-button { display: inline-flex; align-items: center; gap: 6px; }
+.skill-detail-actions-row .control-button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.skill-detail-danger { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.skill-detail-ref-hint { margin: 0; }
+/* 删除拆分按钮与菜单 */
 .skill-delete-split { position: relative; display: inline-flex; }
 .skill-delete-split .danger-button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.skill-delete-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255, 255, 255, .18); padding: 0 6px; }
+.skill-delete-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid color-mix(in oklab, var(--danger) 28%, transparent); padding: 0 7px; }
 .skill-delete-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
-.skill-delete-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 190px; padding: 4px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-3); }
-.skill-delete-menu button { display: block; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 12px; color: var(--text); cursor: pointer; text-align: left; }
+.skill-delete-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 30; min-width: 210px; padding: 5px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow-3); }
+.skill-delete-menu[hidden] { display: none; }
+.skill-delete-menu button { display: block; width: 100%; border: 0; background: none; padding: 8px 10px; border-radius: 10px; font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; text-align: left; }
 .skill-delete-menu button:hover { background: var(--surface-2); }
 .skill-delete-menu button.danger { color: var(--red); }
-.skill-detail-note.is-error-hint { color: var(--red); }
-.skill-admin-detail { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; background: var(--surface); }
-.skill-detail-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.skill-detail-name-row b { font-size: 15px; }
-.skill-detail-title-wrap { display: block; }
-.skill-detail-title-wrap input { width: 100%; }
-.skill-detail-title-wrap .hint { margin: 3px 0 0; }
-.skill-detail-actions { display: flex; gap: 8px; margin-top: 8px; }
-.skill-detail-meta { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
-.skill-detail-desc b { font-size: 13px; }
-.skill-detail-desc p { margin: 6px 0 8px; color: var(--text); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-.skill-detail-chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.skill-detail-chips .chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); }
-.skill-detail-actions-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.skill-detail-note-head { display: flex; align-items: baseline; justify-content: space-between; }
-.skill-detail-note-head small { color: var(--muted); font-size: 11px; }
-.skill-detail-note { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--surface-2); }
-.skill-detail-note textarea { width: 100%; margin-top: 6px; background: var(--surface); }
-.skill-detail-note .form-actions { justify-content: flex-end; margin-top: 6px; }
-.skill-detail-md-chip { cursor: pointer; font: inherit; font-size: 11px; }
-.skill-detail-md-chip:hover { color: var(--accent); border-color: var(--accent); }
+.skill-delete-menu button small { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; }
+
+/* 大小上限：单行紧凑卡 */
+.skill-limit-card { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
+.skill-limit-text { display: grid; gap: 2px; min-width: 0; flex: 1 1 260px; }
+.skill-limit-text b { font-size: 13.5px; font-weight: 600; }
+.skill-limit-text span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.skill-limit-ctl { display: flex; align-items: center; gap: 8px; flex: none; }
+.skill-limit-ctl input { width: 96px; }
+.skill-limit-unit { color: var(--muted); font-size: 12px; }
+.skill-limit-result { flex-basis: 100%; margin: 0; }
+.skill-limit-result:empty { display: none; }
+.settings-dialog .skill-limit-card { border-radius: var(--set-r-card, var(--r-lg)); }
+.settings-dialog .skill-limit-ctl input { height: var(--set-ctl-h, 36px); border-radius: var(--set-r-ctl, 12px); }
+
+/* 手机窄屏：详情卡改成底部抽屉 */
+.skill-admin-scrim { position: fixed; inset: 0; z-index: 35; background: rgba(10, 12, 24, .42); }
+.skill-admin-scrim[hidden] { display: none; }
+/* 抽屉必须是不透明底：全局玻璃规则把 .settings-dialog .skill-admin-detail 设成半透明，
+   窄屏下会透出底层列表、文字叠在一起。这里按主题给实底，并盖掉玻璃层阴影。 */
+.settings-dialog .skill-admin-detail.is-sheet-open {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow-3);
+}
+html[data-theme="dark"] .settings-dialog .skill-admin-detail.is-sheet-open {
+  background: var(--surface);
+}
+/* 861–980px 这段窗口：设置弹窗内容区只剩 570–680px，两栏会把详情压到 340–400px。
+   这里改成上下排（列表限高 + 详情占满宽度）；860px 以下仍走底部抽屉（JS 按同一断点判抽屉）。 */
+@media (min-width: 861px) and (max-width: 980px) {
+  .skill-admin-grid { grid-template-columns: minmax(0, 1fr); }
+  .skill-admin-list { height: auto; max-height: 260px; }
+}
 @media (max-width: 860px) {
+  .skill-admin-panel-head { flex-direction: column; }
   .skill-admin-grid { grid-template-columns: 1fr; }
-  .skill-admin-detail { order: -1; }
+  .skill-admin-list { height: auto; max-height: 60dvh; }
+  .skill-admin-detail { position: fixed; inset: auto 0 0 0; z-index: 40; max-height: 86dvh; overflow: auto; border-radius: 20px 20px 0 0; box-shadow: var(--shadow-3); transform: translateY(105%); transition: transform 200ms cubic-bezier(.4, 0, .2, 1); }
+  .skill-admin-detail.is-sheet-open { transform: none; }
+  .skill-admin-empty { position: static; transform: none; box-shadow: none; min-height: 0; }
+  .skill-detail-close { display: grid; }
+  .skill-detail-kv { grid-template-columns: 1fr; }
+  .skill-admin-list .skill-item { grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 10px 9px; }
+  .skill-admin-list .skill-admin-row-plain { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .skill-admin-icon { width: 34px; height: 34px; border-radius: 10px; font-size: 14px; }
+  .skill-admin-name-row { flex-wrap: wrap; row-gap: 1px; }
+  .skill-admin-name-row b { white-space: normal; }
+  .skill-admin-side { grid-column: 2; justify-items: start; display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+  .skill-admin-row-plain .skill-admin-side { grid-column: auto; }
 }
 .settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); height: calc(100% - 65px); }
 .settings-nav { background: var(--surface-2); padding: 12px 10px 16px; border-right: 1px solid var(--line); overflow: auto; }
@@ -3160,7 +3286,6 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 /* 输入框尾注（label 内 input/textarea/select 之后的小字）：统一与控件间距 6px。
    兄弟选择器避免误伤 checkbox-text 等「文字块内」的 hint。 */
 .settings-card label input ~ .hint, .settings-card label textarea ~ .hint, .settings-card label select ~ .hint { display: block; margin: 6px 0 0; }
-#installedSkillList { height: auto; max-height: 280px; overflow: auto; }
 .skill-list .skill-item .desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .field-grid .field-wide { grid-column: 1 / -1; }
@@ -11869,6 +11994,12 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) .message-card code {
   border-radius: 12px;
   padding: 8px 10px;
 }
+/* 新空态块：不吃玻璃卡片底，保持列表容器内的一层 */
+.settings-dialog .skill-admin-empty-state {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .settings-dialog .skill-detail-note {
   padding: 0;
   border: 0;
@@ -12531,3 +12662,338 @@ html:is([data-chat-bg="on"],[data-model-skin="on"]) .crew-page .crew-avs-more {
   background: color-mix(in oklab, var(--surface) 62%, transparent);
   border-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   外观页重排（2026-12-07）：7 张卡合并成 3 张 + 顶部实时预览窗
+   ───────────────────────────────────────────────────────────────────────
+   · 预览窗与「消息卡片不透明度」小预览复用同一组全局变量（--model-skin-image /
+     --chat-bg-image / --chat-bg-opacity / --msg-card-opacity / --msg-font-*），
+     所以下面任何一项改动都即时反映，**不需要额外的 JS 刷新**。
+   · 图层沿用 .model-skin-layer / .chat-bg-surface（与对话区同一套取景渲染）。
+   · 模型皮肤保持网格平铺，只收紧密度并强化选中态（当前皮肤一眼可见）。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.settings-dialog .appearance-live {
+  position: relative;
+  overflow: hidden;
+  margin: 0 0 16px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--glass-card-border);
+  border-radius: var(--set-r-card);
+  background:
+    radial-gradient(circle at 18% 24%, color-mix(in oklab, var(--accent) 34%, transparent), transparent 56%),
+    radial-gradient(circle at 82% 76%, color-mix(in oklab, var(--brand-500, var(--accent)) 26%, transparent), transparent 58%),
+    linear-gradient(135deg var(--in-oklab),
+      color-mix(in oklab, var(--accent) 20%, var(--surface-2)) 0%,
+      color-mix(in oklab, var(--surface) 78%, var(--bg)) 100%);
+}
+.settings-dialog .appearance-live > .model-skin-layer,
+.settings-dialog .appearance-live > .chat-bg-surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.settings-dialog .appearance-live > .model-skin-layer {
+  display: none;
+  background-image: var(--model-skin-image, none);
+  background-size: cover;
+  background-position: 50% 34%;
+}
+.settings-dialog .appearance-live > .chat-bg-surface {
+  display: none;
+  background-image: var(--chat-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--chat-bg-opacity, 0.35);
+}
+html[data-model-skin="on"] .settings-dialog .appearance-live > .model-skin-layer { display: block; }
+html[data-chat-bg="on"]:not([data-model-skin="on"]) .settings-dialog .appearance-live > .chat-bg-surface { display: block; }
+
+.settings-dialog .appearance-live-inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+}
+.settings-dialog .appearance-live-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.settings-dialog .appearance-live-bar i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--muted) 46%, transparent);
+}
+.settings-dialog .appearance-live-bar span {
+  margin-left: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+.settings-dialog .appearance-live-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-dialog .appearance-live-bubble {
+  max-width: 82%;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, .6);
+  color: var(--text);
+  font-size: var(--msg-font-size, 15px);
+  font-family: var(--msg-font-family, inherit);
+  line-height: 1.5;
+  -webkit-backdrop-filter: blur(12px) saturate(1.36);
+  backdrop-filter: blur(12px) saturate(1.36);
+  transition: background-color var(--t-fast);
+}
+.settings-dialog .appearance-live-bubble.is-user {
+  align-self: flex-end;
+  border-radius: 14px 14px 4px 14px;
+  border-color: color-mix(in oklab, var(--violet-line) 74%, rgba(255, 255, 255, .56));
+  background: color-mix(in oklab, var(--user-bubble) var(--msg-card-opacity, 50%), transparent);
+}
+.settings-dialog .appearance-live-bubble.is-ai {
+  align-self: flex-start;
+  display: grid;
+  gap: 2px;
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--surface) var(--msg-card-opacity, 50%), transparent);
+  box-shadow: 0 4px 14px rgba(18, 22, 44, .08);
+}
+.settings-dialog .appearance-live-bubble.is-ai b { font-size: 12px; }
+.settings-dialog .appearance-live-bubble.is-ai span { color: var(--muted); font-size: .86em; }
+html[data-theme="dark"] .settings-dialog .appearance-live-bubble { border-color: rgba(255, 255, 255, .14); }
+html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
+  border-color: color-mix(in oklab, var(--violet-line) 56%, rgba(255, 255, 255, .14));
+}
+.settings-dialog .appearance-live-composer {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  background: var(--pill-bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 卡内小标题：合并后每张卡里有 2-4 组设置，靠它分节（替代原先的「一卡一组」）。 */
+.settings-dialog .appearance-card > .appearance-skin-group-label:first-of-type { margin-top: 0; }
+
+/* 模型皮肤：密度收紧（5 列、缩略图 16/10、名称单行省略），选中态加粗描边 + 勾标。 */
+.settings-dialog .appearance-model-skin-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+  max-height: 372px;
+}
+.settings-dialog .appearance-model-skin-card {
+  border-radius: 12px;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast);
+}
+.settings-dialog .appearance-model-skin-card:hover { transform: translateY(-1px); }
+.settings-dialog .appearance-model-skin-card .appearance-model-skin-thumb { aspect-ratio: 16 / 10; }
+.settings-dialog .appearance-model-skin-card .appearance-model-skin-name {
+  padding: 5px 7px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-dialog .appearance-model-skin-card.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), 0 6px 16px var(--set-glow);
+}
+.settings-dialog .appearance-model-skin-card.is-active::after {
+  content: "✓";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+@media (max-width: 900px) {
+  .settings-dialog .appearance-model-skin-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .settings-dialog .appearance-model-skin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: none; }
+}
+
+/* ── 运行设置（data-settings-panel="runtime"）改版 ──────────────────────────────
+   版式：顶部锚点条 → 分组卡片 → 吸底保存条；每个字段一行（标题 + 一句结论 +
+   可展开的详细说明 + 右侧控件）。数值控件带单位与「默认 N / 恢复默认」，
+   偏离默认值时高亮（.changed）。配色全部走既有变量，深色主题自动跟随。 */
+.settings-dialog .rt-anchors {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 -26px 16px;
+  padding: 10px 26px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklab, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+}
+.settings-dialog .rt-anchors button {
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  transition: color var(--t-fast), border-color var(--t-fast);
+}
+.settings-dialog .rt-anchors button:hover { color: var(--text); border-color: var(--line-strong); }
+.settings-dialog .rt-card { scroll-margin-top: 78px; }
+
+/* 阈值刻度：提醒线与整理线画在同一条 0–100% 上 */
+.settings-dialog .rt-meter { margin: 0 0 6px; padding: 12px 14px 10px; border-radius: var(--set-r-ctl); background: var(--surface-inset); }
+.settings-dialog .rt-meter-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: linear-gradient(90deg, var(--success-soft, #DCF4F0) 0 55%, var(--warning-soft, #FCF0E0) 55% 80%, var(--danger-soft, #FCE8E7) 80%);
+}
+.settings-dialog .rt-meter-mark { position: absolute; top: -4px; width: 2px; height: 16px; margin-left: -1px; border-radius: 2px; background: var(--text); transition: left var(--t-fast); }
+.settings-dialog .rt-meter-mark.warn { background: var(--warning, #E8930C); }
+.settings-dialog .rt-meter-mark.act { background: var(--accent); }
+.settings-dialog .rt-meter-legend { display: flex; justify-content: space-between; gap: 8px; margin-top: 9px; color: var(--muted); font-size: 11.5px; }
+.settings-dialog .rt-meter-legend b { color: var(--text); font-weight: 600; }
+
+/* 字段行 */
+.settings-dialog .rt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  gap: 4px 20px;
+  align-items: start;
+  padding: 12px 0;
+  border-top: 1px dashed var(--line);
+}
+.settings-dialog .rt-row:first-of-type { border-top: 0; padding-top: 4px; }
+.settings-dialog .rt-row[hidden] { display: none; }
+.settings-dialog .rt-row-wide { grid-template-columns: minmax(0, 1fr); }
+.settings-dialog .rt-lbl { min-width: 0; }
+.settings-dialog .rt-lbl > label,
+.settings-dialog .rt-title { display: block; color: var(--text); font-size: 13.5px; font-weight: 600; }
+.settings-dialog .rt-sub { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.settings-dialog .rt-ctl { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* 详细说明：默认收起，不占屏 */
+.settings-dialog .rt-why { margin-top: 4px; }
+.settings-dialog .rt-why > summary { display: inline-flex; align-items: center; gap: 5px; list-style: none; cursor: pointer; color: var(--muted); font-size: 11.5px; }
+.settings-dialog .rt-why > summary::-webkit-details-marker { display: none; }
+.settings-dialog .rt-why > summary::before { content: "?"; display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--line-strong); border-radius: var(--r-full); font-size: 11px; line-height: 1; }
+.settings-dialog .rt-why[open] > summary { color: var(--text); }
+.settings-dialog .rt-why > p { margin: 6px 0 0; padding: 9px 11px; border-radius: var(--set-r-ctl); background: var(--surface-inset); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.settings-dialog .rt-why > p b { color: var(--text); }
+
+/* 数值控件：数字框 + 单位 + 默认值 / 恢复默认 */
+.settings-dialog .rt-num { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.settings-dialog .rt-box {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--set-ctl-h);
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--set-r-ctl);
+  background: var(--surface);
+  transition: border-color var(--t-fast), box-shadow var(--t-fast), background var(--t-fast);
+}
+.settings-dialog .rt-box:focus-within { border-color: var(--accent); outline: 3px solid var(--set-ring); }
+.settings-dialog .rt-box input { flex: 1 1 auto; min-width: 0; width: 100%; height: auto; padding: 0; border: 0; background: transparent; font-variant-numeric: tabular-nums; }
+.settings-dialog .rt-box input:focus { outline: none; }
+.settings-dialog .rt-unit { flex: none; color: var(--muted); font-size: 12px; }
+.settings-dialog .rt-num.changed .rt-box { border-color: var(--accent); background: var(--accent-soft); }
+.settings-dialog .rt-def { flex: none; display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.settings-dialog .rt-chip { padding: 1px 8px; border: 1px solid var(--line); border-radius: var(--r-full); }
+.settings-dialog .rt-reset { padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 11.5px; }
+.settings-dialog .rt-reset:hover { text-decoration: underline; }
+.settings-dialog .rt-reset[hidden] { display: none; }
+.settings-dialog .rt-range { width: 100%; margin: 0; accent-color: var(--accent); }
+
+/* 三选一卡片（自动整理模式 / 代理模式）：原生 radio 只做状态载体，键盘仍可到达 */
+.settings-dialog .rt-hidden-select { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.settings-dialog .rt-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.settings-dialog .rt-opt { position: relative; display: block; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--set-r-ctl); background: var(--surface); cursor: pointer; transition: border-color var(--t-fast), background var(--t-fast); }
+.settings-dialog .rt-opt:hover { border-color: var(--line-strong); }
+.settings-dialog .rt-opt input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; }
+.settings-dialog .rt-opt b { display: block; font-size: 13px; font-weight: 600; color: var(--text); }
+.settings-dialog .rt-opt small { display: block; margin-top: 2px; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.settings-dialog .rt-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.settings-dialog .rt-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* 开关行（沿用 .checkbox-field 的胶囊开关） */
+.settings-dialog .rt-switch { padding: 12px 0; border-top: 1px dashed var(--line); }
+.settings-dialog .rt-switch:first-of-type { border-top: 0; padding-top: 2px; }
+.settings-dialog .rt-switch .checkbox-text { gap: 2px; }
+.settings-dialog .rt-switch .rt-sub { margin-top: 0; }
+
+/* 文本域 / 单行文本 */
+.settings-dialog .rt-textarea { display: block; }
+.settings-dialog .rt-textarea textarea { width: 100%; min-height: 92px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--set-r-ctl); background: var(--surface); resize: vertical; }
+.settings-dialog .rt-text { display: grid; gap: 6px; margin-top: 10px; }
+.settings-dialog .rt-text input { width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--set-r-ctl); background: var(--surface); }
+.settings-dialog .rt-hint { margin: 8px 0 0; }
+.settings-dialog .rt-card .image-cache-row:first-of-type { margin-top: 12px; }
+
+/* 吸底保存条 */
+.settings-dialog .rt-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px -26px -34px;
+  padding: 12px 26px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+}
+.settings-dialog .rt-state { color: var(--muted); font-size: 12.5px; }
+.settings-dialog .rt-state b { color: var(--accent); font-weight: 600; }
+.settings-dialog .rt-fill { flex: 1 1 auto; }
+.settings-dialog .rt-savebar button[disabled] { opacity: .5; cursor: default; box-shadow: none; }
+
+@media (max-width: 760px) {
+  .settings-dialog .rt-anchors { margin: 0 -16px 14px; padding: 9px 16px; flex-wrap: nowrap; overflow-x: auto; }
+  .settings-dialog .rt-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-dialog .rt-seg { grid-template-columns: minmax(0, 1fr); }
+  .settings-dialog .rt-savebar { margin: 14px -16px -34px; padding: 10px 16px; flex-wrap: wrap; row-gap: 8px; }
+  .settings-dialog .rt-savebar .rt-state { flex: 1 1 100%; }
+  .settings-dialog .rt-savebar .rt-fill { display: none; }
+  .settings-dialog .rt-savebar button { flex: 1 1 0; justify-content: center; }
+}
+
+/* RAM / VRAM 占用条：KVMem 与 Basalt 的顶栏气泡、设置页启停行共用 */
+.res-meter { display: flex; gap: 14px; align-items: flex-end; margin: 8px 0 2px; }
+.res-meter .res-item { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+.res-meter .res-item b { color: var(--text); font-weight: 600; margin-left: 3px; }
+.res-meter .res-item small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.res-meter progress { display: block; width: 100%; height: 3px; margin-top: 3px; accent-color: var(--accent); }
+.res-meter progress.hot { accent-color: var(--warning); }
+.res-meter .res-na { opacity: .55; }
+.kvmem-popover .res-meter { margin: 8px 0 4px; }
+.kvmem-service-row + .res-meter { margin: 2px 0 4px; }

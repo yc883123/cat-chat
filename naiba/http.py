@@ -332,6 +332,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/provider-presets":
             # 供应商预设表（「只填 API Key」的接入模板）：设置弹层与首启引导共用同一份。
             self._json(self.app.api_provider_presets())
+        elif path.startswith("/api/providers/") and path.endswith("/basalt/status"):
+            provider_id = path[len("/api/providers/"):-len("/basalt/status")].strip("/")
+            self._json(*self.app.api_basalt_status(provider_id))
         elif path.startswith("/api/providers/") and path.endswith("/kvmem/status"):
             provider_id = path[len("/api/providers/"):-len("/kvmem/status")].strip("/")
             self._json(*self.app.api_kvmem_status(provider_id))
@@ -1467,6 +1470,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._json(self.app.api_upsert_model_profile(body))
             except Exception as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        elif path.startswith("/api/providers/") and path.endswith("/basalt/start"):
+            provider_id = path[len("/api/providers/"):-len("/basalt/start")].strip("/")
+            self._json(*self.app.api_basalt_start(provider_id, body))
+        elif path.startswith("/api/providers/") and path.endswith("/basalt/stop"):
+            provider_id = path[len("/api/providers/"):-len("/basalt/stop")].strip("/")
+            self._json(*self.app.api_basalt_stop(provider_id, body))
         elif path.startswith("/api/providers/") and path.endswith("/kvmem/start"):
             provider_id = path[len("/api/providers/"):-len("/kvmem/start")].strip("/")
             self._json(*self.app.api_kvmem_start(provider_id, body))

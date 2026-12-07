@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.2.1-beta
-  RELEASE_TAG: v5.2.1-beta
+  RELEASE_VERSION: 5.3.0-beta
+  RELEASE_TAG: v5.3.0-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.2.1-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.3.0-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.2.1-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.3.0-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.2.1 Beta release
+      - name: Publish 5.3.0 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.2.1 Beta
+          name: Cat Chat 5.3.0 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,11 +251,12 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.2.1 Beta：协作对话漏唤醒、占位坑位与上下文重复校准修复
+            Cat Chat 5.3.0 Beta：Basalt 本地推理管理、资源占用显示与运行设置页改版
 
-            - 修复协作对话里偶发的任务永久停在「进行中」：成员的工作线程「判定没活可干」与「注销登记」此前不在同一个临界区，窗口期内的唤醒会被跳过、随后线程退出，这位成员再也没人唤醒。现在注销与选段在同一把锁内完成，并在读取协作对话时为「有进行中的根任务却没有工作线程」补一次兜底唤醒。
-            - 修复成员在群发任务里还没轮到的占位段占住调度坑位：另一条直接指派给他的任务，此刻也能开始，不再被同一轮扫描跳过。已知：真实模型的一次抽样里，空闲成员的直发任务仍等到前一条结束才开始，疑似队头票检查另有挡路，尚未定位，不在本版修复范围。
-            - 修复单轮上下文保护在未整理时重复校准：未整理时把已校准的占用再喂回一次，「真实输入 − 估算」的偏差会被叠加两遍，导致占用与预测虚高、越界判得比实际更早。现在只有整理真正落地才重算，每个校准基准只投影一次。
-            - 测试与发布流程：团队协作测试的等待上限提到 30 秒，CI 失败注解附带失败行之后的堆栈，不影响运行行为。
+            - 新增 Basalt 本地推理服务管理：在「设置 → API 供应商」里给本地供应商勾选「由 Basalt 管理」，填写 Basalt 安装目录和 .basalt 模型文件后，可在对话顶栏的 Basalt 药丸里刷新、启动、停止；服务只绑定 127.0.0.1，并与 KVMem 管理互斥，同一个供应商只能选其一。
+            - Basalt 启动参数可在设置里直接填：服务端口、最大上下文（默认 32768）、KV 精度、识图（关闭 / 动态借主显卡 / 指定显卡）。可选「启动前自动让 ComfyUI 释放显存」，只让 ComfyUI 卸载模型，不会结束它的进程。附加启动参数会拒绝 --host 等会改变监听地址的选项。
+            - KVMem 与 Basalt 的控制气泡、设置页启停行新增 RAM / VRAM 占用条，占用达到 85% 变橙，数据与工作台资源监控同源；只在气泡或设置页可见时才轮询，不占后台。
+            - 修复本地服务管理器（KVMem / Basalt）未启动时，读取模型列表会弹出「无连接」错误的问题。
+            - 运行设置页改版：按「上下文与整理、图片编码记忆、插话与思考回放」等分卡片排版，每项带默认值与「恢复默认」。同时把说明小圆标字号提到 11px 以满足样式守门，并让图片编码记忆的页面测试适配新结构。
 
-            Cat Chat 5.2.1 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.3.0 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

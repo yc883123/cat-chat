@@ -118,6 +118,10 @@ OBSERVE_NETWORK_SENDS_OPTION = "observe_network_sends"
 BEFORE_REQUEST_SEND_OPTION = "before_request_send"
 
 
+class ModelServiceUnreachable(RuntimeError):
+    """模型列表接口连不上（连接被拒/超时）。托管的本地服务未启动时属于预期状态，不是配置错误。"""
+
+
 class RequestSendRejected(RuntimeError):
     """The server-side send gate refused to dispatch a model request."""
 
@@ -1162,7 +1166,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
             )
             raise RuntimeError(f"模型列表返回 HTTP {exc.code}: {detail}") from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"无法连接模型列表接口 {endpoint}：{exc.reason}") from exc
+            raise ModelServiceUnreachable(f"无法连接模型列表接口 {endpoint}：{exc.reason}") from exc
         except OSError as exc:
             raise RuntimeError(f"模型列表接口 {endpoint} 的连接被本机或远端中止：{exc}") from exc
 

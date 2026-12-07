@@ -290,6 +290,23 @@ PROVIDER_PRESETS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "basalt",
+        "kind": "local",
+        "name": "本机 Basalt",
+        "abbr": "BA",
+        "base_url": "http://127.0.0.1:8080/v1",
+        "request_format": "llama_cpp",
+        "model": "",
+        "key_required": False,
+        "key_url": "",
+        "service_manager": "basalt",
+        "hint": (
+            "本机 Basalt（免 Key）：① 保存后在供应商设置里填写 Basalt 安装目录和 .basalt 模型文件；"
+            "② 启动/停止都在对话顶栏，Cat Chat 会直接拉起 Basalt，不需要另开控制台；"
+            "③ 推理 API 默认 http://127.0.0.1:8080/v1，端口在设置里改。"
+        ),
+    },
+    {
         "id": "unsloth",
         "kind": "local",
         "name": "本机 Unsloth",

@@ -9,7 +9,7 @@ import { authenticate, enableLanAccess, initialize } from "./05-bootstrap.js";
 import { switchPermissionMode } from "./06-tasks-plans.js";
 import { bindKvmemControls, checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
-import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, captureProviderKvmem, hideLocalPickers, pickKvmemPath, providerKvmemServiceAction, refreshProviderKvmemService, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderKvmemFields, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
+import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, captureProviderKvmem, hideLocalPickers, pickKvmemPath, providerKvmemServiceAction, refreshProviderKvmemService, providerBasaltServiceAction, refreshProviderBasaltService, syncProviderBasaltPort, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderKvmemFields, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
 import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
 import { commitSkillSelection, hideSkillPopup, insertSkillRefAtCursor, moveSkillPopupSelection, popupState, positionSkillPopup, renderInputMirror, resizeTextarea, setSkillPopupSelection, skillList, syncComposerMirrorScroll, toggleComposerExpanded, updateSkillPopup } from "./13-skill-refs.js";
@@ -2436,6 +2436,23 @@ export function bindEvents() {
   hideLocalPickers();
   // 设置页服务启停（勾选「由 KVMem 管理」后出现在区块顶部）。
   $('#providerKvmemServiceRefresh')?.addEventListener('click', () => void refreshProviderKvmemService({ quiet: false }));
+  // Basalt：勾选与 KVMem 互斥，启停行、路径选择、端口联动 API 地址。
+  $('#providerBasaltEnabled')?.addEventListener('change', () => {
+    if ($('#providerBasaltEnabled').checked && $('#providerKvmemEnabled')?.checked) {
+      $('#providerKvmemEnabled').checked = false;
+      state.providerKvmemEnabled = false;
+    }
+    updateProviderKvmemFields();
+    if ($('#providerBasaltEnabled').checked) syncProviderBasaltPort();
+  });
+  $('#providerKvmemEnabled')?.addEventListener('change', () => { if ($('#providerKvmemEnabled').checked && $('#providerBasaltEnabled')) $('#providerBasaltEnabled').checked = false; updateProviderKvmemFields(); });
+  $('#providerBasaltVision')?.addEventListener('change', () => updateProviderKvmemFields());
+  $('#providerBasaltPort')?.addEventListener('input', () => syncProviderBasaltPort());
+  $('#providerBasaltPickDir')?.addEventListener('click', () => void pickKvmemPath('providerBasaltInstallDir', 'dir', 'Basalt'));
+  $('#providerBasaltPickFile')?.addEventListener('click', () => void pickKvmemPath('providerBasaltModelPath', 'file', 'Basalt'));
+  $('#providerBasaltServiceRefresh')?.addEventListener('click', () => void refreshProviderBasaltService({ quiet: false }));
+  $('#providerBasaltServiceStart')?.addEventListener('click', () => void providerBasaltServiceAction('start'));
+  $('#providerBasaltServiceStop')?.addEventListener('click', () => void providerBasaltServiceAction('stop'));
   $('#providerKvmemServiceStart')?.addEventListener('click', () => void providerKvmemServiceAction('start'));
   $('#providerKvmemServiceStop')?.addEventListener('click', () => void providerKvmemServiceAction('stop'));
   $('#toggleProviderKey').addEventListener('click', toggleProviderKey);
@@ -2528,6 +2545,38 @@ export function bindEvents() {
     }
   });
   $('#saveRuntime').addEventListener('click', saveRuntimeSettings);
+  // 运行设置面板统一走面板级委托：字段高亮 / 阈值刻度 / 未保存计数共用 syncRuntimeUi，
+  // 分组锚点、单字段「恢复默认」与「全部恢复默认」按 data-* 分派。
+  const runtimePanel = document.querySelector('[data-settings-panel="runtime"]');
+  runtimePanel?.addEventListener('input', (event) => {
+    const range = event.target.closest('.rt-range');
+    if (range) {
+      const input = document.getElementById(range.dataset.rtRange);
+      if (input) input.value = range.value;
+    }
+    if (event.target.closest('.rt-box, .rt-range, textarea')) syncRuntimeUi();
+  });
+  runtimePanel?.addEventListener('change', (event) => {
+    // 自动整理分段单选 → 写回隐藏 select（保存仍只读 select）。
+    if (event.target.name === 'autoCompactionModeUi') {
+      const modeSelect = document.querySelector('#autoCompactionMode');
+      if (modeSelect) modeSelect.value = event.target.value;
+    }
+    if (event.target.closest('.rt-opt, .rt-switch, textarea')) syncRuntimeUi();
+  });
+  runtimePanel?.addEventListener('click', (event) => {
+    const jump = event.target.closest('[data-rt-jump]');
+    if (jump) {
+      document.getElementById(jump.dataset.rtJump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const reset = event.target.closest('[data-rt-reset]');
+    if (reset) {
+      resetRuntimeField(reset.closest('.rt-num')?.querySelector('input'));
+      return;
+    }
+    if (event.target.closest('#rtResetAll')) resetRuntimeDefaults();
+  });
   document.querySelectorAll('input[name="proxyMode"]').forEach((radio) => {
     radio.addEventListener('change', renderProxyRows);
   });
@@ -2671,6 +2720,33 @@ export function bindEvents() {
   $('#skillAdminSearch')?.addEventListener('input', (event) => {
     adminSkillState.query = event.target.value;
     renderInstalledSkills(lastInstalledSkills);
+  });
+  // 分组标签（已安装 / 已隐藏 / 回收目录）
+  $('#skillAdminTabs')?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-skill-tab]');
+    if (button) switchSkillAdminTab(button.dataset.skillTab);
+  });
+  // 来源筛选芯片（全部 / 内置 / 自装 / 外部 / 有备注）
+  $('#skillAdminFilters')?.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-skill-filter]');
+    if (!chip) return;
+    adminSkillState.filter = chip.dataset.skillFilter;
+    $$('#skillAdminFilters [data-skill-filter]').forEach((c) => c.classList.toggle('active', c === chip));
+    renderInstalledSkills(lastInstalledSkills);
+  });
+  $('#rescanSkills')?.addEventListener('click', () => {
+    const btn = $('#rescanSkills');
+    if (btn) btn.disabled = true;
+    loadInstalledSkills(true).finally(() => { if (btn) btn.disabled = false; });
+  });
+  // 手机窄屏详情抽屉：关闭按钮 + 遮罩点击 + Esc
+  $('#skillDetailClose')?.addEventListener('click', () => adminSetSheet(false));
+  $('#skillAdminScrim')?.addEventListener('click', () => adminSetSheet(false));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('#skillDetailCard')?.classList.contains('is-sheet-open')) {
+      event.preventDefault();
+      adminSetSheet(false);
+    }
   });
   $('#skillDetailSaveAlias')?.addEventListener('click', saveSkillAlias);
   $('#skillDetailCancelAlias')?.addEventListener('click', resetSkillAliasEditor);
@@ -2947,16 +3023,26 @@ async function unhideFlowHide(skill) {
 export let lastInstalledSkills = [];
 let lastHiddenSkills = [];
 let pendingSkillDelete = null;
-// Skills 管理页状态：搜索词 + 当前选中详情卡的 skill id（运行时状态，不落库）。
-const adminSkillState = { query: '', selectedId: '' };
+// Skills 管理页状态（运行时，不落库）：搜索词 + 来源筛选 + 当前分组 + 选中详情卡的 skill id。
+const adminSkillState = { query: '', filter: 'all', tab: 'installed', selectedId: '' };
 
 export function isSkillBuiltin(skill) {
   return skill.source === 'builtin';
 }
 
-// 管理页搜索口径：name + alias + ref + note（+ description，与弹窗同一套）。
+// 来源展示口径：builtin=内置 / external=外部 / 其余（managed）= 自装。
+const SKILL_SOURCE_LABEL = { builtin: '内置', external: '外部', managed: '自装' };
+function adminSourceLabel(skill) {
+  return SKILL_SOURCE_LABEL[skill?.source] || SKILL_SOURCE_LABEL.managed;
+}
+
+// 管理页搜索口径：name + alias + ref + note + description（与快速引用弹窗同一套 skillMatchesQuery）。
 function adminSkillMatches(skill) {
-  return skillMatchesQuery(skill, adminSkillState.query);
+  if (!skillMatchesQuery(skill, adminSkillState.query)) return false;
+  const filter = adminSkillState.filter;
+  if (filter === 'all') return true;
+  if (filter === 'note') return Boolean(skill.note);
+  return (skill.source || 'managed') === filter;
 }
 
 // 详情卡当前对象（含已隐藏列表的查找：内置 Skill 隐藏后仍可查看/取消隐藏）。
@@ -2965,6 +3051,45 @@ function adminSelectedSkill() {
   return lastInstalledSkills.find((s) => s.id === adminSkillState.selectedId)
     || (lastHiddenSkills || []).find((s) => s.id === adminSkillState.selectedId)
     || null;
+}
+
+// 首字母图标（列表行与详情抬头共用）。
+function adminSkillInitial(skill) {
+  return (skillDisplayName(skill) || '?').trim().charAt(0).toUpperCase() || '?';
+}
+
+function adminEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+// 空态块（图标 + 标题 + 说明 + 可选操作）。
+function adminEmptyState(iconPath, title, detail, action) {
+  const box = adminEl('div', 'skill-admin-empty-state');
+  box.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPath}"></path></svg>`;
+  box.append(adminEl('b', '', title));
+  if (detail) box.append(adminEl('p', '', detail));
+  if (action) {
+    const btn = adminEl('button', 'control-button', action.label);
+    btn.type = 'button';
+    btn.addEventListener('click', action.onClick);
+    box.append(btn);
+  }
+  return box;
+}
+
+// 手机窄屏：详情卡做成底部抽屉（点行打开，Esc / 点遮罩 / 点关闭收起）。
+function adminIsNarrow() {
+  return window.matchMedia?.('(max-width: 860px)').matches === true;
+}
+
+function adminSetSheet(open) {
+  const card = $('#skillDetailCard');
+  const scrim = $('#skillAdminScrim');
+  if (card) card.classList.toggle('is-sheet-open', open);
+  if (scrim) scrim.hidden = !open;
 }
 
 export function renderInstalledSkills(skills) {
@@ -2978,147 +3103,196 @@ export function renderInstalledSkills(skills) {
     renderAgentSkillPicker();
   }
   const list = $('#installedSkillList');
+  if (!list) return;
   list.innerHTML = '';
   const visible = lastInstalledSkills.filter(adminSkillMatches);
-  $('#installedSkillCount').textContent = String(lastInstalledSkills.length);
-  // 计数徽标显示「过滤后/总数」，与设计稿 8/8 口径一致。
-  if (adminSkillState.query) $('#installedSkillCount').textContent = `${visible.length}/${lastInstalledSkills.length}`;
+  const filtered = Boolean(adminSkillState.query.trim()) || adminSkillState.filter !== 'all';
+  const count = $('#installedSkillCount');
+  // 计数徽标：过滤时显示「命中/总数」，否则显示总数。
+  if (count) count.textContent = filtered ? `${visible.length}/${lastInstalledSkills.length}` : String(lastInstalledSkills.length);
   if (!visible.length) {
-    list.innerHTML = `<div class="connection-item"><small>${lastInstalledSkills.length ? '没有匹配的 Skill' : '未加载任何 Skill'}</small></div>`;
+    list.append(adminEmptyState(
+      'M12 3.5 20 8v8l-8 4.5L4 16V8z M12 12 20 8 M12 12v8.5 M12 12 4 8',
+      lastInstalledSkills.length ? '没有匹配的技能' : '还没有安装任何技能',
+      lastInstalledSkills.length ? '换个关键词，或把筛选切回「全部」。' : '点右上角「导入 Skill」，上传含 SKILL.md 的文件夹、.zip 或单个 .md。',
+      lastInstalledSkills.length ? { label: '清除搜索与筛选', onClick: adminResetFilters } : null,
+    ));
     // 过滤把选中项滤没了：清掉选中，让详情卡回退到空态提示。
-    if (adminSkillState.selectedId && !lastInstalledSkills.some((s) => s.id === adminSkillState.selectedId)) {
+    if (adminSkillState.selectedId && !visible.some((s) => s.id === adminSkillState.selectedId)) {
       adminSkillState.selectedId = '';
     }
     renderSkillAdminDetail();
     return;
   }
-  // 详情卡常驻（设计稿右侧始终有选中项）：没有选中或选中项已不在已安装列表时选第一个。
+  // 详情卡常驻（右侧始终有选中项）：没有选中或选中项已不在可见列表时选第一个。
   if (!adminSkillState.selectedId || !visible.some((s) => s.id === adminSkillState.selectedId)) {
     adminSkillState.selectedId = visible[0].id;
   }
   visible.forEach((skill) => {
-    const item = document.createElement('button');
+    const item = adminEl('button', 'skill-item connection-item skill-admin-row');
     item.type = 'button';
-    item.className = 'skill-item connection-item skill-admin-row';
     item.dataset.skillAdminId = skill.id;
     if (skill.id === adminSkillState.selectedId) item.classList.add('selected');
-    const icon = document.createElement('span');
-    icon.className = 'skill-admin-icon';
-    icon.textContent = (skillDisplayName(skill) || '?').trim().charAt(0).toUpperCase() || '?';
-    const info = document.createElement('div');
-    const nameRow = document.createElement('div');
-    nameRow.className = 'skill-admin-name-row';
-    const b = document.createElement('b');
-    b.textContent = skillDisplayName(skill);
+    item.append(adminEl('span', 'skill-admin-icon', adminSkillInitial(skill)));
+
+    const main = adminEl('span', 'skill-admin-main');
+    const nameRow = adminEl('span', 'skill-admin-name-row');
+    const b = adminEl('b', '', skillDisplayName(skill));
     if (skill.alias) b.title = `本名：${skill.name}`;
-    nameRow.append(b);
-    const refTag = document.createElement('span');
-    refTag.className = 'skill-tag skill-ref-tag';
-    refTag.textContent = `/${skill.ref || skill.name}`;
-    nameRow.append(refTag);
-    const sourceTag = document.createElement('span');
-    sourceTag.className = 'skill-tag';
-    if (skill.source === 'builtin') { sourceTag.textContent = '内置'; sourceTag.classList.add('builtin'); }
-    else if (skill.source === 'external') sourceTag.textContent = '外部';
-    else sourceTag.textContent = '已安装';
-    nameRow.append(sourceTag);
-    if (skill.alias) {
-      const aliasTag = document.createElement('span');
-      aliasTag.className = 'skill-tag alias';
-      aliasTag.textContent = '别名';
-      nameRow.append(aliasTag);
-    }
-    if (skill.note) {
-      const noteTag = document.createElement('span');
-      noteTag.className = 'skill-tag alias';
-      noteTag.textContent = '备注';
-      nameRow.append(noteTag);
-    }
-    const meta = document.createElement('small');
-    meta.className = 'desc skill-admin-meta';
-    const parts = [`脚本 ${skill.script_count || 0} 个`, `约 ${(skill.char_count || 0) || 0} 字符`];
-    meta.textContent = parts.join(' · ');
-    if (skill.note) meta.title = `备注：${skill.note}`;
-    info.append(nameRow, meta);
-    const chev = document.createElement('span');
-    chev.className = 'skill-admin-chevron';
-    chev.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>';
-    item.append(icon, info, chev);
+    nameRow.append(b, adminEl('span', 'skill-admin-ref', `/${skill.ref || skill.name}`));
+    main.append(nameRow);
+    // 第二行给一句技能说明（单行截断），不再是「脚本 0 个 · 约 N 字符」。
+    const desc = adminEl('span', 'skill-admin-desc', skill.description || '未提供描述');
+    if (skill.note) desc.title = `备注：${skill.note}`;
+    main.append(desc);
+
+    // 右侧：来源 / 别名 / 备注小徽标 + 规模。
+    const side = adminEl('span', 'skill-admin-side');
+    const badges = adminEl('span', 'skill-admin-badges');
+    const sourceTag = adminEl('span', `skill-tag ${skill.source || 'managed'}`, adminSourceLabel(skill));
+    badges.append(sourceTag);
+    if (skill.alias && skill.alias !== skill.name) badges.append(adminEl('span', 'skill-tag alias', '别名'));
+    if (skill.note) badges.append(adminEl('span', 'skill-tag note', '备注'));
+    side.append(badges);
+    const chars = Number(skill.char_count || 0);
+    side.append(adminEl('span', 'skill-admin-meta', `脚本 ${skill.script_count || 0} · ${chars >= 1000 ? `${(chars / 1000).toFixed(1)}k` : chars} 字`));
+
+    item.append(main, side);
     item.addEventListener('click', () => {
       adminSkillState.selectedId = skill.id;
       renderInstalledSkills(lastInstalledSkills);
+      if (adminIsNarrow()) adminSetSheet(true);
     });
     list.append(item);
   });
   renderSkillAdminDetail();
 }
 
-// 多目录提供提示条文案（duplicate_dirs 非空时详情卡顶部展示）。
+// 清除搜索与来源筛选（空态里的「清除搜索与筛选」按钮）。
+export function adminResetFilters() {
+  adminSkillState.query = '';
+  adminSkillState.filter = 'all';
+  const input = $('#skillAdminSearch');
+  if (input) input.value = '';
+  $$('#skillAdminFilters [data-skill-filter]').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.skillFilter === 'all');
+  });
+  renderInstalledSkills(lastInstalledSkills);
+}
+
+// 切换分组标签：已安装 / 已隐藏 / 回收目录。工具栏（搜索+筛选）只在「已安装」出现，
+// 「清空回收目录」只在回收目录有内容时出现。
+export function switchSkillAdminTab(tab) {
+  if (!['installed', 'hidden', 'recycle'].includes(tab)) return;
+  adminSkillState.tab = tab;
+  adminSetSheet(false);
+  $$('#skillAdminTabs [data-skill-tab]').forEach((button) => {
+    const on = button.dataset.skillTab === tab;
+    button.classList.toggle('active', on);
+    button.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const toolbar = $('#skillAdminToolbar');
+  if (toolbar) toolbar.hidden = tab !== 'installed';
+  const clear = $('#clearSkillRecycle');
+  if (clear) clear.hidden = !(tab === 'recycle' && (lastRecycledSkills || []).length);
+  const installed = $('#installedSkillList');
+  const hidden = $('#hiddenSkillList');
+  const recycle = $('#recycledSkillList');
+  if (installed) installed.hidden = tab !== 'installed';
+  if (hidden) hidden.hidden = tab !== 'hidden';
+  if (recycle) recycle.hidden = tab !== 'recycle';
+  // 非「已安装」分组没有详情对象可编辑：收起详情卡，给出该分组的操作提示。
+  if (tab !== 'installed') {
+    adminSkillState.selectedId = '';
+  } else if (!adminSelectedSkill()) {
+    adminSkillState.selectedId = lastInstalledSkills[0]?.id || '';
+  }
+  renderSkillAdminDetail();
+  if (tab === 'installed') renderInstalledSkills(lastInstalledSkills);
+}
+
+// 多目录提供提示条文案（duplicate_dirs 非空时详情卡说明下方展示）。
 function adminDupNotice(skill) {
   const dirs = Array.isArray(skill?.duplicate_dirs) ? skill.duplicate_dirs : [];
   if (dirs.length <= 1) return '';
-  return `同一 Skill 在 ${dirs.length} 个目录各有一份：\n${dirs.join('\n')}`;
+  return `同一技能在 ${dirs.length} 个目录各有一份，删除时会按 ID 一起处理。`;
 }
 
-// ---- 详情卡：别名编辑 + 备注 + 操作行（打开目录 / 编辑 SKILL.md / 隐藏 / 两级删除）----
+// ---- 详情卡：抬头（图标 + 标题 + 引用 + 来源）+ 说明 + 信息格 + 别名 + 备注 + 操作行 ----
 
 export function renderSkillAdminDetail() {
   const card = $('#skillDetailCard');
+  const empty = $('#skillDetailEmpty');
   if (!card) return;
   const skill = adminSelectedSkill();
   card.hidden = !skill;
-  $('#skillDetailEmpty').hidden = Boolean(skill);
-  if (!skill) return;
-  $('#skillDetailName').value = skillDisplayName(skill);
-  $('#skillDetailName').disabled = false;
-  $('#skillDetailOrig').textContent = skill.alias ? `原名 ${skill.name} · /${skill.ref || skill.name}` : `/${skill.ref || skill.name}`;
+  if (empty) {
+    empty.hidden = Boolean(skill);
+    // 非「已安装」分组：空态提示改成该分组的操作说明。
+    const hint = empty.querySelector('.hint');
+    if (hint) {
+      hint.textContent = adminSkillState.tab === 'hidden'
+        ? '已隐藏的技能可以直接「取消隐藏」，恢复后回到「已安装」。'
+        : adminSkillState.tab === 'recycle'
+          ? '回收目录里的技能可以「恢复」到托管目录并重新启用；清空后将永久删除。'
+          : '点击左侧列表中的技能查看详情、设置别名与备注。';
+    }
+  }
+  if (!skill) { adminSetSheet(false); return; }
+
+  // 抬头：图标 + 标题 + 引用 + 来源（+ 本名，仅在设了别名时出现）。
+  $('#skillDetailIcon').textContent = adminSkillInitial(skill);
+  $('#skillDetailTitle').textContent = skillDisplayName(skill);
+  $('#skillDetailRef').textContent = `/${skill.ref || skill.name}`;
+  $('#skillDetailSource').textContent = adminSourceLabel(skill);
+  const hasAlias = Boolean(skill.alias) && skill.alias !== skill.name;
+  $('#skillDetailOrig').hidden = !hasAlias;
+  $('#skillDetailOrigDot').hidden = !hasAlias;
+  $('#skillDetailOrig').textContent = `本名 ${skill.name}`;
+
+  // 说明 + 多目录提示
+  $('#skillDetailDesc').textContent = skill.description || '未提供描述';
+  const dup = adminDupNotice(skill);
+  const dupBar = $('#skillDetailDup');
+  dupBar.hidden = !dup;
+  dupBar.textContent = dup;
+  dupBar.title = Array.isArray(skill.duplicate_dirs) ? skill.duplicate_dirs.join('\n') : '';
+
+  // 元信息：两列信息格（脚本 / 正文规模 / 来源 / 目录），不再是混排芯片。
+  const kv = $('#skillDetailKv');
+  kv.innerHTML = '';
+  const addKv = (label, value, mono = false, title = '') => {
+    const cell = adminEl('div', '');
+    cell.append(adminEl('dt', '', label));
+    const dd = adminEl('dd', mono ? 'mono' : '', value);
+    if (title) dd.title = title;
+    cell.append(dd);
+    kv.append(cell);
+  };
+  addKv('脚本', `${skill.script_count || 0} 个`);
+  addKv('正文规模', `约 ${(skill.char_count || 0) || 0} 字符`);
+  addKv('来源', adminSourceLabel(skill) + (skill.requires_mcp ? ' · 需 MCP' : ''), false,
+    skill.requires_mcp ? `声明依赖 MCP 服务：${(skill.mcp_servers || []).join('、') || '未列明'}` : '');
+  addKv('目录', skill.root || skill.path || '-', true);
+
+  // 别名：改动后才出现「保存 / 取消」。
+  const aliasInput = $('#skillDetailName');
+  aliasInput.value = skillDisplayName(skill);
+  aliasInput.disabled = false;
   $('#skillDetailSaveAlias').hidden = true;
   $('#skillDetailCancelAlias').hidden = true;
-  const aliasInput = $('#skillDetailName');
   aliasInput.oninput = () => {
     const changed = aliasInput.value.trim() !== (skill.alias || '');
     $('#skillDetailSaveAlias').hidden = !changed;
     $('#skillDetailCancelAlias').hidden = !changed;
   };
-  $('#skillDetailDesc').textContent = skill.description || '未提供描述';
-  const dup = adminDupNotice(skill);
-  const dupBar = $('#skillDetailDup');
-  dupBar.hidden = !dup;
-  dupBar.textContent = `多目录提供：${dup.split('\n')[0]}`;
-  dupBar.title = dup;
-  // meta 芯片
-  const chips = $('#skillDetailChips');
-  chips.innerHTML = '';
-  const addChip = (text, title = '') => {
-    const chip = document.createElement('span');
-    chip.className = 'skill-tag';
-    chip.textContent = text;
-    if (title) chip.title = title;
-    chips.append(chip);
-  };
-  addChip(`/${skill.ref || skill.name}`);
-  addChip(`脚本 ${skill.script_count || 0} 个`);
-  addChip(`约 ${(skill.char_count || 0) || 0} 字符`);
-  if (skill.requires_mcp) addChip('需 MCP', `声明依赖 MCP 服务：${(skill.mcp_servers || []).join('、') || '未列明'}`);
-  // SKILL.md：芯片形态的查看入口（桌面原生打开；浏览器走 /api/file 预览）。
-  const mdChip = document.createElement('button');
-  mdChip.type = 'button';
-  mdChip.className = 'skill-tag skill-detail-md-chip';
-  mdChip.textContent = 'SKILL.md';
-  mdChip.title = '查看 SKILL.md 原文';
-  mdChip.addEventListener('click', () => {
-    const mdPath = skill.path || '';
-    if (!mdPath) return;
-    // 桌面壳：原生打开（/api/file 对内置/外部目录的 SKILL.md 会 403，它只服务工作区与 data 目录）。
-    if (isPywebview()) void callDesktopFileAction({ method: 'naibaOpenFile', args: [mdPath], failure: '无法打开文件' });
-    else window.open(`/api/file?path=${encodeURIComponent(mdPath)}`, '_blank');
-  });
-  chips.append(mdChip);
+
   // 备注
   const noteArea = $('#skillDetailNote');
   noteArea.value = skill.note || '';
   const counter = $('#skillDetailNoteCount');
   counter.textContent = `${noteArea.value.length} / 500`;
+  counter.classList.remove('is-error');
   $('#skillDetailSaveNote').hidden = true;
   noteArea.oninput = () => {
     const len = noteArea.value.length;
@@ -3126,28 +3300,43 @@ export function renderSkillAdminDetail() {
     counter.classList.toggle('is-error', len > 500);
     $('#skillDetailSaveNote').hidden = noteArea.value === (skill.note || '');
   };
-  // 操作行
-  $('#skillDetailActions').innerHTML = '';
+
+  // 操作行：常规操作靠左，隐藏与删除用分隔线推到右侧。
   const actions = $('#skillDetailActions');
-  const mkBtn = (cls, text, title, onclick) => {
+  actions.innerHTML = '';
+  const mkBtn = (cls, text, title, onclick, icon = '') => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = cls;
-    btn.textContent = text;
+    if (icon) btn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icon}"></path></svg>`;
+    btn.append(document.createTextNode(text));
     if (title) btn.title = title;
     btn.addEventListener('click', onclick);
-    actions.append(btn);
     return btn;
   };
-  mkBtn('control-button', '打开目录', '在资源管理器中打开 Skill 目录', () => {
-    const root = skill.root || skill.path || '';
-    if (!root) return;
-    if (isPywebview()) void callDesktopFileAction({ method: 'naibaOpenFolder', args: [root], failure: '无法打开文件夹' });
-    else void navigator.clipboard?.writeText(root).then(() => toast('已复制目录路径'));
-  });
-  mkBtn('control-button', '编辑 SKILL.md', '挂载文件工具，让模型在本会话中修改该 Skill 文件', () => startSkillEdit(skill));
-  mkBtn('control-button', '隐藏', '从列表隐藏（可在「已隐藏 Skill」中恢复）', () => unhideFlowHide(skill));
-  // 两级删除：主按钮 + 下拉（设计稿 split-button）。
+  actions.append(
+    mkBtn('control-button', '打开目录', '在资源管理器中打开 Skill 目录', () => {
+      const root = skill.root || skill.path || '';
+      if (!root) return;
+      if (isPywebview()) void callDesktopFileAction({ method: 'naibaOpenFolder', args: [root], failure: '无法打开文件夹' });
+      else void navigator.clipboard?.writeText(root).then(() => toast('已复制目录路径'));
+    }, 'M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z'),
+    // SKILL.md 归到「打开」类操作：桌面原生打开；浏览器走 /api/file 预览。
+    mkBtn('control-button', '查看 SKILL.md', '查看 SKILL.md 原文', () => {
+      const mdPath = skill.path || '';
+      if (!mdPath) return;
+      // 桌面壳：原生打开（/api/file 对内置/外部目录的 SKILL.md 会 403，它只服务工作区与 data 目录）。
+      if (isPywebview()) void callDesktopFileAction({ method: 'naibaOpenFile', args: [mdPath], failure: '无法打开文件' });
+      else window.open(`/api/file?path=${encodeURIComponent(mdPath)}`, '_blank');
+    }, 'M6 3.5h8l4 4V20a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 6 20V4a.5.5 0 0 1 .5-.5z M14 3.5V8h4'),
+    mkBtn('control-button', '编辑 SKILL.md', '挂载文件工具，让模型在本会话中修改该 Skill 文件', () => startSkillEdit(skill),
+      'M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z M13.5 6.5l3 3'),
+  );
+  const dangerZone = adminEl('span', 'skill-detail-danger');
+  dangerZone.append(
+    mkBtn('control-button', '隐藏', '从列表隐藏（可在「已隐藏」中恢复）', () => unhideFlowHide(skill)),
+  );
+  // 两级删除：主按钮 + 下拉（split-button）。
   const delWrap = document.createElement('span');
   delWrap.className = 'skill-delete-split';
   const delMain = document.createElement('button');
@@ -3159,30 +3348,32 @@ export function renderSkillAdminDetail() {
   delMore.type = 'button';
   delMore.className = 'danger-button skill-delete-more';
   delMore.title = '更多删除方式';
+  delMore.setAttribute('aria-label', '更多删除方式');
   delMore.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>';
   const delMenu = document.createElement('span');
   delMenu.className = 'skill-delete-menu';
   delMenu.hidden = true;
-  const mkMenuItem = (text, mode, warning) => {
+  const mkMenuItem = (text, sub, mode, warning) => {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'skill-delete-menu-item';
-    item.textContent = text;
+    item.append(document.createTextNode(text));
+    if (sub) item.append(adminEl('small', '', sub));
     item.addEventListener('click', () => { delMenu.hidden = true; openInstalledSkillDelete(skill, mode); });
     if (warning) item.classList.add('danger');
     return item;
   };
   delMenu.append(
-    mkMenuItem('移到回收目录（可恢复）', 'recycle'),
-    mkMenuItem('彻底删除（不可恢复）', 'permanent', true),
+    mkMenuItem('移到回收目录', '可恢复', 'recycle'),
+    mkMenuItem('彻底删除', '直接删文件，不可恢复', 'permanent', true),
   );
   delMore.addEventListener('click', (event) => {
     event.stopPropagation();
     delMenu.hidden = !delMenu.hidden;
   });
-  document.addEventListener('click', () => { delMenu.hidden = true; }, { once: true });
   delWrap.append(delMain, delMore, delMenu);
-  actions.append(delWrap);
+  dangerZone.append(delWrap);
+  actions.append(dangerZone);
 }
 
 export function openInstalledSkillDelete(skill) {
@@ -3269,34 +3460,40 @@ export async function clearSkillRecycle() {
   }
 }
 
+let lastRecycledSkills = [];
+
 export function renderRecycledSkills(recycledSkills) {
   const list = $('#recycledSkillList');
   if (!list) return;
   const items = Array.isArray(recycledSkills) ? recycledSkills : [];
+  lastRecycledSkills = items;
   const count = $('#recycledSkillCount');
   if (count) count.textContent = String(items.length);
+  const clear = $('#clearSkillRecycle');
+  if (clear) clear.hidden = !(adminSkillState.tab === 'recycle' && items.length);
   list.innerHTML = '';
   if (!items.length) {
-    list.innerHTML = '<small class="hint">回收目录为空</small>';
+    list.append(adminEmptyState(
+      'M4 7h16 M9 7V5h6v2 M6 7l1 13h10l1-13',
+      '回收目录为空',
+      '删除技能时选择「移到回收目录」，文件会留在这里等待恢复。',
+    ));
     return;
   }
   items.forEach((skill) => {
-    const item = document.createElement('div');
-    item.className = 'skill-item connection-item';
-    const info = document.createElement('div');
-    const name = document.createElement('b');
-    name.textContent = skill.name;
-    const path = document.createElement('small');
-    path.className = 'desc';
-    path.textContent = skill.path || '';
-    info.append(name, path);
-    const restore = document.createElement('button');
-    restore.className = 'skill-delete';
+    const item = adminEl('div', 'skill-item connection-item skill-admin-row skill-admin-row-plain');
+    item.append(adminEl('span', 'skill-admin-icon', (skill.name || '?').trim().charAt(0).toUpperCase() || '?'));
+    const main = adminEl('span', 'skill-admin-main');
+    const nameRow = adminEl('span', 'skill-admin-name-row');
+    nameRow.append(adminEl('b', '', skill.name));
+    main.append(nameRow, adminEl('span', 'skill-admin-desc skill-admin-path', skill.path || ''));
+    const side = adminEl('span', 'skill-admin-side');
+    const restore = adminEl('button', 'control-button', '恢复');
     restore.type = 'button';
-    restore.textContent = '恢复';
     restore.title = '恢复到托管 Skill 目录并重新启用';
     restore.addEventListener('click', () => restoreRecycledSkill(skill));
-    item.append(info, restore);
+    side.append(restore);
+    item.append(main, side);
     list.append(item);
   });
 }
@@ -3325,37 +3522,30 @@ export function renderHiddenSkills(hiddenSkills) {
   if (count) count.textContent = String(items.length);
   list.innerHTML = '';
   if (!items.length) {
-    list.innerHTML = '<small class="hint">无已隐藏的 Skill</small>';
+    list.append(adminEmptyState(
+      'M3 3l18 18 M10.6 6.2A9.8 9.8 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.8 M6.3 8.3A17 17 0 0 0 2 12s3.6 6 10 6a9.6 9.6 0 0 0 4-.85',
+      '没有已隐藏的技能',
+      '在详情里点「隐藏」后，技能会从列表消失并出现在这里，可随时恢复。',
+    ));
     return;
   }
   items.forEach((skill) => {
-    const item = document.createElement('div');
-    item.className = 'skill-item connection-item skill-admin-row';
-    const info = document.createElement('div');
-    const nameRow = document.createElement('div');
-    nameRow.className = 'skill-admin-name-row';
-    const b = document.createElement('b');
-    b.textContent = skillDisplayName(skill);
-    nameRow.append(b);
-    const refTag = document.createElement('span');
-    refTag.className = 'skill-tag skill-ref-tag';
-    refTag.textContent = `/${skill.ref || skill.name}`;
-    nameRow.append(refTag);
-    const hiddenTag = document.createElement('span');
-    hiddenTag.className = 'skill-tag';
-    hiddenTag.textContent = '已隐藏';
-    nameRow.append(hiddenTag);
-    const small = document.createElement('small');
-    small.className = 'desc skill-admin-meta';
-    small.textContent = skill.description || skill.path || '';
-    info.append(nameRow, small);
-    const unhide = document.createElement('button');
-    unhide.className = 'skill-delete';
+    const item = adminEl('div', 'skill-item connection-item skill-admin-row skill-admin-row-plain');
+    item.append(adminEl('span', 'skill-admin-icon', adminSkillInitial(skill)));
+    const main = adminEl('span', 'skill-admin-main');
+    const nameRow = adminEl('span', 'skill-admin-name-row');
+    nameRow.append(
+      adminEl('b', '', skillDisplayName(skill)),
+      adminEl('span', 'skill-admin-ref', `/${skill.ref || skill.name}`),
+    );
+    main.append(nameRow, adminEl('span', 'skill-admin-desc', skill.description || skill.path || ''));
+    const side = adminEl('span', 'skill-admin-side');
+    const unhide = adminEl('button', 'control-button', '取消隐藏');
     unhide.type = 'button';
     unhide.title = '取消隐藏，恢复为可用的 Skill';
-    unhide.textContent = '取消隐藏';
     unhide.addEventListener('click', () => unhideSkill(skill.id));
-    item.append(info, unhide);
+    side.append(unhide);
+    item.append(main, side);
     list.append(item);
   });
 }

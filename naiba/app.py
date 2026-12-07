@@ -47,7 +47,7 @@ from naiba.core.usage_stats import cost_for, tokens_from_summary
 from naiba.jobs import JobRegistry
 from naiba.kvmem import KVMemError, KVMemClient, last_start_path, read_last_run, write_last_run
 from naiba.llm.provider_presets import apply_preset_values, provider_preset_key_url, provider_presets_payload
-from naiba.llm.runtime import ModelRuntime
+from naiba.llm.runtime import ModelRuntime, ModelServiceUnreachable
 from naiba.mcp import MCPRegistry
 from naiba.paths import PathContext, default_path_context
 from naiba.core.contracts import (
@@ -310,6 +310,9 @@ class NaibaChatApp:
         # KVMem 后台控制程序管理对象与按控制地址隔离的操作锁（组合根持有）。
         from naiba.kvmem import ConsoleLauncher
         self.kvmem_launcher = ConsoleLauncher()
+        from naiba.basalt import BasaltManager
+        self.basalt = BasaltManager()
+        self._basalt_op_lock = threading.RLock()
         self._kvmem_locks: dict[str, threading.RLock] = {}
         self._kvmem_locks_guard = threading.Lock()
         # Super-agent P0 只装配独立任务域和假 Worker；不接管现有 Chat/Job/Studio 流程。
@@ -1720,6 +1723,70 @@ class NaibaChatApp:
         """
         return self.config.upsert_provider(apply_preset_values(body))
 
+    def _basalt_provider(self, provider_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        provider_id = str(provider_id or "").strip()
+        if not provider_id:
+            raise ValueError("provider_id 不能为空")
+        profile = self.config.profile(f"local:{provider_id}")
+        if str(profile.get("service_manager") or "").lower() != "basalt":
+            raise ValueError("该供应商不是 Basalt 管理配置")
+        config = profile.get("basalt_config")
+        if not isinstance(config, dict):
+            raise ValueError("Basalt 配置缺失，请在设置里填写安装目录和模型文件")
+        return profile, config
+
+    def api_basalt_status(self, provider_id: str) -> tuple[dict[str, Any], int]:
+        try:
+            profile, config = self._basalt_provider(provider_id)
+            status = self.basalt.status(config)
+            status["provider_id"] = str(profile.get("id") or provider_id)
+            return status, HTTPStatus.OK
+        except Exception as exc:  # noqa: BLE001 - 只返回脱敏文本
+            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+
+    def api_basalt_start(self, provider_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        if body.get("confirm") is not True:
+            return {"error": "启动 Basalt 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.basalt import BasaltError
+        try:
+            profile, config = self._basalt_provider(provider_id)
+            with self._basalt_op_lock:
+                freed = ""
+                if config.get("stop_comfyui", False):
+                    # 只让 ComfyUI 卸载模型释放显存，不杀它的进程；失败不阻止启动，只在提示里说明。
+                    try:
+                        _result, code = self.comfyui.api_free_models()
+                        freed = "已让 ComfyUI 释放显存；" if int(code) < 400 else ""
+                    except Exception:  # noqa: BLE001
+                        freed = ""
+                log_path = Path(self.paths.data_dir) / "basalt" / "logs" / f"basalt-{config.get('port', 8080)}.log"
+                result = self.basalt.start(config, log_path=log_path)
+            result["message"] = f"{freed}{result.get('message', '')}"
+            return result, HTTPStatus.OK
+        except (BasaltError, ValueError) as exc:
+            return {"ok": False, "status": "failed", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "status": "failed", "error": f"启动 Basalt 失败：{exc}"}, HTTPStatus.BAD_REQUEST
+
+    def api_basalt_stop(self, provider_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        if body.get("confirm") is not True:
+            return {"error": "停止 Basalt 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.basalt import BasaltError
+        try:
+            profile, config = self._basalt_provider(provider_id)
+            active = self._kvmem_active_usage(str(profile.get("id") or provider_id))
+            if active:
+                return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 Basalt 配置，请先等待或取消任务",
+                        "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
+            with self._basalt_op_lock:
+                result = self.basalt.stop(config)
+            result["status"] = "stopped"
+            return result, HTTPStatus.OK
+        except (BasaltError, ValueError) as exc:
+            return {"ok": False, "status": "failed", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "status": "failed", "error": f"停止 Basalt 失败：{exc}"}, HTTPStatus.BAD_REQUEST
+
     def _kvmem_provider(self, provider_id: str) -> tuple[dict[str, Any], str]:
         provider_id = str(provider_id or "").strip()
         if not provider_id:
@@ -1829,11 +1896,18 @@ class NaibaChatApp:
 
     def api_kvmem_status(self, provider_id: str) -> tuple[dict[str, Any], int]:
         try:
-            from naiba.kvmem import KVMemError
+            from naiba.kvmem import KVMemError, KVMemUnreachable
             profile, client = self._kvmem_client(provider_id)
             manager_url = client.manager_url
-            status = client.readiness(str(profile.get("model") or ""),
-                                      auth_token=str(profile.get("api_key") or ""))
+            try:
+                status = client.readiness(str(profile.get("model") or ""),
+                                          auth_token=str(profile.get("api_key") or ""))
+            except KVMemUnreachable:
+                # 控制程序没开 = 服务还没启动，是正常状态，不是故障：返回 stopped，
+                # 顶栏显示「未启动」且「启动」可点（启动时再后台拉起控制程序）。
+                status = {"ok": True, "status": "stopped", "raw_status": "console_down", "console_running": False,
+                          "backend": "", "model": "", "manager_url": manager_url,
+                          "inference_url": client.inference_url}
             status["provider_id"] = str(profile.get("id") or provider_id)
             if status.get("status") in {"ready", "running"}:
                 # 就绪后自动记录完整运行参数（不含 ApiKey）；失败不影响状态返回。
@@ -2549,7 +2623,15 @@ class NaibaChatApp:
     def _provider_models(self, body: dict[str, Any]) -> None:
         try:
             provider = self._resolve_model_profile(body)
-            return self._reply({"models": self.models.list_online_models(provider)})
+            try:
+                return self._reply({"models": self.models.list_online_models(provider)})
+            except ModelServiceUnreachable:
+                # 由 KVMem / Basalt 托管的本地服务没启动是正常状态：返回空目录并标明服务离线，
+                # 前端据此静默处理，不再每次弹「无法连接」。其他供应商仍按真实错误上报。
+                manager = str(provider.get("service_manager") or "").strip().lower()
+                if not manager:
+                    raise
+                return self._reply({"models": [], "service_offline": True, "service_manager": manager})
         except Exception as exc:
             proxy_note = (net_io.proxy_state().get("note") or "").strip()
             suffix = f"（外部请求：{proxy_note}）" if proxy_note else ""

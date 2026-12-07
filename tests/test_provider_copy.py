@@ -44,6 +44,9 @@ const context = {
   // 09-settings.js 保存供应商后会刷新 KVMem 服务状态；这里是只提取部分函数的
   // vm 沙箱，给个空桩即可，真实模块里 refreshProviderKvmemService 是同文件 export。
   refreshProviderKvmemService: async () => ({}),
+  // 打开已存供应商时回填 Basalt 表单；与 KVMem 同理，沙箱里给空桩。
+  fillProviderBasaltForm() {},
+  ensureResourceMonitor() {},
   renderProviders() {},
   syncSavedProvider(saved) { profiles.push(saved); },
   toast(message) { notices.push(message); },

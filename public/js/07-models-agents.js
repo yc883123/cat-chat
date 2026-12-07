@@ -22,11 +22,65 @@ function kvmemStatusPending(payload, action) {
 function currentKvmemProvider() {
   const key = String($('#modelSelect')?.value || '');
   const provider = (state.bootstrap?.model_profiles || []).find((item) => item.model_key === key);
-  return provider && provider.service_manager === 'kvmem' ? provider : null;
+  return provider && ['kvmem', 'basalt'].includes(provider.service_manager) ? provider : null;
 }
 
 function kvmemLabel(status) { return KVMEM_STATUS_LABELS[status] || 'KVMem'; }
 export { kvmemLabel };
+
+// 顶栏药丸跟随「当前对话所用供应商」：KVMem 或 Basalt，最多一个；在线 API 时不显示。
+const serviceKind = (provider) => (provider?.service_manager === 'basalt' ? 'basalt' : 'kvmem');
+const serviceName = (provider) => (serviceKind(provider) === 'basalt' ? 'Basalt' : 'KVMem');
+
+// —— RAM / VRAM 占用条：气泡和设置页的启停行共用（数据同工作台 /api/system/resources）。
+const RES_HOT_PERCENT = 85;
+const RES_POLL_MS = 3000;
+let resTimer = null;
+function resGiB(bytes) { return (bytes / 1073741824).toFixed(1); }
+function resItem(label, metric) {
+  const item = document.createElement('div');
+  item.className = 'res-item';
+  const ok = metric && Number.isFinite(metric.total_bytes) && metric.total_bytes > 0 && Number.isFinite(metric.percent);
+  const title = document.createElement('span');
+  title.textContent = label;
+  const value = document.createElement('b');
+  value.textContent = ok ? `${Math.round(metric.percent)}%` : '不可用';
+  title.append(value);
+  item.append(title);
+  if (!ok) { item.classList.add('res-na'); return item; }
+  const bar = document.createElement('progress');
+  bar.max = 100; bar.value = metric.percent;
+  if (metric.percent >= RES_HOT_PERCENT) bar.classList.add('hot');
+  const detail = document.createElement('small');
+  detail.textContent = `${resGiB(metric.used_bytes)} / ${resGiB(metric.total_bytes)} GiB`;
+  item.append(bar, detail);
+  return item;
+}
+export function paintResourceMeters(data) {
+  const gpus = Array.isArray(data?.gpus) ? data.gpus : [];
+  // 多显卡取占用最高的一张：关心的是「还剩多少显存能装下模型」。
+  const gpu = gpus.reduce((top, item) => (!top || item.percent > top.percent ? item : top), null);
+  document.querySelectorAll('[data-res]').forEach((box) => {
+    box.replaceChildren(resItem('RAM', data?.memory?.available === false ? null : data?.memory), resItem('VRAM', gpu));
+  });
+}
+export async function refreshResourceMeters() {
+  try { paintResourceMeters(await api('/api/system/resources')); } catch (_error) { paintResourceMeters(null); }
+}
+function resMonitorWanted() {
+  const popover = $('#kvmemPopover');
+  const row = $('#providerBasaltServiceRow');
+  return Boolean((popover && !popover.hidden) || (row && row.offsetParent));
+}
+export function ensureResourceMonitor() {
+  if (resTimer || !resMonitorWanted()) return;
+  void refreshResourceMeters();
+  resTimer = setInterval(() => {
+    // 气泡和设置页都不可见时不轮询，也不占后台。
+    if (!resMonitorWanted()) { clearInterval(resTimer); resTimer = null; return; }
+    void refreshResourceMeters();
+  }, RES_POLL_MS);
+}
 
 export function renderKvmemControl() {
   const root = $('#kvmemControl');
@@ -44,11 +98,17 @@ export function renderKvmemControl() {
   root.hidden = !provider;
   if (!provider) { $('#kvmemPopover')?.setAttribute('hidden', ''); return; }
   const status = kvmemState.payload?.status || 'unknown';
-  $('#kvmemStatusLabel').textContent = `KVMem · ${kvmemLabel(status)}`;
+  const name = serviceName(provider);
+  // 运行中只显示绿点和名字；未启动 / 加载中 / 失败等需要注意的状态仍带文字。
+  $('#kvmemStatusLabel').textContent = ['ready', 'running'].includes(status) ? name : `${name} · ${kvmemLabel(status)}`;
+  const popoverTitle = $('#kvmemPopoverTitle'); if (popoverTitle) popoverTitle.textContent = `${name} 本地服务`;
   $('#kvmemStatusDot').dataset.status = status;
   const payload = kvmemState.payload || {};
+  const port = payload.actual_port || payload.port || '—';
   $('#kvmemSummary').textContent = payload.model || payload.backend
-    ? `后端：${payload.backend || '未知'} · 模型：${payload.model || '未知'} · 端口：${payload.actual_port || '—'}`
+    ? (serviceKind(provider) === 'basalt'
+      ? `模型：${payload.model || '未知'} · 端口：${port}`
+      : `后端：${payload.backend || '未知'} · 模型：${payload.model || '未知'} · 端口：${port}`)
     : '读取服务状态后显示启动摘要。';
   const error = $('#kvmemError'); error.hidden = !payload.error; error.textContent = payload.error || '';
   $('#kvmemRefresh').disabled = kvmemState.busy;
@@ -66,7 +126,7 @@ export async function refreshKvmemStatus({ quiet = false, operation = null, publ
     && String(currentKvmemProvider()?.id || '') === String(provider.id)
     && (!operation || kvmemState.operation === operation);
   try {
-    const payload = await api(`/api/providers/${encodeURIComponent(provider.id)}/kvmem/status`);
+    const payload = await api(`/api/providers/${encodeURIComponent(provider.id)}/${serviceKind(provider)}/status`);
     if (!current()) return null;
     if (publish) {
       const display = operation && kvmemStatusPending(payload, operation.action)
@@ -130,7 +190,7 @@ async function kvmemAction(action) {
     let accepted = null;
     if (action !== 'start' || current.status !== 'starting') {
       // 控制台尚未运行时状态读取可能失败，启动请求仍可由后端后台拉起控制台。
-      accepted = await api(`/api/providers/${encodeURIComponent(provider.id)}/kvmem/${action}`, { method: 'POST', body: { confirm: true } });
+      accepted = await api(`/api/providers/${encodeURIComponent(provider.id)}/${serviceKind(provider)}/${action}`, { method: 'POST', body: { confirm: true } });
       if (!alive()) return;
     }
     // 启动回执可能仅来自控制程序；就绪必须再经过状态接口的推理服务检查。
@@ -139,7 +199,7 @@ async function kvmemAction(action) {
     if (!alive()) return;
     if (final) kvmemState.payload = { ...kvmemState.payload, ...final };
     if (final && target.includes(final.status)) {
-      toast(action === 'start' ? 'KVMem 模型已就绪' : 'KVMem 模型已停止，显存已释放');
+      toast(action === 'start' ? `${serviceName(provider)} 模型已就绪` : `${serviceName(provider)} 模型已停止，显存已释放`);
     } else if (final && KVMEM_FAIL_STATES.includes(final.status)) {
       toast(`KVMem ${action === 'start' ? '启动' : '停止'}未完成：${final.error || kvmemLabel(final.status)}`);
     } else {
@@ -167,7 +227,7 @@ async function kvmemAction(action) {
 }
 
 export function bindKvmemControls() {
-  $('#kvmemStatusButton')?.addEventListener('click', () => $('#kvmemPopover')?.toggleAttribute('hidden'));
+  $('#kvmemStatusButton')?.addEventListener('click', () => { $('#kvmemPopover')?.toggleAttribute('hidden'); ensureResourceMonitor(); });
   // 点控制台外任何地方自动收起（冒泡阶段判定，control 内点击含 popover 按钮不收）。
   document.addEventListener('click', (event) => {
     const popover = $('#kvmemPopover');
@@ -1249,6 +1309,8 @@ export async function loadModelCatalog(providerKey, { force = false, values = nu
   const pending = api('/api/providers/models', { method: 'POST', body: values || { model_key: providerKey } }).then(result => {
     if (catalogGenerations.get(providerKey) !== generation) return catalogRequests.get(providerKey) || state.providerModelCatalogs[providerKey] || [];
     state.providerModelCatalogs[providerKey] = Array.isArray(result.models) ? result.models : [];
+    // 托管的本地服务（KVMem / Basalt）没启动：空目录是预期状态，各处据此静默，不弹「无法连接」。
+    (state.providerServiceOffline ||= {})[providerKey] = Boolean(result.service_offline);
     return state.providerModelCatalogs[providerKey];
   }).catch(error => {
     if (catalogGenerations.get(providerKey) !== generation) return catalogRequests.get(providerKey) || state.providerModelCatalogs[providerKey] || [];
@@ -1382,7 +1444,8 @@ export async function populateComposerModels(preferredModel = null, { force = fa
     renderComposerModels(selectedProvider(), composerModelChoice());
     if (force) {
       const count = state.providerModelCatalogs[providerKey].length;
-      toast(count ? `已重新检测到 ${count} 个模型` : '该 API 当前没有可用模型');
+      toast(count ? `已重新检测到 ${count} 个模型`
+        : (state.providerServiceOffline?.[providerKey] ? '本地服务还没启动，启动后再检测模型' : '该 API 当前没有可用模型'));
     }
   } catch (error) {
     if (generation !== composerCatalogGeneration || state.conversationId !== conversationId || $('#modelSelect')?.value !== providerKey) return;

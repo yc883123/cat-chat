@@ -191,6 +191,8 @@ function extract(name) {
 const nodes = new Map(), pending = [];
 const s = { kvmemState: { providerId: '', payload: null, busy: false, request: 0, operation: null, operations: new Map() }, current: { id: 'A' },
   currentKvmemProvider() { return s.current; }, kvmemLabel: value => value,
+  // 顶栏药丸现在跟随供应商种类（KVMem / Basalt）；本用例只验证 KVMem 的串态保护。
+  serviceKind: () => 'kvmem', serviceName: () => 'KVMem',
   $(key) { if (!nodes.has(key)) nodes.set(key, { dataset: {}, setAttribute() {} }); return nodes.get(key); },
   toast() { throw Error('迟到失败不得提示'); },
   api(url) { return new Promise((resolve, reject) => pending.push({ url, resolve, reject })); } };

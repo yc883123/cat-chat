@@ -4,6 +4,7 @@
   "test_agent_cards",
   "test_agent_compaction_trace",
   "test_background_presets",
+  "test_basalt",
   "test_body_drafts",
   "test_branch_agent_choice",
   "test_chat_background",

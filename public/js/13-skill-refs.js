@@ -191,7 +191,7 @@ export function showSkillPopup(items, selectedIndex, token) {
   }
   popup.innerHTML = items.map((s, i) => `
     <button type="button" role="option" class="skill-popup-item${i === selectedIndex ? ' selected' : ''}" data-skill-index="${i}">
-      <div class="skill-popup-main"><b>${escapeHtml(s.name)}</b><em class="skill-size">${s.char_count ? ('~' + s.char_count) : ''}</em></div>
+      <div class="skill-popup-main"><b${String(s.alias || '').trim() ? ` title="本名：${escapeHtml(s.name)}"` : ''}>${escapeHtml(String(s.alias || '').trim() || s.name)}</b><em class="skill-size">${s.char_count ? ('~' + s.char_count) : ''}</em></div>
       <div class="skill-popup-sub"><span class="skill-popup-ref">/${escapeHtml(s.ref || s.name)}</span><small>${escapeHtml(s.description || '')}</small></div>
     </button>`).join('');
   popup.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });

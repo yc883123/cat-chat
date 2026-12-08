@@ -252,11 +252,16 @@ def run_subagent_agent(
         getattr(app, "media_collector", None),
     )
     try:
-        brain_has_vision = bool(
-            app.vision.brain_supports_images(profile)
-            if callable(getattr(getattr(app, "vision", None), "brain_supports_images", None))
-            else False
-        )
+        # 本机 llama.cpp / Strata 这类服务按模型名猜不出能否识图，优先走带运行时探测的判定
+        # （读 /props），和主对话保持一致；没有该方法的替身退回按名判断。
+        vision_api = getattr(app, "vision", None)
+        resolver = getattr(vision_api, "resolve_brain_supports_images", None)
+        if callable(resolver):
+            brain_has_vision = bool(resolver(profile))
+        elif callable(getattr(vision_api, "brain_supports_images", None)):
+            brain_has_vision = bool(vision_api.brain_supports_images(profile))
+        else:
+            brain_has_vision = False
     except Exception:
         brain_has_vision = False
     try:

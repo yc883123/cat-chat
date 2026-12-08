@@ -138,14 +138,14 @@ class PageConfigDrivesTheServiceTests(unittest.TestCase):
 
 
 class LocalPresetsAreOrdinaryTests(unittest.TestCase):
-    def test_kvmem_and_basalt_presets_behave_like_llama_cpp(self):
+    def test_kvmem_basalt_and_strata_presets_behave_like_llama_cpp(self):
         presets = {item["id"]: item for item in PROVIDER_PRESETS}
-        for name in ("kvmem", "basalt"):
+        for name in ("kvmem", "basalt", "strata"):
             self.assertEqual(presets[name]["kind"], "local")
             self.assertNotIn("service_manager", presets[name])
             self.assertNotIn("service_manager_url", presets[name])
             self.assertIn("设置 → 本地模型", presets[name]["hint"])
-        for name in ("kvmem", "basalt"):  # 字段集合与 llama.cpp 一致：没有任何额外的托管字段
+        for name in ("kvmem", "basalt", "strata"):  # 字段集合与 llama.cpp 一致：没有任何额外的托管字段
             self.assertEqual(set(presets[name]), set(presets["llama_cpp"]))
 
 

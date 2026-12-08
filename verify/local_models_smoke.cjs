@@ -5,6 +5,8 @@ const path = require('node:path');
 const BASE = process.env.NAIBA_SMOKE_BASE;
 const OUTPUT = process.env.NAIBA_SMOKE_OUTPUT;
 const INSTALL = process.env.NAIBA_SMOKE_INSTALL;
+const STRATA_INSTALL = process.env.NAIBA_SMOKE_STRATA_INSTALL;
+const STRATA_MODEL = process.env.NAIBA_SMOKE_STRATA_MODEL;
 
 (async () => {
   const browser = await chromium.launch();
@@ -43,6 +45,18 @@ const INSTALL = process.env.NAIBA_SMOKE_INSTALL;
     assert.equal(await page.locator('#lmBasaltStart').isDisabled(), false);
     assert.equal(await page.locator('#lmBasaltStop').isDisabled(), true);
 
+    // 保存过的 Strata 配置回填，状态为未启动，识图与 KV 选项带出
+    await page.waitForFunction(() => document.querySelector('#lmStrataPort')?.value === '18876');
+    assert.equal(await page.locator('#lmStrataInstallDir').inputValue(), STRATA_INSTALL);
+    assert.equal(await page.locator('#lmStrataModelPath').inputValue(), STRATA_MODEL);
+    assert.equal(await page.locator('#lmStrataVision').inputValue(), 'on');
+    assert.equal(await page.locator('#lmStrataKv').inputValue(), 'q4_0');
+    assert.equal(await page.locator('#lmStrataAddress').textContent(), 'http://127.0.0.1:18876/v1');
+    await page.waitForFunction(() => document.querySelector('#lmStrataText').textContent.includes('未启动'));
+    assert.equal(await page.locator('#lmStrataStart').isDisabled(), false);
+    assert.equal(await page.locator('#lmStrataStop').isDisabled(), true);
+    assert.equal(await page.locator('#lmStrataPickModelDir').count(), 1, 'Strata 模型可以选文件夹');
+
     // KVMem 没填安装目录：只提示，不请求
     await page.locator('#lmKvmemRefresh').click();
     assert.equal(await page.locator('#lmKvmemStart').isDisabled(), false);
@@ -62,9 +76,22 @@ const INSTALL = process.env.NAIBA_SMOKE_INSTALL;
     assert.equal(saved.deploy.kvmem.launch_config.parameters.Model, 'D:\\models\\fixture.gguf');
     assert.equal(saved.deploy.kvmem.launch_config.parameters.Backend, 'ninfer');
     assert.equal(saved.deploy.basalt.port, 18877, '保存 KVMem 不能动 Basalt 的配置');
+    assert.equal(saved.deploy.strata.port, 18876, '保存 KVMem 不能动 Strata 的配置');
+
+    // 保存 Strata 配置：只改它自己，端口变化同步到地址提示
+    await page.locator('#lmStrataPort').fill('18899');
+    await page.locator('#lmStrataMaxContext').fill('65536');
+    assert.equal(await page.locator('#lmStrataAddress').textContent(), 'http://127.0.0.1:18899/v1');
+    await page.locator('#lmStrataSave').click();
+    await page.waitForTimeout(400);
+    const savedStrata = await (await context.request.get(`${BASE}/api/local-deploy`)).json();
+    assert.equal(savedStrata.deploy.strata.port, 18899);
+    assert.equal(savedStrata.deploy.strata.max_context, 65536);
+    assert.equal(savedStrata.deploy.basalt.port, 18877, '保存 Strata 不能动 Basalt 的配置');
+    assert.equal(savedStrata.deploy.kvmem.install_dir, 'D:\\kvmem-fixture');
 
     // 占用条在本页可见
-    await page.waitForFunction(() => document.querySelectorAll('#localModelsPanel [data-res] .res-item').length >= 2);
+    await page.waitForFunction(() => document.querySelectorAll('#localModelsPanel [data-res] .res-item').length >= 3);
 
     await page.screenshot({ path: path.join(OUTPUT, 'local-models-desktop.png'), fullPage: false });
     await page.setViewportSize({ width: 375, height: 800 });

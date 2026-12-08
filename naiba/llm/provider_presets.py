@@ -303,6 +303,22 @@ PROVIDER_PRESETS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "strata",
+        "kind": "local",
+        "name": "本机 Strata",
+        "abbr": "ST",
+        "base_url": "http://127.0.0.1:8080/v1",
+        "request_format": "llama_cpp",
+        "model": "",
+        "key_required": False,
+        "key_url": "",
+        "hint": (
+            "本机 Strata（免 Key）：① 在「设置 → 本地模型」里填好安装目录和模型并启动 Strata；"
+            "② 确认地址是 http://127.0.0.1:8080/v1（端口在那一页改）；"
+            "③ API Key 留空，检测并选择模型后保存。"
+        ),
+    },
+    {
         "id": "unsloth",
         "kind": "local",
         "name": "本机 Unsloth",

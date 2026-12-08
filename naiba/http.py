@@ -1485,6 +1485,15 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._json(*self.app.api_basalt_start(provider_id, body))
             else:
                 self._json(*self.app.api_basalt_stop(provider_id, body))
+        elif path in ("/api/strata/status", "/api/strata/start", "/api/strata/stop"):
+            # 「本地模型」页里的配置直接带在请求体里（body.strata_config），不要求已保存。
+            action = path.rsplit("/", 1)[-1]
+            if action == "status":
+                self._json(*self.app.api_strata_status(body))
+            elif action == "start":
+                self._json(*self.app.api_strata_start(body))
+            else:
+                self._json(*self.app.api_strata_stop(body))
         elif path in ("/api/kvmem/status", "/api/kvmem/start", "/api/kvmem/stop"):
             action = path.rsplit("/", 1)[-1]
             provider_id = str(body.get("provider_id") or "")

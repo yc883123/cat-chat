@@ -1212,6 +1212,12 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                             if isinstance(candidate, bool):
                                 vision = candidate
                                 break
+                if not isinstance(vision, bool):
+                    # llama.cpp 系（含 Strata）在模型列表里用 architecture.input_modalities 报输入类型
+                    architecture = item.get("architecture")
+                    modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+                    if isinstance(modalities, list) and modalities:
+                        vision = any(str(value).strip().lower() == "image" for value in modalities)
                 if isinstance(vision, bool):
                     capability["supports_images"] = vision
                 for target, keys in {

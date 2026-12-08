@@ -2271,7 +2271,7 @@ class ConfigStore:
             result["skill_size_limits"] = self.skill_size_limits()
             return result
 
-    # —— 「本地模型」页：KVMem / Basalt 的部署配置（路径与启动参数）。
+    # —— 「本地模型」页：KVMem / Basalt / Strata 的部署配置（路径与启动参数）。
     # 与「API 供应商」解耦：这里只负责把模型启动起来，推理地址对应的是用户在 API 供应商里建的普通本地供应商。
     def normalize_kvmem_deploy(self, raw: Any) -> dict[str, Any]:
         from naiba.kvmem import validate_manager_url
@@ -2291,7 +2291,7 @@ class ConfigStore:
 
     def get_local_deploy(self) -> dict[str, Any]:
         """读取部署配置；某一项还没有时，从已有的 KVMem / Basalt 托管供应商迁移一份（只复制，不改供应商）。"""
-        from naiba import basalt
+        from naiba import basalt, strata
         with self.lock:
             stored = self.data.get("local_deploy")
             stored = dict(stored) if isinstance(stored, dict) else {}
@@ -2312,7 +2312,8 @@ class ConfigStore:
                     stored["basalt"] = dict(legacy["basalt_config"])
                     migrated = True
             result: dict[str, Any] = {}
-            for name, normalizer in (("kvmem", self.normalize_kvmem_deploy), ("basalt", basalt.normalize_config)):
+            for name, normalizer in (("kvmem", self.normalize_kvmem_deploy), ("basalt", basalt.normalize_config),
+                                     ("strata", strata.normalize_config)):
                 if name in stored:
                     try:
                         result[name] = normalizer(stored[name])
@@ -2324,7 +2325,7 @@ class ConfigStore:
             return result
 
     def update_local_deploy(self, values: Any) -> dict[str, Any]:
-        from naiba import basalt
+        from naiba import basalt, strata
         if not isinstance(values, dict):
             raise ValueError("本地模型配置必须是对象")
         with self.lock:
@@ -2333,6 +2334,8 @@ class ConfigStore:
                 current["kvmem"] = self.normalize_kvmem_deploy(values["kvmem"])
             if "basalt" in values:
                 current["basalt"] = basalt.normalize_config(values["basalt"])
+            if "strata" in values:
+                current["strata"] = strata.normalize_config(values["strata"])
             self.data["local_deploy"] = current
             self.save()
             return dict(current)

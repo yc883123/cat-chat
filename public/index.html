@@ -3057,7 +3057,7 @@
         </div>
         <div class="settings-nav-group"><span class="settings-nav-heading">模型与 Agent</span>
           <button data-settings-tab="models" data-settings-search="模型 API 供应商"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3.5" width="18" height="7" rx="2.5"></rect><rect x="3" y="13.5" width="18" height="7" rx="2.5"></rect><path d="M7 7h.01M7 17h.01"></path></svg>API 供应商</button>
-          <button data-settings-tab="localmodels" data-settings-search="本地模型 KVMem Basalt 控制台 启动 停止 显存 部署"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>本地模型</button>
+          <button data-settings-tab="localmodels" data-settings-search="本地模型 KVMem Basalt Strata 控制台 启动 停止 显存 部署"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>本地模型</button>
           <button data-settings-tab="agent" data-settings-search="角色 提示词 工具"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.5 20a7.5 7.5 0 0 1 15 0"></path></svg>Agent</button>
           <button data-settings-tab="vision" data-settings-search="图片 视觉"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>视觉</button>
         </div>
@@ -3267,7 +3267,7 @@
           <div class="provider-cards" id="providerCards"></div>
         </section>
         <section data-settings-panel="localmodels" id="localModelsPanel" class="settings-panel" hidden>
-          <div class="settings-panel-head"><h3>本地模型</h3><p>在这里启动和停止本机的 KVMem、Basalt 模型，并查看内存与显存占用。启动后到「API 供应商」里添加对应的本地预设即可使用。</p></div>
+          <div class="settings-panel-head"><h3>本地模型</h3><p>在这里启动和停止本机的 KVMem、Basalt、Strata 模型，并查看内存与显存占用。启动后到「API 供应商」里添加对应的本地预设即可使用。</p></div>
           <div class="settings-card local-model-card" id="localModelKvmem">
             <div class="settings-card-head"><h4>KVMem</h4></div>
             <div class="kvmem-service-row">
@@ -3356,6 +3356,52 @@
               <small class="hint">原样追加在 basalt serve 后面；端口、上下文、KV、识图、模型路径不能在这里重复写。</small>
             </details>
             <div class="kvmem-config-actions"><button class="control-button primary" id="lmBasaltSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
+          </div>
+          <div class="settings-card local-model-card" id="localModelStrata">
+            <div class="settings-card-head"><h4>Strata</h4></div>
+            <div class="kvmem-service-row">
+              <span class="kvmem-service-status"><i id="lmStrataDot" class="kvmem-dot" aria-hidden="true" data-status="unknown"></i><span id="lmStrataText">状态：未知</span></span>
+              <button class="control-button tiny" id="lmStrataRefresh" type="button">刷新</button>
+              <button class="control-button tiny" id="lmStrataStart" type="button">启动</button>
+              <button class="control-button tiny" id="lmStrataStop" type="button">停止</button>
+              <small class="hint" id="lmStrataHint"></small>
+            </div>
+            <div class="res-meter" data-res></div>
+            <label>Strata 安装目录<span class="kvmem-path-field"><input id="lmStrataInstallDir" type="text" placeholder="例如 D:\strata\data\terminal\current" spellcheck="false"><button class="control-button tiny" id="lmStrataPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
+            <small class="hint">Strata 终端版的根目录（里面有 bin\strata.cmd）。</small>
+            <label>模型路径<span class="kvmem-path-field"><input id="lmStrataModelPath" type="text" placeholder="例如 D:\strata\models\Qwen4-35B-A3B-UD-Q6_K" spellcheck="false"><button class="control-button tiny" id="lmStrataPickModelDir" type="button" data-local-picker title="选存放全部分片的文件夹（只能在运行 Cat Chat 的这台电脑上用）">选文件夹</button><button class="control-button tiny" id="lmStrataPickFile" type="button" data-local-picker title="选单个模型文件（只能在运行 Cat Chat 的这台电脑上用）">选文件</button></span></label>
+            <small class="hint">模型被拆成多个分片时，填存放全部分片的文件夹；单个模型文件直接填文件。</small>
+            <div class="kvmem-config-row">
+              <label>服务端口<input id="lmStrataPort" type="number" min="1024" max="65535" placeholder="8080"></label>
+              <label>最大上下文<input id="lmStrataMaxContext" type="number" min="512" max="4194304" placeholder="32768"></label>
+              <label>KV 缓存精度
+                <select id="lmStrataKv">
+                  <option value="int8">int8（推荐，省显存）</option>
+                  <option value="q4_0">q4_0（最省显存）</option>
+                  <option value="k8v4">k8v4</option>
+                  <option value="fp16">fp16（最占显存）</option>
+                </select>
+              </label>
+            </div>
+            <small class="hint">启动后在「API 供应商」里添加「本机 Strata」预设，地址填 <b id="lmStrataAddress">http://127.0.0.1:8080/v1</b>。上下文建议不低于 32768，否则对话会因为放不下系统提示而返回空。</small>
+            <div class="kvmem-config-row">
+              <label>识图
+                <select id="lmStrataVision">
+                  <option value="off">关闭（不能读图片）</option>
+                  <option value="on">自动（由 Strata 按显存选择）</option>
+                  <option value="cpu">用内存读图</option>
+                  <option value="gpu">用显卡读图</option>
+                </select>
+              </label>
+            </div>
+            <small class="hint">模型要读图片必须在这里打开识图；第一次打开可能需要额外下载约 0.9 GB 的读图文件。</small>
+            <label class="checkbox-field"><input id="lmStrataStopComfy" type="checkbox"><span class="checkbox-text"><b>启动前让 ComfyUI 释放显存</b><small class="hint">默认关闭。开启后启动 Strata 前会让 ComfyUI 卸载已加载的模型（不关闭 ComfyUI 本身）。</small></span></label>
+            <details class="kvmem-config-details">
+              <summary>附加启动参数（可选，已有参数原样保留）</summary>
+              <textarea id="lmStrataExtraArgs" rows="3" spellcheck="false" placeholder="例如 --parallel 2；自己的模型文件填 --family 模型族 --model 模型名"></textarea>
+              <small class="hint">原样追加在 strata launch 后面；端口、上下文、KV、识图、模型路径不能在这里重复写。</small>
+            </details>
+            <div class="kvmem-config-actions"><button class="control-button primary" id="lmStrataSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
           </div>
         </section>
         <section data-settings-panel="agent" hidden>

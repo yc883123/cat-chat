@@ -313,6 +313,9 @@ class NaibaChatApp:
         from naiba.basalt import BasaltManager
         self.basalt = BasaltManager()
         self._basalt_op_lock = threading.RLock()
+        from naiba.strata import StrataManager
+        self.strata = StrataManager()
+        self._strata_op_lock = threading.RLock()
         self._kvmem_locks: dict[str, threading.RLock] = {}
         self._kvmem_locks_guard = threading.Lock()
         # Super-agent P0 只装配独立任务域和假 Worker；不接管现有 Chat/Job/Studio 流程。
@@ -1804,6 +1807,63 @@ class NaibaChatApp:
             return {"ok": False, "status": "failed", "error": str(exc)}, HTTPStatus.BAD_REQUEST
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "status": "failed", "error": f"停止 Basalt 失败：{exc}"}, HTTPStatus.BAD_REQUEST
+
+    def _strata_config(self, body: dict[str, Any] | None) -> dict[str, Any]:
+        # 「本地模型」页里的配置直接带在请求体里（body.strata_config），不依赖任何已保存的供应商。
+        draft = (body or {}).get("strata_config")
+        if not isinstance(draft, dict):
+            raise ValueError("Strata 配置缺失，请先在「设置 → 本地模型」里填写安装目录和模型")
+        from naiba.strata import normalize_config
+        return normalize_config(draft)
+
+    def api_strata_status(self, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
+        try:
+            return self.strata.status(self._strata_config(body)), HTTPStatus.OK
+        except Exception as exc:  # noqa: BLE001 - 只返回脱敏文本
+            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+
+    def api_strata_start(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        if body.get("confirm") is not True:
+            return {"error": "启动 Strata 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.strata import StrataError
+        try:
+            config = self._strata_config(body)
+            with self._strata_op_lock:
+                freed = ""
+                if config.get("stop_comfyui", False):
+                    # 只让 ComfyUI 卸载模型释放显存，不杀它的进程；失败不阻止启动，只在提示里说明。
+                    try:
+                        _result, code = self.comfyui.api_free_models()
+                        freed = "已让 ComfyUI 释放显存；" if int(code) < 400 else ""
+                    except Exception:  # noqa: BLE001
+                        freed = ""
+                log_path = Path(self.paths.data_dir) / "strata" / "logs" / f"strata-{config.get('port', 8080)}.log"
+                result = self.strata.start(config, log_path=log_path)
+            result["message"] = f"{freed}{result.get('message', '')}"
+            return result, HTTPStatus.OK
+        except (StrataError, ValueError) as exc:
+            return {"ok": False, "status": "failed", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "status": "failed", "error": f"启动 Strata 失败：{exc}"}, HTTPStatus.BAD_REQUEST
+
+    def api_strata_stop(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        if body.get("confirm") is not True:
+            return {"error": "停止 Strata 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.strata import StrataError, inference_url
+        try:
+            config = self._strata_config(body)
+            active = self._local_service_active_usage(inference_url(config.get("port") or 8080))
+            if active:
+                return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 Strata 配置，请先等待或取消任务",
+                        "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
+            with self._strata_op_lock:
+                result = self.strata.stop(config)
+            result["status"] = "stopped"
+            return result, HTTPStatus.OK
+        except (StrataError, ValueError) as exc:
+            return {"ok": False, "status": "failed", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "status": "failed", "error": f"停止 Strata 失败：{exc}"}, HTTPStatus.BAD_REQUEST
 
     def _kvmem_provider(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], str]:
         provider_id = str(provider_id or "").strip()

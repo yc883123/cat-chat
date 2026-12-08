@@ -75,6 +75,7 @@
   "test_read_file_binary_guard",
   "test_skill_catalog",
   "test_stdio_encoding",
+  "test_strata",
   "test_studio_artifacts",
   "test_studio_content",
   "test_studio_progress",

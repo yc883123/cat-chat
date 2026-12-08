@@ -1,4 +1,4 @@
-// 「设置 → 本地模型」：KVMem / Basalt 的控制台。
+// 「设置 → 本地模型」：KVMem / Basalt / Strata 的控制台。
 // 只负责把本机模型启动起来、停下来、看占用；启动后到「API 供应商」里添加对应的本地预设即可使用。
 // 页面里填的路径和参数直接随请求发给后端，不要求先保存，也不依赖任何供应商卡片。
 import { $, api, state, toast } from './01-core.js';
@@ -7,17 +7,20 @@ import { ensureResourceMonitor, KVMEM_FAIL_STATES, KVMEM_POLL_INTERVAL_MS, KVMEM
 const KINDS = {
   kvmem: { label: 'KVMem', prefix: 'lmKvmem', body: 'kvmem_deploy' },
   basalt: { label: 'Basalt', prefix: 'lmBasalt', body: 'basalt_config' },
+  strata: { label: 'Strata', prefix: 'lmStrata', body: 'strata_config' },
 };
 const STATUS_LABELS = {
   stopped: '未启动', starting: '启动中', stopping: '停止中', ready: '运行中', running: '运行中',
   failed: '启动失败', error: '读取失败', port_mismatch: '端口不一致', model_missing: '缺少模型', unknown: '未知',
 };
 const BASALT_DEFAULTS = { port: 8080, max_context: 32768, kv: 'int8' };
+const STRATA_DEFAULTS = { port: 8080, max_context: 32768, kv: 'int8' };
 const KVMEM_DEFAULTS = { manager_url: 'http://127.0.0.1:18199', base_url: 'http://127.0.0.1:18200/v1' };
 
 const runtime = {
   kvmem: { busy: false, request: 0, status: 'unknown' },
   basalt: { busy: false, request: 0, status: 'unknown' },
+  strata: { busy: false, request: 0, status: 'unknown' },
 };
 let bound = false;
 let loaded = false;
@@ -77,7 +80,23 @@ function collectBasalt() {
   };
 }
 
-const collect = (kind) => (kind === 'kvmem' ? collectKvmem() : collectBasalt());
+function collectStrata() {
+  return {
+    install_dir: field('strata', 'InstallDir').value.trim(),
+    model: field('strata', 'ModelPath').value.trim(),
+    port: Number(field('strata', 'Port').value) || STRATA_DEFAULTS.port,
+    max_context: Number(field('strata', 'MaxContext').value) || STRATA_DEFAULTS.max_context,
+    kv: field('strata', 'Kv').value,
+    vision: field('strata', 'Vision').value,
+    stop_comfyui: field('strata', 'StopComfy').checked,
+    extra_args: field('strata', 'ExtraArgs').value.trim(),
+  };
+}
+
+const collect = (kind) => {
+  if (kind === 'kvmem') return collectKvmem();
+  return kind === 'strata' ? collectStrata() : collectBasalt();
+};
 
 function fillKvmem(cfg = {}) {
   const params = (cfg.launch_config && cfg.launch_config.parameters) || {};
@@ -107,6 +126,24 @@ function fillBasalt(cfg = {}) {
   syncBasaltFields();
 }
 
+function fillStrata(cfg = {}) {
+  field('strata', 'InstallDir').value = cfg.install_dir || '';
+  field('strata', 'ModelPath').value = cfg.model || '';
+  field('strata', 'Port').value = cfg.port || STRATA_DEFAULTS.port;
+  field('strata', 'MaxContext').value = cfg.max_context || STRATA_DEFAULTS.max_context;
+  field('strata', 'Kv').value = cfg.kv || STRATA_DEFAULTS.kv;
+  const vision = String(cfg.vision || 'off');
+  field('strata', 'Vision').value = ['off', 'on', 'cpu', 'gpu'].includes(vision) ? vision : 'off';
+  field('strata', 'StopComfy').checked = Boolean(cfg.stop_comfyui);
+  field('strata', 'ExtraArgs').value = cfg.extra_args || '';
+  syncStrataFields();
+}
+
+function syncStrataFields() {
+  const port = Number(field('strata', 'Port').value) || STRATA_DEFAULTS.port;
+  field('strata', 'Address').textContent = `http://127.0.0.1:${port}/v1`;
+}
+
 function syncBasaltFields() {
   field('basalt', 'VisionGpuWrap').hidden = field('basalt', 'Vision').value !== 'gpu';
   const port = Number(field('basalt', 'Port').value) || BASALT_DEFAULTS.port;
@@ -125,7 +162,7 @@ function render(kind, payload) {
   rt.status = status;
   field(kind, 'Dot').dataset.status = status;
   field(kind, 'Text').textContent = `状态：${statusLabel(status)}`;
-  const external = kind === 'basalt' && payload?.external && ['ready', 'running'].includes(status);
+  const external = kind !== 'kvmem' && payload?.external && ['ready', 'running'].includes(status);
   field(kind, 'Hint').textContent = payload?.error
     || (external ? '该服务不是 Cat Chat 启动的，这里只显示状态，不能停止它。' : (payload?.hint || ''));
   field(kind, 'Refresh').disabled = rt.busy;
@@ -141,6 +178,8 @@ function requestBody(kind) {
 function missingHint(kind) {
   if (kind === 'basalt') {
     if (!field('basalt', 'InstallDir').value.trim() || !field('basalt', 'ModelPath').value.trim()) return '先填写安装目录和模型文件';
+  } else if (kind === 'strata') {
+    if (!field('strata', 'InstallDir').value.trim() || !field('strata', 'ModelPath').value.trim()) return '先填写安装目录和模型路径';
   } else if (!field('kvmem', 'InstallDir').value.trim() && !field('kvmem', 'ManagerUrl').value.trim()) {
     return '先填写安装目录';
   }
@@ -258,12 +297,14 @@ function loadDeploy() {
     state.localDeploy = result.deploy || {};
     fillKvmem(state.localDeploy.kvmem);
     fillBasalt(state.localDeploy.basalt);
+    fillStrata(state.localDeploy.strata);
     syncKvmemFields();
     loaded = true;
   }).catch((error) => {
     toast(`读取本地模型配置失败：${error.message}`);
     fillKvmem();
     fillBasalt();
+    fillStrata();
     syncKvmemFields();
   }).finally(() => { loading = null; });
   return loading;
@@ -275,6 +316,7 @@ export async function openLocalModels() {
   ensureResourceMonitor();
   void refreshLocalModel('kvmem');
   void refreshLocalModel('basalt');
+  void refreshLocalModel('strata');
 }
 
 // ---- KVMem：读取当前运行配置 ----
@@ -329,9 +371,9 @@ function applyCapture(payload) {
 
 // ---- 本机原生选择器（安装目录选文件夹、模型选文件） ----
 
-async function pickPath(kind, targetSuffix, mode) {
+async function pickPath(kind, targetSuffix, mode, buttonSuffix = '') {
   const input = field(kind, targetSuffix);
-  const button = field(kind, mode === 'file' ? 'PickFile' : 'PickDir');
+  const button = field(kind, buttonSuffix || (mode === 'file' ? 'PickFile' : 'PickDir'));
   button.disabled = true;
   try {
     const result = await api('/api/fs/pick', {
@@ -339,7 +381,7 @@ async function pickPath(kind, targetSuffix, mode) {
       body: {
         mode: mode === 'file' ? 'file' : 'dir',
         initial: input.value.trim(),
-        title: mode === 'file' ? '选择模型文件' : `选择 ${KINDS[kind].label} 安装目录`,
+        title: mode === 'file' ? '选择模型文件' : (targetSuffix === 'ModelPath' ? '选择存放模型分片的文件夹' : `选择 ${KINDS[kind].label} 安装目录`),
       },
     });
     if (result.cancelled) return;
@@ -363,6 +405,8 @@ export function bindLocalModelsEvents() {
     field(kind, 'PickDir').addEventListener('click', () => void pickPath(kind, 'InstallDir', 'dir'));
     field(kind, 'PickFile').addEventListener('click', () => void pickPath(kind, 'ModelPath', 'file'));
   }
+  field('strata', 'PickModelDir').addEventListener('click', () => void pickPath('strata', 'ModelPath', 'dir', 'PickModelDir'));
+  field('strata', 'Port').addEventListener('input', syncStrataFields);
   field('kvmem', 'Capture').addEventListener('click', () => void captureKvmem());
   field('kvmem', 'BaseUrl').addEventListener('input', syncKvmemFields);
   field('basalt', 'Vision').addEventListener('change', syncBasaltFields);
@@ -370,6 +414,7 @@ export function bindLocalModelsEvents() {
   // 配置一改，旧的状态提示就过期了，等用户点「刷新」或启动时再读。
   fillKvmem();
   fillBasalt();
+  fillStrata();
   syncKvmemFields();
   for (const kind of Object.keys(KINDS)) render(kind, { status: 'unknown' });
 }

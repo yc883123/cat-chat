@@ -280,13 +280,10 @@ PROVIDER_PRESETS: tuple[dict[str, Any], ...] = (
         "model": "",
         "key_required": False,
         "key_url": "",
-        "service_manager": "kvmem",
-        "service_manager_url": "http://127.0.0.1:18199",
         "hint": (
-            "本机 KVMem（免 Key）：① 保存后在供应商设置里填写 KVMem 安装目录和模型文件路径"
-            "（模型运行时可用「读取当前运行配置」导入完整参数）；② 启动/停止都在对话顶栏，"
-            "控制程序没开时 Cat Chat 会后台拉起，不需要打开 KVMem 控制台；"
-            "③ 推理 API 默认 http://127.0.0.1:18200/v1。"
+            "本机 KVMem（免 Key）：① 在「设置 → 本地模型」里填好安装目录和模型文件并启动 KVMem；"
+            "② 确认地址是 http://127.0.0.1:18200/v1；"
+            "③ API Key 留空，检测并选择模型后保存。"
         ),
     },
     {
@@ -299,11 +296,10 @@ PROVIDER_PRESETS: tuple[dict[str, Any], ...] = (
         "model": "",
         "key_required": False,
         "key_url": "",
-        "service_manager": "basalt",
         "hint": (
-            "本机 Basalt（免 Key）：① 保存后在供应商设置里填写 Basalt 安装目录和 .basalt 模型文件；"
-            "② 启动/停止都在对话顶栏，Cat Chat 会直接拉起 Basalt，不需要另开控制台；"
-            "③ 推理 API 默认 http://127.0.0.1:8080/v1，端口在设置里改。"
+            "本机 Basalt（免 Key）：① 在「设置 → 本地模型」里填好安装目录和模型文件并启动 Basalt；"
+            "② 确认地址是 http://127.0.0.1:8080/v1（端口在那一页改）；"
+            "③ API Key 留空，检测并选择模型后保存。"
         ),
     },
     {

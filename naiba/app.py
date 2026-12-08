@@ -1723,8 +1723,14 @@ class NaibaChatApp:
         """
         return self.config.upsert_provider(apply_preset_values(body))
 
-    def _basalt_provider(self, provider_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _basalt_provider(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         provider_id = str(provider_id or "").strip()
+        draft = (body or {}).get("basalt_config")
+        if isinstance(draft, dict):
+            # 设置表单里还没保存的配置：填好安装目录和模型文件就能直接启停，不必先保存供应商。
+            # 校验口径与保存时完全相同（绝对路径、端口范围、附加参数黑名单、必须有 bin/basalt.exe）。
+            from naiba.basalt import normalize_config
+            return {"id": provider_id}, normalize_config(draft)
         if not provider_id:
             raise ValueError("provider_id 不能为空")
         profile = self.config.profile(f"local:{provider_id}")
@@ -1735,9 +1741,18 @@ class NaibaChatApp:
             raise ValueError("Basalt 配置缺失，请在设置里填写安装目录和模型文件")
         return profile, config
 
-    def api_basalt_status(self, provider_id: str) -> tuple[dict[str, Any], int]:
+    def api_local_deploy(self) -> dict[str, Any]:
+        return {"deploy": self.config.get_local_deploy()}
+
+    def api_local_deploy_save(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         try:
-            profile, config = self._basalt_provider(provider_id)
+            return {"deploy": self.config.update_local_deploy(body)}, HTTPStatus.OK
+        except ValueError as exc:
+            return {"error": str(exc)}, HTTPStatus.BAD_REQUEST
+
+    def api_basalt_status(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
+        try:
+            profile, config = self._basalt_provider(provider_id, body)
             status = self.basalt.status(config)
             status["provider_id"] = str(profile.get("id") or provider_id)
             return status, HTTPStatus.OK
@@ -1749,7 +1764,7 @@ class NaibaChatApp:
             return {"error": "启动 Basalt 服务需要用户确认"}, HTTPStatus.CONFLICT
         from naiba.basalt import BasaltError
         try:
-            profile, config = self._basalt_provider(provider_id)
+            profile, config = self._basalt_provider(provider_id, body)
             with self._basalt_op_lock:
                 freed = ""
                 if config.get("stop_comfyui", False):
@@ -1773,8 +1788,11 @@ class NaibaChatApp:
             return {"error": "停止 Basalt 服务需要用户确认"}, HTTPStatus.CONFLICT
         from naiba.basalt import BasaltError
         try:
-            profile, config = self._basalt_provider(provider_id)
-            active = self._kvmem_active_usage(str(profile.get("id") or provider_id))
+            profile, config = self._basalt_provider(provider_id, body)
+            from naiba.basalt import inference_url
+            active = (self._local_service_active_usage(inference_url(config.get("port") or 8080))
+                      if isinstance(body.get("basalt_config"), dict)
+                      else self._kvmem_active_usage(str(profile.get("id") or provider_id)))
             if active:
                 return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 Basalt 配置，请先等待或取消任务",
                         "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
@@ -1787,8 +1805,21 @@ class NaibaChatApp:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "status": "failed", "error": f"停止 Basalt 失败：{exc}"}, HTTPStatus.BAD_REQUEST
 
-    def _kvmem_provider(self, provider_id: str) -> tuple[dict[str, Any], str]:
+    def _kvmem_provider(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], str]:
         provider_id = str(provider_id or "").strip()
+        draft = (body or {}).get("kvmem_deploy")
+        if isinstance(draft, dict):
+            # 「本地模型」页里的 KVMem 配置（不要求已保存）：拼一份内存里的临时档案走同一套启停逻辑，
+            # 校验口径与保存时一致；API Key 留空（本机免 Key），记录最近一次启动参数时也用固定的 id。
+            deploy = self.config.normalize_kvmem_deploy(draft)
+            profile: dict[str, Any] = {
+                "id": "local-deploy-kvmem", "kind": "local", "base_url": deploy["base_url"], "model": "",
+                "api_key": "", "service_manager": "kvmem", "service_manager_url": deploy["manager_url"],
+                "kvmem_install_dir": deploy["install_dir"],
+            }
+            if deploy.get("launch_config"):
+                profile["kvmem_launch_config"] = deploy["launch_config"]
+            return profile, deploy["manager_url"]
         if not provider_id:
             raise ValueError("provider_id 不能为空")
         profile = self.config.profile(f"local:{provider_id}")
@@ -1799,9 +1830,9 @@ class NaibaChatApp:
             raise ValueError("KVMem 控制台地址未配置")
         return profile, manager_url
 
-    def _kvmem_client(self, provider_id: str):
+    def _kvmem_client(self, provider_id: str, body: dict[str, Any] | None = None):
         from naiba.kvmem import KVMemClient
-        profile, manager_url = self._kvmem_provider(provider_id)
+        profile, manager_url = self._kvmem_provider(provider_id, body)
         return profile, KVMemClient(manager_url, str(profile.get("base_url") or ""))
 
     def _kvmem_manager_lock(self, manager_url: str) -> threading.RLock:
@@ -1894,10 +1925,10 @@ class NaibaChatApp:
         if not match:
             raise KVMemError("拉起的 KVMem 控制程序与配置的安装目录不一致，请检查设置中的安装目录")
 
-    def api_kvmem_status(self, provider_id: str) -> tuple[dict[str, Any], int]:
+    def api_kvmem_status(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
         try:
             from naiba.kvmem import KVMemError, KVMemUnreachable
-            profile, client = self._kvmem_client(provider_id)
+            profile, client = self._kvmem_client(provider_id, body)
             manager_url = client.manager_url
             try:
                 status = client.readiness(str(profile.get("model") or ""),
@@ -1926,6 +1957,23 @@ class NaibaChatApp:
         except Exception as exc:  # noqa: BLE001 - adapter returns only safe text
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
 
+    def _local_service_active_usage(self, base_url: str) -> list[str]:
+        """哪些进行中的任务所在会话用的供应商指向这个推理地址（KVMem / Basalt 共用）。"""
+        target = str(base_url or "").strip().rstrip("/")
+        if not target:
+            return []
+        urls = {str(item.get("model_key") or ""): str(item.get("base_url") or "").strip().rstrip("/")
+                for item in self.config.model_profiles("local")}
+        active: list[str] = []
+        for task in self.storage.list_background_tasks(active_only=True, limit=200):
+            conversation_id = str(task.get("conversation_id") or "")
+            if not conversation_id:
+                continue
+            conversation = self.storage.get_conversation(conversation_id, include_messages=False) or {}
+            if urls.get(str(conversation.get("model_key") or "")) == target:
+                active.append(str(task.get("id") or conversation_id))
+        return active
+
     def _kvmem_active_usage(self, provider_id: str) -> list[str]:
         model_key = f"local:{provider_id}"
         active: list[str] = []
@@ -1942,7 +1990,7 @@ class NaibaChatApp:
         if body.get("confirm") is not True:
             return {"error": "启动 KVMem 服务需要用户确认"}, HTTPStatus.CONFLICT
         try:
-            profile, manager_url = self._kvmem_provider(provider_id)
+            profile, manager_url = self._kvmem_provider(provider_id, body)
         except ValueError as exc:
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
         from naiba.kvmem import KVMemError, KVMemClient
@@ -2017,10 +2065,12 @@ class NaibaChatApp:
         if body.get("confirm") is not True:
             return {"error": "停止 KVMem 服务需要用户确认"}, HTTPStatus.CONFLICT
         try:
-            profile, manager_url = self._kvmem_provider(provider_id)
+            profile, manager_url = self._kvmem_provider(provider_id, body)
         except ValueError as exc:
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
-        active = self._kvmem_active_usage(provider_id)
+        # 页面里的配置没有供应商 id，按推理地址判断；已保存的供应商沿用按供应商判断。
+        active = (self._local_service_active_usage(str(profile.get("base_url") or ""))
+                  if isinstance(body.get("kvmem_deploy"), dict) else self._kvmem_active_usage(provider_id))
         if active:
             return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 KVMem 配置，请先等待或取消任务", "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
         from naiba.kvmem import KVMemError, KVMemClient

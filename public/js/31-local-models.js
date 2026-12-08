@@ -1,0 +1,375 @@
+// 「设置 → 本地模型」：KVMem / Basalt 的控制台。
+// 只负责把本机模型启动起来、停下来、看占用；启动后到「API 供应商」里添加对应的本地预设即可使用。
+// 页面里填的路径和参数直接随请求发给后端，不要求先保存，也不依赖任何供应商卡片。
+import { $, api, state, toast } from './01-core.js';
+import { ensureResourceMonitor, KVMEM_FAIL_STATES, KVMEM_POLL_INTERVAL_MS, KVMEM_POLL_LIMITS } from './07-models-agents.js';
+
+const KINDS = {
+  kvmem: { label: 'KVMem', prefix: 'lmKvmem', body: 'kvmem_deploy' },
+  basalt: { label: 'Basalt', prefix: 'lmBasalt', body: 'basalt_config' },
+};
+const STATUS_LABELS = {
+  stopped: '未启动', starting: '启动中', stopping: '停止中', ready: '运行中', running: '运行中',
+  failed: '启动失败', error: '读取失败', port_mismatch: '端口不一致', model_missing: '缺少模型', unknown: '未知',
+};
+const BASALT_DEFAULTS = { port: 8080, max_context: 32768, kv: 'int8' };
+const KVMEM_DEFAULTS = { manager_url: 'http://127.0.0.1:18199', base_url: 'http://127.0.0.1:18200/v1' };
+
+const runtime = {
+  kvmem: { busy: false, request: 0, status: 'unknown' },
+  basalt: { busy: false, request: 0, status: 'unknown' },
+};
+let bound = false;
+let loaded = false;
+let loading = null;
+let captureInFlight = false;
+
+const field = (kind, suffix) => $(`#${KINDS[kind].prefix}${suffix}`);
+const statusLabel = (status) => STATUS_LABELS[status] || STATUS_LABELS.unknown;
+
+// ---- 表单 ⇄ 配置 ----
+
+function collectKvmem() {
+  const rawJson = field('kvmem', 'ConfigJson').value.trim();
+  let params = {};
+  if (rawJson) {
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      throw new Error('完整启动参数不是合法 JSON，请修正或清空后再试');
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.schema_version !== 1 || typeof parsed.parameters !== 'object' || !parsed.parameters) {
+      throw new Error('完整启动参数必须是 {schema_version: 1, parameters: {...}} 结构');
+    }
+    params = { ...parsed.parameters };
+  }
+  const model = field('kvmem', 'ModelPath').value.trim();
+  if (model) params.Model = model;
+  else delete params.Model;
+  params.Backend = field('kvmem', 'Backend').value || params.Backend || '';
+  const gpu = field('kvmem', 'Gpu').value.trim();
+  if (gpu) params.Gpu = gpu;
+  else delete params.Gpu;
+  params.VisionResidency = field('kvmem', 'VisionResidency').value === 'resident' ? 'resident' : 'cpu';
+  const deploy = {
+    manager_url: field('kvmem', 'ManagerUrl').value.trim() || KVMEM_DEFAULTS.manager_url,
+    base_url: field('kvmem', 'BaseUrl').value.trim() || KVMEM_DEFAULTS.base_url,
+    install_dir: field('kvmem', 'InstallDir').value.trim(),
+  };
+  if (Object.keys(params).some((key) => params[key] !== '')) deploy.launch_config = { schema_version: 1, parameters: params };
+  return deploy;
+}
+
+function collectBasalt() {
+  const visionMode = field('basalt', 'Vision').value;
+  const gpu = field('basalt', 'VisionGpu').value.trim();
+  if (visionMode === 'gpu' && !/^\d+$/.test(gpu)) throw new Error('识图选了「指定显卡」，请填写显卡编号（数字）');
+  return {
+    install_dir: field('basalt', 'InstallDir').value.trim(),
+    model: field('basalt', 'ModelPath').value.trim(),
+    port: Number(field('basalt', 'Port').value) || BASALT_DEFAULTS.port,
+    max_context: Number(field('basalt', 'MaxContext').value) || BASALT_DEFAULTS.max_context,
+    kv: field('basalt', 'Kv').value,
+    vision: visionMode === 'gpu' ? gpu : visionMode,
+    stop_comfyui: field('basalt', 'StopComfy').checked,
+    extra_args: field('basalt', 'ExtraArgs').value.trim(),
+  };
+}
+
+const collect = (kind) => (kind === 'kvmem' ? collectKvmem() : collectBasalt());
+
+function fillKvmem(cfg = {}) {
+  const params = (cfg.launch_config && cfg.launch_config.parameters) || {};
+  field('kvmem', 'ManagerUrl').value = cfg.manager_url || KVMEM_DEFAULTS.manager_url;
+  field('kvmem', 'BaseUrl').value = cfg.base_url || KVMEM_DEFAULTS.base_url;
+  field('kvmem', 'InstallDir').value = cfg.install_dir || '';
+  field('kvmem', 'ModelPath').value = params.Model || '';
+  field('kvmem', 'Backend').value = params.Backend || '';
+  field('kvmem', 'Gpu').value = params.Gpu ?? '';
+  field('kvmem', 'VisionResidency').value = params.VisionResidency === 'resident' ? 'resident' : 'cpu';
+  field('kvmem', 'ConfigJson').value = cfg.launch_config ? JSON.stringify(cfg.launch_config, null, 2) : '';
+  field('kvmem', 'CaptureHint').textContent = '';
+}
+
+function fillBasalt(cfg = {}) {
+  field('basalt', 'InstallDir').value = cfg.install_dir || '';
+  field('basalt', 'ModelPath').value = cfg.model || '';
+  field('basalt', 'Port').value = cfg.port || BASALT_DEFAULTS.port;
+  field('basalt', 'MaxContext').value = cfg.max_context || BASALT_DEFAULTS.max_context;
+  field('basalt', 'Kv').value = cfg.kv || BASALT_DEFAULTS.kv;
+  const vision = String(cfg.vision || 'off');
+  const isGpu = /^\d+$/.test(vision);
+  field('basalt', 'Vision').value = isGpu ? 'gpu' : (['off', 'dynamic'].includes(vision) ? vision : 'off');
+  field('basalt', 'VisionGpu').value = isGpu ? vision : '';
+  field('basalt', 'StopComfy').checked = Boolean(cfg.stop_comfyui);
+  field('basalt', 'ExtraArgs').value = cfg.extra_args || '';
+  syncBasaltFields();
+}
+
+function syncBasaltFields() {
+  field('basalt', 'VisionGpuWrap').hidden = field('basalt', 'Vision').value !== 'gpu';
+  const port = Number(field('basalt', 'Port').value) || BASALT_DEFAULTS.port;
+  field('basalt', 'Address').textContent = `http://127.0.0.1:${port}/v1`;
+}
+
+function syncKvmemFields() {
+  field('kvmem', 'Address').textContent = field('kvmem', 'BaseUrl').value.trim() || KVMEM_DEFAULTS.base_url;
+}
+
+// ---- 状态行 ----
+
+function render(kind, payload) {
+  const rt = runtime[kind];
+  const status = payload?.status || 'unknown';
+  rt.status = status;
+  field(kind, 'Dot').dataset.status = status;
+  field(kind, 'Text').textContent = `状态：${statusLabel(status)}`;
+  const external = kind === 'basalt' && payload?.external && ['ready', 'running'].includes(status);
+  field(kind, 'Hint').textContent = payload?.error
+    || (external ? '该服务不是 Cat Chat 启动的，这里只显示状态，不能停止它。' : (payload?.hint || ''));
+  field(kind, 'Refresh').disabled = rt.busy;
+  field(kind, 'Start').disabled = rt.busy || ['ready', 'running', 'starting', 'stopping'].includes(status);
+  field(kind, 'Stop').disabled = rt.busy || external || ['stopped', 'stopping', 'unknown', 'error'].includes(status);
+}
+
+function requestBody(kind) {
+  return { [KINDS[kind].body]: collect(kind) };
+}
+
+// 必填项没填完时不请求后端，只在状态行提示；填完才有意义。
+function missingHint(kind) {
+  if (kind === 'basalt') {
+    if (!field('basalt', 'InstallDir').value.trim() || !field('basalt', 'ModelPath').value.trim()) return '先填写安装目录和模型文件';
+  } else if (!field('kvmem', 'InstallDir').value.trim() && !field('kvmem', 'ManagerUrl').value.trim()) {
+    return '先填写安装目录';
+  }
+  return '';
+}
+
+async function fetchStatus(kind) {
+  return api(`/api/${kind}/status`, { method: 'POST', body: requestBody(kind) });
+}
+
+export async function refreshLocalModel(kind, { quiet = true } = {}) {
+  const rt = runtime[kind];
+  if (rt.busy) return null;
+  const request = ++rt.request;
+  const missing = missingHint(kind);
+  if (missing) { render(kind, { status: 'unknown', hint: missing }); return null; }
+  let body;
+  try {
+    body = requestBody(kind);
+  } catch (error) {
+    render(kind, { status: 'unknown', error: error.message });
+    return null;
+  }
+  try {
+    const payload = await api(`/api/${kind}/status`, { method: 'POST', body });
+    if (request !== rt.request || rt.busy) return null;
+    render(kind, payload);
+    return payload;
+  } catch (error) {
+    if (request !== rt.request || rt.busy) return null;
+    render(kind, { ...(error.payload || {}), status: 'error', error: error.message });
+    if (!quiet) toast(`${KINDS[kind].label} 状态读取失败：${error.message}`);
+    return null;
+  }
+}
+
+async function runAction(kind, action) {
+  const rt = runtime[kind];
+  const label = KINDS[kind].label;
+  if (rt.busy) return;
+  const missing = missingHint(kind);
+  if (missing) { toast(missing); return; }
+  let body;
+  try {
+    body = requestBody(kind);
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
+  const request = ++rt.request;
+  rt.busy = true;
+  const alive = () => rt.busy && request === rt.request;
+  render(kind, { status: action === 'start' ? 'starting' : 'stopping' });
+  try {
+    // 启动成功后要能记住这套配置，下次打开页面直接是填好的；失败不影响启动本身。
+    if (action === 'start') await saveLocalModel(kind, { silent: true }).catch(() => {});
+    await api(`/api/${kind}/${action}`, { method: 'POST', body: { ...body, confirm: true } });
+    const targets = action === 'start' ? ['ready', 'running'] : ['stopped'];
+    const deadline = Date.now() + KVMEM_POLL_LIMITS[action];
+    let final = null;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, KVMEM_POLL_INTERVAL_MS));
+      if (!alive()) return;
+      const payload = await fetchStatus(kind).catch(() => null);
+      if (!alive()) return;
+      if (!payload) continue;
+      render(kind, targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)
+        ? payload : { ...payload, status: action === 'start' ? 'starting' : 'stopping', error: '' });
+      if (targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)) { final = payload; break; }
+    }
+    if (!alive()) return;
+    if (final && targets.includes(final.status)) {
+      toast(action === 'start' ? `${label} 模型已就绪，可以在「API 供应商」里添加本地预设使用` : `${label} 模型已停止，显存已释放`);
+    } else if (final) {
+      toast(`${label} ${action === 'start' ? '启动' : '停止'}未完成：${final.error || statusLabel(final.status)}`);
+    } else {
+      toast(action === 'start' ? `${label} 启动仍在进行，可稍后点「刷新」查看` : `${label} 停止仍未确认，可稍后点「刷新」查看`);
+    }
+  } catch (error) {
+    if (alive()) toast(`${label} 操作失败：${error.message}`);
+  } finally {
+    if (request === rt.request) {
+      rt.busy = false;
+      void refreshLocalModel(kind);
+    }
+  }
+}
+
+// ---- 保存 / 读取 ----
+
+export async function saveLocalModel(kind, { silent = false } = {}) {
+  const label = KINDS[kind].label;
+  const deploy = collect(kind);
+  const result = await api('/api/local-deploy', { method: 'POST', body: { [kind]: deploy } });
+  state.localDeploy = result.deploy || {};
+  if (!silent) toast(`${label} 配置已保存`);
+  return state.localDeploy;
+}
+
+async function onSave(kind) {
+  const button = field(kind, 'Save');
+  button.disabled = true;
+  try {
+    await saveLocalModel(kind);
+  } catch (error) {
+    toast(`保存失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function loadDeploy() {
+  if (loading) return loading;
+  loading = api('/api/local-deploy').then((result) => {
+    state.localDeploy = result.deploy || {};
+    fillKvmem(state.localDeploy.kvmem);
+    fillBasalt(state.localDeploy.basalt);
+    syncKvmemFields();
+    loaded = true;
+  }).catch((error) => {
+    toast(`读取本地模型配置失败：${error.message}`);
+    fillKvmem();
+    fillBasalt();
+    syncKvmemFields();
+  }).finally(() => { loading = null; });
+  return loading;
+}
+
+export async function openLocalModels() {
+  if (!bound) return;
+  if (!loaded) await loadDeploy();
+  ensureResourceMonitor();
+  void refreshLocalModel('kvmem');
+  void refreshLocalModel('basalt');
+}
+
+// ---- KVMem：读取当前运行配置 ----
+
+async function captureKvmem() {
+  if (captureInFlight) return;
+  const managerUrl = field('kvmem', 'ManagerUrl').value.trim() || KVMEM_DEFAULTS.manager_url;
+  const installDir = field('kvmem', 'InstallDir').value.trim();
+  const button = field('kvmem', 'Capture');
+  const hint = field('kvmem', 'CaptureHint');
+  captureInFlight = true;
+  button.disabled = true;
+  hint.textContent = '正在读取运行配置……';
+  try {
+    let payload;
+    try {
+      payload = await api('/api/kvmem/capture', { method: 'POST', body: { manager_url: managerUrl, install_dir: installDir } });
+    } catch (error) {
+      if (error.status !== 409 || !error.payload?.needs_confirm) throw error;
+      if (!confirm('KVMem 控制程序未运行。要后台拉起它读取默认参数吗？\n不会启动模型，也不会弹控制台窗口。')) {
+        hint.textContent = '';
+        return;
+      }
+      payload = await api('/api/kvmem/capture', { method: 'POST', body: { manager_url: managerUrl, install_dir: installDir, confirm: true } });
+    }
+    applyCapture(payload);
+    hint.textContent = payload.source === 'active' ? '已导入当前运行配置。' : '已导入默认参数，记得填写模型路径。';
+  } catch (error) {
+    hint.textContent = `读取失败：${error.message}`;
+  } finally {
+    captureInFlight = false;
+    button.disabled = false;
+  }
+}
+
+function applyCapture(payload) {
+  const params = (payload && payload.parameters) || {};
+  field('kvmem', 'ModelPath').value = params.Model || '';
+  field('kvmem', 'Backend').value = params.Backend || '';
+  field('kvmem', 'Gpu').value = params.Gpu ?? '';
+  field('kvmem', 'VisionResidency').value = params.VisionResidency === 'resident' ? 'resident' : 'cpu';
+  field('kvmem', 'ConfigJson').value = JSON.stringify({ schema_version: 1, parameters: params }, null, 2);
+  const gpus = Array.isArray(payload?.gpus) ? payload.gpus : [];
+  field('kvmem', 'GpuList').replaceChildren(...gpus.map((gpu) => {
+    const option = document.createElement('option');
+    option.value = gpu.uuid || '';
+    option.label = gpu.name ? `${gpu.name}（${gpu.memory_mib || '?'} MiB）` : '';
+    return option;
+  }));
+  if (!field('kvmem', 'Gpu').value && gpus.length === 1) field('kvmem', 'Gpu').value = gpus[0].uuid || '';
+}
+
+// ---- 本机原生选择器（安装目录选文件夹、模型选文件） ----
+
+async function pickPath(kind, targetSuffix, mode) {
+  const input = field(kind, targetSuffix);
+  const button = field(kind, mode === 'file' ? 'PickFile' : 'PickDir');
+  button.disabled = true;
+  try {
+    const result = await api('/api/fs/pick', {
+      method: 'POST',
+      body: {
+        mode: mode === 'file' ? 'file' : 'dir',
+        initial: input.value.trim(),
+        title: mode === 'file' ? '选择模型文件' : `选择 ${KINDS[kind].label} 安装目录`,
+      },
+    });
+    if (result.cancelled) return;
+    input.value = result.path || '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  } catch (error) {
+    toast(`选择失败：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+export function bindLocalModelsEvents() {
+  if (bound || !$('#localModelsPanel')) return;
+  bound = true;
+  for (const kind of Object.keys(KINDS)) {
+    field(kind, 'Refresh').addEventListener('click', () => void refreshLocalModel(kind, { quiet: false }));
+    field(kind, 'Start').addEventListener('click', () => void runAction(kind, 'start'));
+    field(kind, 'Stop').addEventListener('click', () => void runAction(kind, 'stop'));
+    field(kind, 'Save').addEventListener('click', () => void onSave(kind));
+    field(kind, 'PickDir').addEventListener('click', () => void pickPath(kind, 'InstallDir', 'dir'));
+    field(kind, 'PickFile').addEventListener('click', () => void pickPath(kind, 'ModelPath', 'file'));
+  }
+  field('kvmem', 'Capture').addEventListener('click', () => void captureKvmem());
+  field('kvmem', 'BaseUrl').addEventListener('input', syncKvmemFields);
+  field('basalt', 'Vision').addEventListener('change', syncBasaltFields);
+  field('basalt', 'Port').addEventListener('input', syncBasaltFields);
+  // 配置一改，旧的状态提示就过期了，等用户点「刷新」或启动时再读。
+  fillKvmem();
+  fillBasalt();
+  syncKvmemFields();
+  for (const kind of Object.keys(KINDS)) render(kind, { status: 'unknown' });
+}

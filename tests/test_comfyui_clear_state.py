@@ -179,38 +179,3 @@ function setup(rows, api) {
 '''
         result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_kvmem_old_response_and_error_cannot_overwrite_new_provider(self):
-        script = r'''
-const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-const source = fs.readFileSync('public/js/07-models-agents.js', 'utf8');
-function extract(name) {
-  const start = source.search(new RegExp('^(?:export )?(?:async )?function ' + name + '\\(', 'm'));
-  return source.slice(start, source.indexOf('\n}', start) + 2).replace(/^export /, '');
-}
-const nodes = new Map(), pending = [];
-const s = { kvmemState: { providerId: '', payload: null, busy: false, request: 0, operation: null, operations: new Map() }, current: { id: 'A' },
-  currentKvmemProvider() { return s.current; }, kvmemLabel: value => value,
-  // 顶栏药丸现在跟随供应商种类（KVMem / Basalt）；本用例只验证 KVMem 的串态保护。
-  serviceKind: () => 'kvmem', serviceName: () => 'KVMem',
-  $(key) { if (!nodes.has(key)) nodes.set(key, { dataset: {}, setAttribute() {} }); return nodes.get(key); },
-  toast() { throw Error('迟到失败不得提示'); },
-  api(url) { return new Promise((resolve, reject) => pending.push({ url, resolve, reject })); } };
-vm.createContext(s); vm.runInContext(['renderKvmemControl','refreshKvmemStatus'].map(extract).join('\n'), s);
-(async () => {
-  const a = s.refreshKvmemStatus(); s.current = { id: 'B' }; const b = s.refreshKvmemStatus();
-  assert.equal(s.kvmemState.payload, null, '切换后不展示旧状态');
-  pending[1].resolve({ status: 'ready', model: 'B-model' }); await b;
-  pending[0].resolve({ status: 'stopped', model: 'A-model' }); assert.equal(await a, null);
-  assert.equal(s.kvmemState.payload.model, 'B-model'); assert.equal(nodes.get('#kvmemStart').disabled, true);
-  const old = s.refreshKvmemStatus(); const fresh = s.refreshKvmemStatus();
-  pending[3].resolve({ status: 'running', model: 'B-new' }); await fresh;
-  pending[2].reject(Error('old error')); assert.equal(await old, null);
-  assert.equal(s.kvmemState.payload.model, 'B-new');
-  const leaving = s.refreshKvmemStatus(); s.current = null; s.renderKvmemControl();
-  pending[4].resolve({ status: 'stopped', model: 'B-old' }); assert.equal(await leaving, null);
-  assert.equal(s.kvmemState.payload, null); assert.equal(nodes.get('#kvmemControl').hidden, true);
-})().catch(error => { console.error(error); process.exitCode = 1; });
-'''
-        result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

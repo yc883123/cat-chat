@@ -60,6 +60,7 @@
   "test_llm_runtime_retry",
   "test_llm_stream",
   "test_local_image_history_flags",
+  "test_local_deploy",
   "test_manju_presets",
   "test_markdown_stream_blocks",
   "test_mobile_topbar",

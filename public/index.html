@@ -188,22 +188,6 @@
              margin-right:auto 落在「Agent 之后、[文件] 之前」——视觉不变，且不再
              随手机端操作区换行漂移（顶栏两层改版，见 styles.css 760 块注释）。 -->
         <select class="turn-jump-select" id="turnJumpSelect" aria-label="跳转到对话轮次" title="跳转到对话轮次" hidden></select>
-        <div class="kvmem-control" id="kvmemControl" hidden aria-live="polite">
-          <button class="kvmem-status-button" id="kvmemStatusButton" type="button" title="KVMem 服务状态">
-            <i id="kvmemStatusDot" class="kvmem-dot" aria-hidden="true"></i><span id="kvmemStatusLabel">KVMem</span>
-          </button>
-          <div class="kvmem-popover" id="kvmemPopover" hidden>
-            <p class="kvmem-popover-title" id="kvmemPopoverTitle">KVMem 本地服务</p>
-            <p class="kvmem-popover-summary" id="kvmemSummary"></p>
-            <div class="res-meter" data-res></div>
-            <p class="kvmem-popover-error" id="kvmemError" hidden></p>
-            <div class="kvmem-actions">
-              <button class="control-button tiny" id="kvmemRefresh" type="button">刷新</button>
-              <button class="control-button tiny" id="kvmemStart" type="button">启动</button>
-              <button class="control-button tiny" id="kvmemStop" type="button">停止</button>
-            </div>
-          </div>
-        </div>
         <!-- Agent 说明弹层：打开时会被挪到 body（fixed 定位），初始放哪不重要 -->
         <div class="agent-help-popover" id="agentHelpPopover" hidden>
           <strong>Agent 是什么？</strong>
@@ -3073,6 +3057,7 @@
         </div>
         <div class="settings-nav-group"><span class="settings-nav-heading">模型与 Agent</span>
           <button data-settings-tab="models" data-settings-search="模型 API 供应商"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3.5" width="18" height="7" rx="2.5"></rect><rect x="3" y="13.5" width="18" height="7" rx="2.5"></rect><path d="M7 7h.01M7 17h.01"></path></svg>API 供应商</button>
+          <button data-settings-tab="localmodels" data-settings-search="本地模型 KVMem Basalt 控制台 启动 停止 显存 部署"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>本地模型</button>
           <button data-settings-tab="agent" data-settings-search="角色 提示词 工具"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.5 20a7.5 7.5 0 0 1 15 0"></path></svg>Agent</button>
           <button data-settings-tab="vision" data-settings-search="图片 视觉"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>视觉</button>
         </div>
@@ -3280,6 +3265,98 @@
             <button data-provider-kind="local" type="button" role="tab">本地 API</button>
           </div>
           <div class="provider-cards" id="providerCards"></div>
+        </section>
+        <section data-settings-panel="localmodels" id="localModelsPanel" class="settings-panel" hidden>
+          <div class="settings-panel-head"><h3>本地模型</h3><p>在这里启动和停止本机的 KVMem、Basalt 模型，并查看内存与显存占用。启动后到「API 供应商」里添加对应的本地预设即可使用。</p></div>
+          <div class="settings-card local-model-card" id="localModelKvmem">
+            <div class="settings-card-head"><h4>KVMem</h4></div>
+            <div class="kvmem-service-row">
+              <span class="kvmem-service-status"><i id="lmKvmemDot" class="kvmem-dot" aria-hidden="true" data-status="unknown"></i><span id="lmKvmemText">状态：未知</span></span>
+              <button class="control-button tiny" id="lmKvmemRefresh" type="button">刷新</button>
+              <button class="control-button tiny" id="lmKvmemStart" type="button">启动</button>
+              <button class="control-button tiny" id="lmKvmemStop" type="button">停止</button>
+              <small class="hint" id="lmKvmemHint"></small>
+            </div>
+            <div class="res-meter" data-res></div>
+            <label>KVMem 安装目录<span class="kvmem-path-field"><input id="lmKvmemInstallDir" type="text" placeholder="例如 D:\kvmem-v0.19.1-windows-x64-nvidia-50-unified" spellcheck="false"><button class="control-button tiny" id="lmKvmemPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
+            <label>模型文件路径<span class="kvmem-path-field"><input id="lmKvmemModelPath" type="text" placeholder="例如 D:\models\Qwen3-32B.gguf" spellcheck="false"><button class="control-button tiny" id="lmKvmemPickFile" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
+            <div class="kvmem-config-row">
+              <label>后端
+                <select id="lmKvmemBackend">
+                  <option value="">自动（跟随控制台）</option>
+                  <option value="ninfer">ninfer</option>
+                  <option value="llamacpp">llamacpp</option>
+                  <option value="polystrata">polystrata</option>
+                </select>
+              </label>
+              <label>GPU（可选）<input id="lmKvmemGpu" type="text" list="lmKvmemGpuList" placeholder="留空自动检测；多卡时可从候选里选"><datalist id="lmKvmemGpuList"></datalist></label>
+              <label>视觉模块
+                <select id="lmKvmemVisionResidency">
+                  <option value="cpu">CPU（默认，省显存）</option>
+                  <option value="resident">常驻 GPU（快，但占显存）</option>
+                </select>
+              </label>
+            </div>
+            <div class="kvmem-config-actions">
+              <button class="control-button" id="lmKvmemCapture" type="button">读取当前运行配置</button>
+              <small class="hint" id="lmKvmemCaptureHint">模型运行时导入它的完整参数；未运行时读取默认参数（需后台拉起控制台，不启动模型）。</small>
+            </div>
+            <label>控制台地址<input id="lmKvmemManagerUrl" type="url" placeholder="http://127.0.0.1:18199"></label>
+            <small class="hint">只允许本机回环地址；控制程序没开时 Cat Chat 会后台拉起，不弹窗口。</small>
+            <label>推理接口地址<input id="lmKvmemBaseUrl" type="url" placeholder="http://127.0.0.1:18200/v1"></label>
+            <small class="hint">启动后在「API 供应商」里添加「本机 KVMem」预设，地址填 <b id="lmKvmemAddress">http://127.0.0.1:18200/v1</b>。</small>
+            <details class="kvmem-config-details">
+              <summary>完整启动参数（可选，已有参数原样保留）</summary>
+              <textarea id="lmKvmemConfigJson" rows="7" spellcheck="false" placeholder='{"schema_version": 1, "parameters": {"Context": 262144}}'></textarea>
+              <small class="hint">JSON 结构 {schema_version: 1, parameters: {...}}；上方填的模型路径、后端、GPU、视觉模块优先于这里。API Key 不保存在这里。</small>
+            </details>
+            <div class="kvmem-config-actions"><button class="control-button primary" id="lmKvmemSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
+          </div>
+          <div class="settings-card local-model-card" id="localModelBasalt">
+            <div class="settings-card-head"><h4>Basalt</h4></div>
+            <div class="kvmem-service-row">
+              <span class="kvmem-service-status"><i id="lmBasaltDot" class="kvmem-dot" aria-hidden="true" data-status="unknown"></i><span id="lmBasaltText">状态：未知</span></span>
+              <button class="control-button tiny" id="lmBasaltRefresh" type="button">刷新</button>
+              <button class="control-button tiny" id="lmBasaltStart" type="button">启动</button>
+              <button class="control-button tiny" id="lmBasaltStop" type="button">停止</button>
+              <small class="hint" id="lmBasaltHint"></small>
+            </div>
+            <div class="res-meter" data-res></div>
+            <label>Basalt 安装目录<span class="kvmem-path-field"><input id="lmBasaltInstallDir" type="text" placeholder="例如 D:\basalt\app\basalt-v0.7.0-windows-x64" spellcheck="false"><button class="control-button tiny" id="lmBasaltPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
+            <small class="hint">Basalt 解压后的根目录（里面有 bin\basalt.exe）。</small>
+            <label>模型文件路径<span class="kvmem-path-field"><input id="lmBasaltModelPath" type="text" placeholder="例如 D:\basalt\models\Qwen4-35B-A3B.basalt" spellcheck="false"><button class="control-button tiny" id="lmBasaltPickFile" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
+            <div class="kvmem-config-row">
+              <label>服务端口<input id="lmBasaltPort" type="number" min="1024" max="65535" placeholder="8080"></label>
+              <label>最大上下文<input id="lmBasaltMaxContext" type="number" min="512" max="4194304" placeholder="32768"></label>
+              <label>KV 缓存精度
+                <select id="lmBasaltKv">
+                  <option value="int8">int8（推荐，省显存）</option>
+                  <option value="fp8">fp8</option>
+                  <option value="q4_0">q4_0（最省显存）</option>
+                  <option value="fp16">fp16（最占显存）</option>
+                </select>
+              </label>
+            </div>
+            <small class="hint">启动后在「API 供应商」里添加「本机 Basalt」预设，地址填 <b id="lmBasaltAddress">http://127.0.0.1:8080/v1</b>。上下文建议不低于 32768，否则对话会因为放不下系统提示而返回空。</small>
+            <div class="kvmem-config-row">
+              <label>识图
+                <select id="lmBasaltVision">
+                  <option value="off">关闭（不能读图片）</option>
+                  <option value="dynamic">动态（借主显卡，推荐）</option>
+                  <option value="gpu">指定显卡</option>
+                </select>
+              </label>
+              <label id="lmBasaltVisionGpuWrap" hidden>显卡编号<input id="lmBasaltVisionGpu" type="number" min="0" max="15" placeholder="0"></label>
+            </div>
+            <small class="hint">模型要读图片必须在这里打开识图；「动态」不提前占显存，读图时才临时借用。</small>
+            <label class="checkbox-field"><input id="lmBasaltStopComfy" type="checkbox"><span class="checkbox-text"><b>启动前让 ComfyUI 释放显存</b><small class="hint">默认关闭。开启后启动 Basalt 前会让 ComfyUI 卸载已加载的模型（不关闭 ComfyUI 本身）。</small></span></label>
+            <details class="kvmem-config-details">
+              <summary>附加启动参数（可选，已有参数原样保留）</summary>
+              <textarea id="lmBasaltExtraArgs" rows="3" spellcheck="false" placeholder="例如 --max-running 2"></textarea>
+              <small class="hint">原样追加在 basalt serve 后面；端口、上下文、KV、识图、模型路径不能在这里重复写。</small>
+            </details>
+            <div class="kvmem-config-actions"><button class="control-button primary" id="lmBasaltSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
+          </div>
         </section>
         <section data-settings-panel="agent" hidden>
           <div class="settings-panel-head"><h3>Agent 管理</h3><p>每个 Agent 都是一份可修改的配置：<b>点开卡片即可编辑系统提示词、工具集与固定 Skill</b>，内置 Agent 同样能改。工具集在会话开始时固化，改动请新开对话生效。</p></div>
@@ -4149,94 +4226,6 @@
           </select>
         </label>
         <p class="provider-format-guide" id="providerFormatGuide" hidden></p>
-        <div class="provider-field kvmem-provider-fields" id="kvmemProviderFields" hidden>
-          <label class="checkbox-field"><input id="providerKvmemEnabled" type="checkbox"><span class="checkbox-text"><b>由 KVMem 管理（本机启停模型）</b><small class="hint">启动/停止按钮会出现在对话顶栏 Agent 右侧；不需要先打开 KVMem 控制台。</small></span></label>
-          <div class="kvmem-service-row" id="providerKvmemServiceRow">
-            <span class="kvmem-service-status"><i id="providerKvmemServiceDot" class="kvmem-dot" aria-hidden="true"></i><span id="providerKvmemServiceText">状态：未知</span></span>
-            <button class="control-button tiny" id="providerKvmemServiceRefresh" type="button">刷新</button>
-            <button class="control-button tiny" id="providerKvmemServiceStart" type="button">启动</button>
-            <button class="control-button tiny" id="providerKvmemServiceStop" type="button">停止</button>
-            <small class="hint" id="providerKvmemServiceHint"></small>
-          </div>
-          <div class="res-meter" data-res></div>
-          <label>控制台地址<input id="providerKvmemManagerUrl" type="url" placeholder="http://127.0.0.1:18199"></label>
-          <small class="hint">只允许本机回环地址；控制程序没开时 Cat Chat 会后台拉起，不弹窗口。</small>
-          <label>KVMem 安装目录<span class="kvmem-path-field"><input id="providerKvmemInstallDir" type="text" placeholder="例如 D:\kvmem-v0.19.1-windows-x64-nvidia-50-unified" spellcheck="false"><button class="control-button tiny" id="providerKvmemPickDir" type="button" data-local-picker title="在本机资源管理器里选安装目录（只在跑服务的这台电脑上可用）">选择…</button></span></label>
-          <small class="hint">KVMem 解压后的根目录（里面有 runtime、scripts、workers）。</small>
-          <label>模型文件路径<span class="kvmem-path-field"><input id="providerKvmemModelPath" type="text" placeholder="例如 D:\models\Qwen3-32B.gguf" spellcheck="false"><button class="control-button tiny" id="providerKvmemPickFile" type="button" data-local-picker title="在本机资源管理器里选模型文件（不过滤格式，.gguf / .ninfer / .safetensors 都能选）">选择…</button></span></label>
-          <div class="kvmem-config-row">
-            <label>后端
-              <select id="providerKvmemBackend">
-                <option value="">自动（跟随安装包）</option>
-                <option value="ninfer">ninfer</option>
-                <option value="llamacpp">llamacpp</option>
-                <option value="polystrata">polystrata</option>
-              </select>
-            </label>
-            <label>GPU（可选）<input id="providerKvmemGpu" type="text" list="providerKvmemGpuList" placeholder="留空自动检测；多卡时可从候选选择"><datalist id="providerKvmemGpuList"></datalist></label>
-            <label>视觉模块驻留
-              <select id="providerKvmemVisionResidency">
-                <option value="cpu">CPU（默认，省显存）</option>
-                <option value="resident">常驻 GPU（快，占显存）</option>
-              </select>
-            </label>
-          </div>
-          <div class="kvmem-config-actions">
-            <button class="control-button" id="providerKvmemCapture" type="button">读取当前运行配置</button>
-            <small class="hint" id="providerKvmemCaptureHint">模型运行时导入它的完整参数；未运行时读取默认参数（需后台拉起控制程序，不启动模型）。</small>
-          </div>
-          <details class="kvmem-config-details" id="providerKvmemDetails">
-            <summary>完整启动参数（可选，已懂参数再改）</summary>
-            <textarea id="providerKvmemConfigJson" rows="7" spellcheck="false" placeholder='{"schema_version": 1, "parameters": {"Context": 262144}}'></textarea>
-            <small class="hint">JSON 结构 {schema_version: 1, parameters: {...}}；上方填写的模型路径、后端、GPU、视觉驻留保存时优先。API Key 不保存在这里，启动时自动使用本供应商的 API Key。</small>
-          </details>
-        </div>
-        <div class="provider-field kvmem-provider-fields" id="basaltProviderFields" hidden>
-          <label class="checkbox-field"><input id="providerBasaltEnabled" type="checkbox"><span class="checkbox-text"><b>由 Basalt 管理（本机启停模型）</b><small class="hint">启动/停止按钮会出现在对话顶栏 Agent 右侧；Cat Chat 直接拉起 Basalt，不需要另开控制台。</small></span></label>
-          <div id="providerBasaltBlock" class="kvmem-provider-fields" hidden>
-            <div class="kvmem-service-row" id="providerBasaltServiceRow">
-              <span class="kvmem-service-status"><i id="providerBasaltServiceDot" class="kvmem-dot" aria-hidden="true"></i><span id="providerBasaltServiceText">状态：未知</span></span>
-              <button class="control-button tiny" id="providerBasaltServiceRefresh" type="button">刷新</button>
-              <button class="control-button tiny" id="providerBasaltServiceStart" type="button">启动</button>
-              <button class="control-button tiny" id="providerBasaltServiceStop" type="button">停止</button>
-              <small class="hint" id="providerBasaltServiceHint"></small>
-            </div>
-            <div class="res-meter" data-res></div>
-            <label>Basalt 安装目录<span class="kvmem-path-field"><input id="providerBasaltInstallDir" type="text" placeholder="例如 D:\basalt\app\basalt-v0.7.0-windows-x64" spellcheck="false"><button class="control-button tiny" id="providerBasaltPickDir" type="button" data-local-picker title="在本机资源管理器里选安装目录（只在跑服务的这台电脑上可用）">选择…</button></span></label>
-            <small class="hint">Basalt 解压后的根目录（里面有 bin\basalt.exe）。</small>
-            <label>模型文件路径<span class="kvmem-path-field"><input id="providerBasaltModelPath" type="text" placeholder="例如 D:\basalt\models\Qwen4-35B-A3B.basalt" spellcheck="false"><button class="control-button tiny" id="providerBasaltPickFile" type="button" data-local-picker title="在本机资源管理器里选 .basalt 模型文件">选择…</button></span></label>
-            <div class="kvmem-config-row">
-              <label>服务端口<input id="providerBasaltPort" type="number" min="1024" max="65535" placeholder="8080"></label>
-              <label>最大上下文<input id="providerBasaltMaxContext" type="number" min="512" max="4194304" placeholder="32768"></label>
-              <label>KV 缓存精度
-                <select id="providerBasaltKv">
-                  <option value="int8">int8（推荐，省显存）</option>
-                  <option value="fp8">fp8</option>
-                  <option value="q4_0">q4_0（最省显存）</option>
-                  <option value="fp16">fp16（最占显存）</option>
-                </select>
-              </label>
-            </div>
-            <small class="hint">端口只监听本机；推理地址会自动写成 http://127.0.0.1:端口/v1。</small>
-            <div class="kvmem-config-row">
-              <label>识图
-                <select id="providerBasaltVision">
-                  <option value="off">关闭（不能发图片）</option>
-                  <option value="dynamic">动态（借主显卡，推荐）</option>
-                  <option value="gpu">指定显卡</option>
-                </select>
-              </label>
-              <label id="providerBasaltVisionGpuWrap" hidden>显卡编号<input id="providerBasaltVisionGpu" type="number" min="0" max="15" placeholder="0"></label>
-            </div>
-            <small class="hint">图片始终在显卡上读取，不提供 CPU 选项。「动态」平时不占显存，读图的瞬间借用，读完自动归还。</small>
-            <label class="checkbox-field"><input id="providerBasaltStopComfy" type="checkbox"><span class="checkbox-text"><b>启动前让 ComfyUI 释放显存</b><small class="hint">默认关闭。开启后启动 Basalt 前会让 ComfyUI 卸载已加载的模型（不关闭 ComfyUI 本身）。</small></span></label>
-            <details class="kvmem-config-details" id="providerBasaltDetails">
-              <summary>附加启动参数（可选，已懂参数再改）</summary>
-              <textarea id="providerBasaltExtraArgs" rows="3" spellcheck="false" placeholder="例如 --max-running 2"></textarea>
-              <small class="hint">原样追加在 basalt serve 后面；端口、上下文、KV、识图、监听地址和密钥不能在这里改。</small>
-            </details>
-          </div>
-        </div>
         <div class="provider-field provider-model-field">
           <label for="providerModelTrigger">模型名称</label>
           <span class="model-picker">

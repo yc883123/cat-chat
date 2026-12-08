@@ -143,6 +143,19 @@ class BasaltProviderStoreTests(unittest.TestCase):
             self.assertNotIn("basalt_config", again)
             self.assertNotIn("basalt_config", store.model_profiles("local")[0])
 
+    def test_first_save_does_not_need_a_running_service_for_the_model_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = self._store(directory)
+            model = str(Path(directory) / "Qwen-test.basalt")
+            saved = self._save(store, service_manager="basalt", model="", basalt_config={"model": model})
+            self.assertEqual(saved["model"], "Qwen-test.basalt")  # 用模型文件名占位，启动后可再检查
+            nameless = self._save(store, id="ba2", service_manager="basalt", model="", basalt_config={})
+            self.assertEqual(nameless["model"], "basalt")
+            kept = self._save(store, id="ba3", service_manager="basalt", model="mine", basalt_config={"model": model})
+            self.assertEqual(kept["model"], "mine")  # 用户自己填的不被覆盖
+            with self.assertRaises(ValueError):  # 不是 Basalt 的空模型名照旧拒绝
+                self._save(store, id="plain", model="")
+
     def test_kvmem_still_works_and_basalt_rejects_online(self):
         with tempfile.TemporaryDirectory() as directory:
             store = self._store(directory)

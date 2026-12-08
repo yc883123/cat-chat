@@ -2260,7 +2260,7 @@ class ConfigStore:
                 if key not in {
                     "access_token", "providers", "mcp_servers",
                     "temperature", "max_tokens", "context_size", "conversation_prompt_presets",
-                    "tool_sets",
+                    "tool_sets", "local_deploy",
                 }
             }
             result["resolved_workspace_dir"] = str(self.resolve_workspace_dir())
@@ -2270,6 +2270,72 @@ class ConfigStore:
             # Skill 大小上限的当前生效值：导入对话框文案与前端预检都用这份服务端算好的值。
             result["skill_size_limits"] = self.skill_size_limits()
             return result
+
+    # —— 「本地模型」页：KVMem / Basalt 的部署配置（路径与启动参数）。
+    # 与「API 供应商」解耦：这里只负责把模型启动起来，推理地址对应的是用户在 API 供应商里建的普通本地供应商。
+    def normalize_kvmem_deploy(self, raw: Any) -> dict[str, Any]:
+        from naiba.kvmem import validate_manager_url
+        raw = raw if isinstance(raw, dict) else {}
+        base_url = str(raw.get("base_url") or "http://127.0.0.1:18200/v1").strip().rstrip("/")
+        if not base_url.startswith(("http://", "https://")):
+            raise ValueError("KVMem 推理地址必须以 http:// 或 https:// 开头")
+        result: dict[str, Any] = {
+            "manager_url": validate_manager_url(raw.get("manager_url")),
+            "base_url": base_url,
+            "install_dir": self._kvmem_install_dir(raw.get("install_dir")),
+        }
+        launch = self._kvmem_launch_config(raw.get("launch_config"))
+        if launch:
+            result["launch_config"] = launch
+        return result
+
+    def get_local_deploy(self) -> dict[str, Any]:
+        """读取部署配置；某一项还没有时，从已有的 KVMem / Basalt 托管供应商迁移一份（只复制，不改供应商）。"""
+        from naiba import basalt
+        with self.lock:
+            stored = self.data.get("local_deploy")
+            stored = dict(stored) if isinstance(stored, dict) else {}
+            providers = [item for item in self.data.get("providers", []) if item.get("kind") == "local"]
+            migrated = False
+            if "kvmem" not in stored:
+                legacy = next((item for item in providers if str(item.get("service_manager") or "") == "kvmem"), None)
+                if legacy:
+                    stored["kvmem"] = {
+                        "manager_url": legacy.get("service_manager_url"), "base_url": legacy.get("base_url"),
+                        "install_dir": legacy.get("kvmem_install_dir"), "launch_config": legacy.get("kvmem_launch_config"),
+                    }
+                    migrated = True
+            if "basalt" not in stored:
+                legacy = next((item for item in providers if str(item.get("service_manager") or "") == "basalt"
+                               and isinstance(item.get("basalt_config"), dict)), None)
+                if legacy:
+                    stored["basalt"] = dict(legacy["basalt_config"])
+                    migrated = True
+            result: dict[str, Any] = {}
+            for name, normalizer in (("kvmem", self.normalize_kvmem_deploy), ("basalt", basalt.normalize_config)):
+                if name in stored:
+                    try:
+                        result[name] = normalizer(stored[name])
+                    except ValueError:
+                        continue  # 旧数据不合规就当没有，让用户在页面里重填
+            if migrated:
+                self.data["local_deploy"] = result
+                self.save()
+            return result
+
+    def update_local_deploy(self, values: Any) -> dict[str, Any]:
+        from naiba import basalt
+        if not isinstance(values, dict):
+            raise ValueError("本地模型配置必须是对象")
+        with self.lock:
+            current = self.get_local_deploy()
+            if "kvmem" in values:
+                current["kvmem"] = self.normalize_kvmem_deploy(values["kvmem"])
+            if "basalt" in values:
+                current["basalt"] = basalt.normalize_config(values["basalt"])
+            self.data["local_deploy"] = current
+            self.save()
+            return dict(current)
 
     def onebot_config(self) -> dict[str, Any]:
         """运行时读取 QQ 渠道配置（含口令；只供服务端装配与校验，不外发）。"""
@@ -3973,6 +4039,12 @@ class ConfigStore:
                 # Basalt 的推理地址由端口决定，保持与配置一致，避免两处各写一个。
                 from naiba.basalt import inference_url as _basalt_url
                 payload["base_url"] = _basalt_url(payload["basalt_config"]["port"])
+                if not payload["model"]:
+                    # 服务没启动时拿不到模型名，不能让「先启动才能查模型、先保存才能启动」成为死循环：
+                    # 先用模型文件名占位（Basalt 的 /v1/models 报的也是文件名，请求里的模型名它不校验，
+                    # 只是不能为空）；启动后「检查模型」会换成它实际返回的名称。
+                    model_file = str(payload["basalt_config"].get("model") or "").strip()
+                    payload["model"] = Path(model_file).name or "basalt"
                 service_manager = ""
                 service_manager_url = ""
             elif service_manager:

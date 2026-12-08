@@ -8051,21 +8051,11 @@ details.comfyui-saveas-group > summary { font-size: 11.5px; color: var(--muted);
 }
 
 /* ============ KVMem 对话顶栏控制（仅 KVMem provider 显示） ============ */
-.kvmem-control { position: relative; display: inline-flex; flex: none; align-items: center; }
-.kvmem-control[hidden] { display: none; }
-.kvmem-status-button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--muted); cursor: pointer; font: inherit; font-size: 11px; }
-.kvmem-status-button:hover { color: var(--text); border-color: var(--accent); }
 /* 状态点通用（顶栏 + 供应商设置页共用）；颜色按 data-status 落位。 */
 .kvmem-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .kvmem-dot[data-status="ready"], .kvmem-dot[data-status="running"] { background: var(--success); }
 .kvmem-dot[data-status="starting"], .kvmem-dot[data-status="stopping"] { background: var(--warning); }
 .kvmem-dot[data-status="failed"], .kvmem-dot[data-status="error"], .kvmem-dot[data-status="port_mismatch"], .kvmem-dot[data-status="model_missing"] { background: var(--danger); }
-.kvmem-popover { position: absolute; z-index: 50; top: calc(100% + 8px); left: 0; width: min(330px, 86vw); padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-3); }
-.kvmem-popover[hidden] { display: none; }
-.kvmem-popover-title { margin: 0; font-weight: 700; font-size: 12px; }
-.kvmem-popover-summary, .kvmem-popover-error { margin: 7px 0; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
-.kvmem-popover-error { color: var(--danger); }
-.kvmem-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 /* KVMem 供应商设置：后端/GPU 并排（窄屏自动换行）；读取运行配置一行；完整参数收进折叠区。 */
 .kvmem-config-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 /* KVMem 供应商设置：勾选「由 KVMem 管理」后出现的服务启停行（状态 + 刷新/启动/停止）。 */
@@ -12995,5 +12985,13 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
 .res-meter progress { display: block; width: 100%; height: 3px; margin-top: 3px; accent-color: var(--accent); }
 .res-meter progress.hot { accent-color: var(--warning); }
 .res-meter .res-na { opacity: .55; }
-.kvmem-popover .res-meter { margin: 8px 0 4px; }
 .kvmem-service-row + .res-meter { margin: 2px 0 4px; }
+
+/* 设置 → 本地模型：每张卡里的字段纵向排开，提示文字贴着它说明的那一项 */
+.local-model-card { display: flex; flex-direction: column; gap: 10px; }
+.local-model-card > label { display: flex; flex-direction: column; gap: 4px; }
+.local-model-card > label.checkbox-field { flex-direction: row; }
+.local-model-card > .hint, .local-model-card > small.hint { margin: -4px 0 2px; }
+.local-model-card .kvmem-config-actions { margin-top: 2px; }
+.local-model-card .kvmem-config-actions .control-button { flex: 0 0 auto; }
+.local-model-card .kvmem-config-actions + label { margin-top: 4px; }

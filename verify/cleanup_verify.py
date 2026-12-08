@@ -115,7 +115,7 @@ KEEP = {
     "auto_compaction_e2e.py", "auto_compaction_e2e.cjs",
     "compaction_faults_e2e.py", "compaction_faults_e2e.cjs",
     "_serve_workbench_txt.py", "workbench_txt_smoke.cjs",
-    "_serve_clear_kvmem.py", "clear_kvmem_smoke.cjs",
+    "_serve_clear_kvmem.py", "clear_kvmem_smoke.cjs", "_serve_local_models.py", "local_models_smoke.cjs",
     # 工具分类改版冒烟（§六 已登记；Python 自编排 + Node 检查）
     "tool_groups_smoke.py", "tool_groups_smoke.cjs",
     # 工具集「已配好再打开要看清用了哪些工具」冒烟（§六 已登记；Python 自编排起隔离实例 +

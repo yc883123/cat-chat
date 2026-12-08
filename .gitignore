@@ -246,6 +246,8 @@ verify/claude-cache-diagnostic/*
 !verify/workbench_txt_smoke.cjs
 !verify/_serve_clear_kvmem.py
 !verify/clear_kvmem_smoke.cjs
+!verify/_serve_local_models.py
+!verify/local_models_smoke.cjs
 !verify/_serve_tmp.py
 !verify/run_freeze_smoke.py
 # 对话侧栏批量管理（2026-11-12 入库）：隔离实例播种多工作区/收藏/归档/带任务会话，

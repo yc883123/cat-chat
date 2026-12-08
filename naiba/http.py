@@ -329,6 +329,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path.startswith("/api/super-agent/threads/"):
             thread_id = path[len("/api/super-agent/threads/") :].strip("/")
             self._json(*self.app.api_super_agent_thread(thread_id))
+        elif path == "/api/local-deploy":
+            self._json(self.app.api_local_deploy())
         elif path == "/api/provider-presets":
             # 供应商预设表（「只填 API Key」的接入模板）：设置弹层与首启引导共用同一份。
             self._json(self.app.api_provider_presets())
@@ -1470,6 +1472,28 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._json(self.app.api_upsert_model_profile(body))
             except Exception as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        elif path == "/api/local-deploy":
+            self._json(*self.app.api_local_deploy_save(body))
+        elif path in ("/api/basalt/status", "/api/basalt/start", "/api/basalt/stop"):
+            # 「本地模型」页里的配置直接带在请求体里（body.basalt_config），不要求已保存；
+            # 旧的已保存供应商可附带 provider_id。
+            action = path.rsplit("/", 1)[-1]
+            provider_id = str(body.get("provider_id") or "")
+            if action == "status":
+                self._json(*self.app.api_basalt_status(provider_id, body))
+            elif action == "start":
+                self._json(*self.app.api_basalt_start(provider_id, body))
+            else:
+                self._json(*self.app.api_basalt_stop(provider_id, body))
+        elif path in ("/api/kvmem/status", "/api/kvmem/start", "/api/kvmem/stop"):
+            action = path.rsplit("/", 1)[-1]
+            provider_id = str(body.get("provider_id") or "")
+            if action == "status":
+                self._json(*self.app.api_kvmem_status(provider_id, body))
+            elif action == "start":
+                self._json(*self.app.api_kvmem_start(provider_id, body))
+            else:
+                self._json(*self.app.api_kvmem_stop(provider_id, body))
         elif path.startswith("/api/providers/") and path.endswith("/basalt/start"):
             provider_id = path[len("/api/providers/"):-len("/basalt/start")].strip("/")
             self._json(*self.app.api_basalt_start(provider_id, body))

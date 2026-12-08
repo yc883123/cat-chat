@@ -39,11 +39,9 @@ const context = {
   providerPresets: () => [{}], providerPresetById: () => ({}),
   renderProviderPresetGrid() {}, fillProviderPresetGuide() {}, refreshProviderPresetGrid() {},
   syncProviderKindOptions() {}, updateProviderFormatGuide() {}, updateProviderContextField() {},
-  updateProviderKvmemFields() {}, updateProviderVisionHint() {}, updateUnloadModelButton() {},
+  updateProviderVisionHint() {}, updateUnloadModelButton() {},
   renderProviderModelOverrides() {}, syncModelSelectTrigger() {},
   // 09-settings.js 保存供应商后会刷新 KVMem 服务状态；这里是只提取部分函数的
-  // vm 沙箱，给个空桩即可，真实模块里 refreshProviderKvmemService 是同文件 export。
-  refreshProviderKvmemService: async () => ({}),
   // 打开已存供应商时回填 Basalt 表单；与 KVMem 同理，沙箱里给空桩。
   fillProviderBasaltForm() {},
   ensureResourceMonitor() {},
@@ -123,15 +121,13 @@ const cases = {
   },
   async local_and_probe() {
     profiles.push({ ...data(), kind: 'local', request_format: 'llama_cpp', local_backend: 'llama_cpp',
-      service_manager: 'kvmem', service_manager_url: 'http://127.0.0.1:18199',
       context_window_source: 'local_probe' });
     context.copyProvider('original');
     assert.equal($('#providerContextWindow').value, '', '探测缓存不能固化成显式窗口');
     const values = context.providerFormValue();
     assert.equal(values.kind, 'local');
     assert.equal(values.local_backend, 'llama_cpp');
-    assert.equal(values.service_manager, 'kvmem');
-    assert.equal(values.service_manager_url, 'http://127.0.0.1:18199');
+    assert.equal(Object.hasOwn(values, 'service_manager'), false, '供应商表单不再携带托管绑定');
     assert.equal(values.api_key, '');
   },
   async late_secret() {

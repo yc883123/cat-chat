@@ -7,9 +7,9 @@ import { closeContextUsagePopover, closeImageLightbox, continueAfterContextWarni
 import { branchMessage, cancelActiveEdit, cancelCompaction, cancelSessionStart, confirmActiveEdit, deleteMessageFlow, fillContextResetSeed, initTurnRail, isNearBottom, jobWaitAction, regenerateMessage, setStickToBottom, startEditMessage, startNewSession, undoLastDelete } from "./04-messages.js";
 import { authenticate, enableLanAccess, initialize } from "./05-bootstrap.js";
 import { switchPermissionMode } from "./06-tasks-plans.js";
-import { bindKvmemControls, checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
+import { checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
-import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, captureProviderKvmem, hideLocalPickers, pickKvmemPath, providerKvmemServiceAction, refreshProviderKvmemService, providerBasaltServiceAction, refreshProviderBasaltService, syncProviderBasaltPort, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderKvmemFields, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
+import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, hideLocalPickers, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
 import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
 import { commitSkillSelection, hideSkillPopup, insertSkillRefAtCursor, moveSkillPopupSelection, popupState, positionSkillPopup, renderInputMirror, resizeTextarea, setSkillPopupSelection, skillList, syncComposerMirrorScroll, toggleComposerExpanded, updateSkillPopup } from "./13-skill-refs.js";
@@ -36,6 +36,7 @@ import { bindNovelEvents } from "./25-novel.js";
 import { bindWriterEvents } from "./27-writer.js";
 import { bindSuperAgentEvents, closeSuperAgentView, openSuperAgentView } from "./28-super-agent.js";
 import { bindOnebotSettingsEvents, openOnebotSettings, closeOnebotSettings } from "./30-onebot-settings.js";
+import { bindLocalModelsEvents, openLocalModels } from "./31-local-models.js";
 import { bindChatStatusEvents, closeChatStatusPopover } from "./32-chat-status.js";
 import { bindGenuiObserver } from "./33-genui.js";
 import { bindCrewChat } from "./35-crew-chat.js";
@@ -1038,6 +1039,7 @@ export function bindEvents() {
     },
   });
   bindOnebotSettingsEvents();
+  bindLocalModelsEvents();
   // 顶层应用入口唯一绑定点：Chat / Studio / 任务总管。
   $('#openChatMode')?.addEventListener('click', () => {
     if (state.appView === 'studio') closeStudioView();
@@ -1216,7 +1218,6 @@ export function bindEvents() {
     if (state.contextUsage) renderContextUsage();
   });
   $('#agentSelect').addEventListener('change', saveAgentSelection);
-  bindKvmemControls();
   $('#openSkills').addEventListener('click', () => {
     // 打开即重渲染：清掉上一会话可能残留的「已引用」标签与计数（quotedSkillIds
     // 在 openConversation 里已重置，但列表内容是打开前渲染的）；「查看说明」展开态同样回收。
@@ -2414,7 +2415,6 @@ export function bindEvents() {
   $('#providerFormat').addEventListener('change', () => {
     syncProviderKindOptions();
     updateProviderFormatGuide();
-    updateProviderKvmemFields();
     updateProviderContextField();
   });
   bindModelPickerDialog();
@@ -2428,33 +2428,7 @@ export function bindEvents() {
   $('#applyProviderContextCapability').addEventListener('click', () => applyProviderCapability('context_window'));
   $('#applyProviderMaxOutputCapability').addEventListener('click', () => applyProviderCapability('max_output_tokens'));
   $('#providerSupportsImages').addEventListener('change', updateProviderVisionHint);
-  $('#providerKvmemEnabled')?.addEventListener('change', () => { state.providerKvmemEnabled = $('#providerKvmemEnabled').checked; updateProviderKvmemFields(); });
-  $('#providerKvmemCapture')?.addEventListener('click', () => void captureProviderKvmem());
-  // 安装目录选文件夹、模型选文件：真对话框开在本机，手机访问时由 hideLocalPickers 隐藏。
-  $('#providerKvmemPickDir')?.addEventListener('click', () => void pickKvmemPath('providerKvmemInstallDir', 'dir'));
-  $('#providerKvmemPickFile')?.addEventListener('click', () => void pickKvmemPath('providerKvmemModelPath', 'file'));
   hideLocalPickers();
-  // 设置页服务启停（勾选「由 KVMem 管理」后出现在区块顶部）。
-  $('#providerKvmemServiceRefresh')?.addEventListener('click', () => void refreshProviderKvmemService({ quiet: false }));
-  // Basalt：勾选与 KVMem 互斥，启停行、路径选择、端口联动 API 地址。
-  $('#providerBasaltEnabled')?.addEventListener('change', () => {
-    if ($('#providerBasaltEnabled').checked && $('#providerKvmemEnabled')?.checked) {
-      $('#providerKvmemEnabled').checked = false;
-      state.providerKvmemEnabled = false;
-    }
-    updateProviderKvmemFields();
-    if ($('#providerBasaltEnabled').checked) syncProviderBasaltPort();
-  });
-  $('#providerKvmemEnabled')?.addEventListener('change', () => { if ($('#providerKvmemEnabled').checked && $('#providerBasaltEnabled')) $('#providerBasaltEnabled').checked = false; updateProviderKvmemFields(); });
-  $('#providerBasaltVision')?.addEventListener('change', () => updateProviderKvmemFields());
-  $('#providerBasaltPort')?.addEventListener('input', () => syncProviderBasaltPort());
-  $('#providerBasaltPickDir')?.addEventListener('click', () => void pickKvmemPath('providerBasaltInstallDir', 'dir', 'Basalt'));
-  $('#providerBasaltPickFile')?.addEventListener('click', () => void pickKvmemPath('providerBasaltModelPath', 'file', 'Basalt'));
-  $('#providerBasaltServiceRefresh')?.addEventListener('click', () => void refreshProviderBasaltService({ quiet: false }));
-  $('#providerBasaltServiceStart')?.addEventListener('click', () => void providerBasaltServiceAction('start'));
-  $('#providerBasaltServiceStop')?.addEventListener('click', () => void providerBasaltServiceAction('stop'));
-  $('#providerKvmemServiceStart')?.addEventListener('click', () => void providerKvmemServiceAction('start'));
-  $('#providerKvmemServiceStop')?.addEventListener('click', () => void providerKvmemServiceAction('stop'));
   $('#toggleProviderKey').addEventListener('click', toggleProviderKey);
   $('#providerApiKey').addEventListener('input', (event) => {
     if (event.target.value) $('#providerKeyStatus').textContent = '待保存';
@@ -3670,6 +3644,7 @@ export async function backupData() {
 export function switchSettingsTab(name) {
   if (name === 'onebot') void openOnebotSettings();
   else closeOnebotSettings();
+  if (name === 'localmodels') void openLocalModels();
   $$('.settings-nav button').forEach((button) => button.classList.toggle('active', button.dataset.settingsTab === name));
   $$('[data-settings-panel]').forEach((panel) => { panel.hidden = panel.dataset.settingsPanel !== name; });
   // 标题栏副标题跟随当前分类；切换后内容区回到顶部，避免带着上一页的滚动位置。

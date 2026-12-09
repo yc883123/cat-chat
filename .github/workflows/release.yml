@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.3.2-beta
-  RELEASE_TAG: v5.3.2-beta
+  RELEASE_VERSION: 5.3.3-beta
+  RELEASE_TAG: v5.3.3-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.3.2-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.3.3-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.3.2-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.3.3-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.3.2 Beta release
+      - name: Publish 5.3.3 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.3.2 Beta
+          name: Cat Chat 5.3.3 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,9 +251,7 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.3.2 Beta：本机 Strata 接入与识图判定修正
-            设置 → 本地模型新增 Strata 面板：填好安装目录和模型文件夹就能直接启动、停止并查看状态，同时新增「本机 Strata」API 预设，检测模型后即可对话。
-            Strata 面板的「附加启动参数」现在可以填 --family 和 --model，自己下载的模型文件夹也能按正确的模型族启动；监听范围、端口和鉴权仍然不能经这里改。
-            识图判定修正：检测模型时会读取 Strata 报告的输入类型，支持图片的模型会直接标成「支持图片」；子代理判断能否看图也改为先读服务实际能力，和主对话一致，不再因为模型名里没有 vl 之类的字样被当成纯文本。
-            修复：输入「/」弹出的引用窗口里，skill 优先显示别名，鼠标悬停时提示本名。
-            Cat Chat 5.3.2 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.3.3 Beta：本地模型页占用条刷新修复
+            修复：设置 → 本地模型页关闭后重新打开，占用条会重新开始刷新，不再停在旧数值。
+            本机 Strata 已用 Qwen4-35B-A3B（UD-Q6_K）实测：选「本机 Strata」预设检测模型后，文字对话和图片理解都能正常使用。
+            Cat Chat 5.3.3 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

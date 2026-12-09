@@ -313,6 +313,9 @@ function loadDeploy() {
 export async function openLocalModels() {
   if (!bound) return;
   if (!loaded) await loadDeploy();
+  // 切标签时本函数在面板取消隐藏之前被调用；已加载过就没有 await，ensureResourceMonitor 会看到面板仍隐藏而不启动。
+  // 让出一拍，等 switchSettingsTab 把面板显示出来再启动占用轮询。
+  await new Promise((resolve) => setTimeout(resolve, 0));
   ensureResourceMonitor();
   void refreshLocalModel('kvmem');
   void refreshLocalModel('basalt');
@@ -397,6 +400,12 @@ async function pickPath(kind, targetSuffix, mode, buttonSuffix = '') {
 export function bindLocalModelsEvents() {
   if (bound || !$('#localModelsPanel')) return;
   bound = true;
+  // 设置窗口关闭后占用轮询会自行停掉；再次打开时若仍停在本地模型页，没有切标签动作，需要在这里重新启动。
+  const settingsDialog = $('#settingsDialog');
+  if (settingsDialog) {
+    new MutationObserver(() => { if (settingsDialog.open) ensureResourceMonitor(); })
+      .observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
+  }
   for (const kind of Object.keys(KINDS)) {
     field(kind, 'Refresh').addEventListener('click', () => void refreshLocalModel(kind, { quiet: false }));
     field(kind, 'Start').addEventListener('click', () => void runAction(kind, 'start'));

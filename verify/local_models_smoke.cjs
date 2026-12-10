@@ -60,9 +60,12 @@ const STRATA_MODEL = process.env.NAIBA_SMOKE_STRATA_MODEL;
     // KVMem 没填安装目录：只提示，不请求
     await page.locator('#lmKvmemRefresh').click();
     assert.equal(await page.locator('#lmKvmemStart').isDisabled(), false);
+    await page.locator('[data-local-model-tab="basalt"]').click();
+    assert.equal(await page.locator('#localModelKvmem').isHidden(), true, '一次只显示一张卡');
     await page.locator('#lmBasaltVision').selectOption('gpu');
     assert.equal(await page.locator('#lmBasaltVisionGpuWrap').isVisible(), true);
     await page.locator('#lmBasaltVision').selectOption('dynamic');
+    await page.locator('[data-local-model-tab="kvmem"]').click();
 
     // 保存 KVMem 配置，再从服务端读回
     await page.locator('#lmKvmemInstallDir').fill('D:\\kvmem-fixture');
@@ -79,6 +82,7 @@ const STRATA_MODEL = process.env.NAIBA_SMOKE_STRATA_MODEL;
     assert.equal(saved.deploy.strata.port, 18876, '保存 KVMem 不能动 Strata 的配置');
 
     // 保存 Strata 配置：只改它自己，端口变化同步到地址提示
+    await page.locator('[data-local-model-tab="strata"]').click();
     await page.locator('#lmStrataPort').fill('18899');
     await page.locator('#lmStrataMaxContext').fill('65536');
     assert.equal(await page.locator('#lmStrataAddress').textContent(), 'http://127.0.0.1:18899/v1');
@@ -90,8 +94,9 @@ const STRATA_MODEL = process.env.NAIBA_SMOKE_STRATA_MODEL;
     assert.equal(savedStrata.deploy.basalt.port, 18877, '保存 Strata 不能动 Basalt 的配置');
     assert.equal(savedStrata.deploy.kvmem.install_dir, 'D:\\kvmem-fixture');
 
+    assert.equal(await page.locator('#localModelsPanel [data-res]').count(), 1, '占用条只有顶部一条，三家共用');
     // 占用条在本页可见
-    await page.waitForFunction(() => document.querySelectorAll('#localModelsPanel [data-res] .res-item').length >= 3);
+    await page.waitForFunction(() => document.querySelectorAll('#localModelsPanel [data-res] .res-item').length >= 2);
 
     await page.screenshot({ path: path.join(OUTPUT, 'local-models-desktop.png'), fullPage: false });
     await page.setViewportSize({ width: 375, height: 800 });

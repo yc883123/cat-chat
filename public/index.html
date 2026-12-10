@@ -3268,6 +3268,12 @@
         </section>
         <section data-settings-panel="localmodels" id="localModelsPanel" class="settings-panel" hidden>
           <div class="settings-panel-head"><h3>本地模型</h3><p>在这里启动和停止本机的 KVMem、Basalt、Strata 模型，并查看内存与显存占用。启动后到「API 供应商」里添加对应的本地预设即可使用。</p></div>
+          <div class="res-meter local-models-meter" data-res></div>
+          <div class="provider-scope-tabs local-model-tabs" role="tablist" aria-label="本地模型">
+            <button class="active" type="button" role="tab" aria-selected="true" data-local-model-tab="kvmem">KVMem</button>
+            <button type="button" role="tab" aria-selected="false" data-local-model-tab="basalt">Basalt</button>
+            <button type="button" role="tab" aria-selected="false" data-local-model-tab="strata">Strata</button>
+          </div>
           <div class="settings-card local-model-card" id="localModelKvmem">
             <div class="settings-card-head"><h4>KVMem</h4></div>
             <div class="kvmem-service-row">
@@ -3277,7 +3283,6 @@
               <button class="control-button tiny" id="lmKvmemStop" type="button">停止</button>
               <small class="hint" id="lmKvmemHint"></small>
             </div>
-            <div class="res-meter" data-res></div>
             <label>KVMem 安装目录<span class="kvmem-path-field"><input id="lmKvmemInstallDir" type="text" placeholder="例如 D:\kvmem-v0.19.1-windows-x64-nvidia-50-unified" spellcheck="false"><button class="control-button tiny" id="lmKvmemPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
             <label>模型文件路径<span class="kvmem-path-field"><input id="lmKvmemModelPath" type="text" placeholder="例如 D:\models\Qwen3-32B.gguf" spellcheck="false"><button class="control-button tiny" id="lmKvmemPickFile" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
             <div class="kvmem-config-row">
@@ -3312,7 +3317,7 @@
             </details>
             <div class="kvmem-config-actions"><button class="control-button primary" id="lmKvmemSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
           </div>
-          <div class="settings-card local-model-card" id="localModelBasalt">
+          <div class="settings-card local-model-card" id="localModelBasalt" hidden>
             <div class="settings-card-head"><h4>Basalt</h4></div>
             <div class="kvmem-service-row">
               <span class="kvmem-service-status"><i id="lmBasaltDot" class="kvmem-dot" aria-hidden="true" data-status="unknown"></i><span id="lmBasaltText">状态：未知</span></span>
@@ -3321,7 +3326,6 @@
               <button class="control-button tiny" id="lmBasaltStop" type="button">停止</button>
               <small class="hint" id="lmBasaltHint"></small>
             </div>
-            <div class="res-meter" data-res></div>
             <label>Basalt 安装目录<span class="kvmem-path-field"><input id="lmBasaltInstallDir" type="text" placeholder="例如 D:\basalt\app\basalt-v0.7.0-windows-x64" spellcheck="false"><button class="control-button tiny" id="lmBasaltPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
             <small class="hint">Basalt 解压后的根目录（里面有 bin\basalt.exe）。</small>
             <label>模型文件路径<span class="kvmem-path-field"><input id="lmBasaltModelPath" type="text" placeholder="例如 D:\basalt\models\Qwen4-35B-A3B.basalt" spellcheck="false"><button class="control-button tiny" id="lmBasaltPickFile" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
@@ -3357,7 +3361,7 @@
             </details>
             <div class="kvmem-config-actions"><button class="control-button primary" id="lmBasaltSave" type="button">保存配置</button><small class="hint">点「启动」时也会顺手保存，不需要先保存。</small></div>
           </div>
-          <div class="settings-card local-model-card" id="localModelStrata">
+          <div class="settings-card local-model-card" id="localModelStrata" hidden>
             <div class="settings-card-head"><h4>Strata</h4></div>
             <div class="kvmem-service-row">
               <span class="kvmem-service-status"><i id="lmStrataDot" class="kvmem-dot" aria-hidden="true" data-status="unknown"></i><span id="lmStrataText">状态：未知</span></span>
@@ -3366,7 +3370,6 @@
               <button class="control-button tiny" id="lmStrataStop" type="button">停止</button>
               <small class="hint" id="lmStrataHint"></small>
             </div>
-            <div class="res-meter" data-res></div>
             <label>Strata 安装目录<span class="kvmem-path-field"><input id="lmStrataInstallDir" type="text" placeholder="例如 D:\strata\data\terminal\current" spellcheck="false"><button class="control-button tiny" id="lmStrataPickDir" type="button" data-local-picker title="在本机资源管理器里选（只能在运行 Cat Chat 的这台电脑上用）">选择</button></span></label>
             <small class="hint">Strata 终端版的根目录（里面有 bin\strata.cmd）。</small>
             <label>模型路径<span class="kvmem-path-field"><input id="lmStrataModelPath" type="text" placeholder="例如 D:\strata\models\Qwen4-35B-A3B-UD-Q6_K" spellcheck="false"><button class="control-button tiny" id="lmStrataPickModelDir" type="button" data-local-picker title="选存放全部分片的文件夹（只能在运行 Cat Chat 的这台电脑上用）">选文件夹</button><button class="control-button tiny" id="lmStrataPickFile" type="button" data-local-picker title="选单个模型文件（只能在运行 Cat Chat 的这台电脑上用）">选文件</button></span></label>

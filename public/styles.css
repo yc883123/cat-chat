@@ -12995,3 +12995,7 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
 .local-model-card .kvmem-config-actions { margin-top: 2px; }
 .local-model-card .kvmem-config-actions .control-button { flex: 0 0 auto; }
 .local-model-card .kvmem-config-actions + label { margin-top: 4px; }
+/* 本地模型页：顶部一条共用占用条 + KVMem/Basalt/Strata 切换标签，一次只显示一张卡 */
+.settings-dialog .local-model-tabs { grid-template-columns: repeat(3, 1fr); margin-bottom: 14px; }
+.local-models-meter { margin: 6px 0 12px; }
+.local-model-card[hidden] { display: none; }

@@ -420,6 +420,20 @@ export function bindLocalModelsEvents() {
   field('kvmem', 'BaseUrl').addEventListener('input', syncKvmemFields);
   field('basalt', 'Vision').addEventListener('change', syncBasaltFields);
   field('basalt', 'Port').addEventListener('input', syncBasaltFields);
+  // 顶部标签：一次只显示一张卡，占用条在标签上方三家共用。
+  const tabs = document.querySelectorAll('[data-local-model-tab]');
+  const selectTab = (selected) => {
+    tabs.forEach((tab) => {
+      const on = tab.dataset.localModelTab === selected;
+      tab.classList.toggle('active', on);
+      tab.setAttribute('aria-selected', String(on));
+    });
+    for (const kind of Object.keys(KINDS)) {
+      const card = document.getElementById(`localModel${kind[0].toUpperCase()}${kind.slice(1)}`);
+      if (card) card.hidden = kind !== selected;
+    }
+  };
+  tabs.forEach((tab) => tab.addEventListener('click', () => selectTab(tab.dataset.localModelTab)));
   // 配置一改，旧的状态提示就过期了，等用户点「刷新」或启动时再读。
   fillKvmem();
   fillBasalt();

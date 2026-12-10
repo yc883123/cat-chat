@@ -8838,6 +8838,34 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-
 html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-list { background: color-mix(in oklab, var(--surface-inset) 78%, transparent); }
 html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-row { background: color-mix(in oklab, var(--surface) 88%, transparent); }
 html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-row.active { background: color-mix(in oklab, var(--violet-softer) 90%, transparent); }
+/* 皮肤/背景开启时模板库一栏的玻璃质感补丁：上面三行的 #id 选择器（含 8802 的分类条、8833 的吸底操作条、
+   8839 的卡片）优先级压过了文件后段统一的皮肤规则（.studio-cats / .studio-actions / .studio-row 那组），
+   导致中间一栏在皮肤下仍是默认主题的不透明色块，与详情栏的玻璃质感割裂。这里用同级 #id 选择器
+   把作者原本的意图补回来：分类条与操作条走 --glass-card-bg + 模糊，未选中卡片走 --pill-bg 玻璃药丸。 */
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-cats {
+  background: var(--glass-card-bg);
+  border-color: var(--glass-card-border);
+  -webkit-backdrop-filter: blur(18px) saturate(1.32);
+  backdrop-filter: blur(18px) saturate(1.32);
+}
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-row:where(:not(.active)) {
+  background: var(--pill-bg);
+  border-color: var(--pill-border);
+  box-shadow: var(--pill-shadow);
+}
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-actions {
+  background: var(--glass-card-bg);
+  border-top-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
+  -webkit-backdrop-filter: blur(18px) saturate(1.32);
+  backdrop-filter: blur(18px) saturate(1.32);
+}
+/* 分类条是横向溢出的芯片行：全局 10px 滚动条（:root 的 * 规则）在细长芯片行下又粗又灰，
+   按 .model-picker-list 的细款（6px 圆头）收一下，溢出提示保留、观感跟皮肤一致。 */
+#studioPageLibrary .studio-cats { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+#studioPageLibrary .studio-cats::-webkit-scrollbar { height: 6px; }
+#studioPageLibrary .studio-cats::-webkit-scrollbar-track { background: transparent; }
+#studioPageLibrary .studio-cats::-webkit-scrollbar-thumb { background: var(--sb-thumb); border-radius: 999px; }
+#studioPageLibrary .studio-cats::-webkit-scrollbar-thumb:hover { background: var(--sb-thumb-hover); }
 #studioPageLibrary[data-wb-size="medium"] .studio-columns { grid-template-columns: minmax(210px, .65fr) minmax(0, 1fr); }
 #studioPageLibrary[data-wb-size="medium"] .studio-panes { display: flex; }
 #studioPageLibrary[data-wb-size="medium"] :is(.studio-library, .studio-detail) { display: flex; }
@@ -11618,7 +11646,9 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) .super-agent-view {
 html:is([data-chat-bg="on"], [data-model-skin="on"]) .studio-topbar,
 html:is([data-chat-bg="on"], [data-model-skin="on"]) .super-agent-workspace-topbar,
 html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageNovel .novel-page-head,
-html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageWriter .writer-page-head {
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageWriter .writer-page-head,
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLabeler .wb-page-head,
+html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageComfyui .wb-page-head {
   background: color-mix(in oklab, var(--surface) 46%, transparent);
   border-bottom-color: color-mix(in oklab, var(--glass-dialog-border) 66%, var(--line));
   -webkit-backdrop-filter: blur(16px) saturate(1.36);

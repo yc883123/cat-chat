@@ -1,11 +1,12 @@
 {
   "repository": "yc883123/naiba-chat",
-  "version": "5.3.3-beta",
+  "version": "5.3.4-beta",
   "commit": "",
   "asset": "naiba-chat.exe",
   "sha256": "",
   "published_at": "",
   "release_notes": [
+    "Cat Chat 5.3.4 Beta：本地模型页改为标签切换\n改进：设置 → 本地模型页顶部新增「KVMem / Basalt / Strata」标签，一次只显示一张卡，不用再滚到底才能看到 Strata。\n三家共用页面顶部一条内存和显存占用条，不再每张卡各放一条。\nCat Chat 5.3.4 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。",
     "Cat Chat 5.3.3 Beta：本地模型页占用条刷新修复\n修复：设置 → 本地模型页关闭后重新打开，占用条会重新开始刷新，不再停在旧数值。\n本机 Strata 已用 Qwen4-35B-A3B（UD-Q6_K）实测：选「本机 Strata」预设检测模型后，文字对话和图片理解都能正常使用。\nCat Chat 5.3.3 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。",
     "Cat Chat 5.3.2 Beta：本机 Strata 接入与识图判定修正\n设置 → 本地模型新增 Strata 面板：填好安装目录和模型文件夹就能直接启动、停止并查看状态，同时新增「本机 Strata」API 预设，检测模型后即可对话。\nStrata 面板的「附加启动参数」现在可以填 --family 和 --model，自己下载的模型文件夹也能按正确的模型族启动；监听范围、端口和鉴权仍然不能经这里改。\n识图判定修正：检测模型时会读取 Strata 报告的输入类型，支持图片的模型会直接标成「支持图片」；子代理判断能否看图也改为先读服务实际能力，和主对话一致，不再因为模型名里没有 vl 之类的字样被当成纯文本。\n修复：输入「/」弹出的引用窗口里，skill 优先显示别名，鼠标悬停时提示本名。\nCat Chat 5.3.2 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。",
     "Cat Chat 5.3.1 Beta：本地模型分页：KVMem 与 Basalt 控制台移到设置页\n设置里新增「本地模型」分页：KVMem 和 Basalt 的安装目录、模型文件和启动参数在这里填好就能直接启动、停止，并看内存与显存占用，不用先保存成供应商。\n已有的 KVMem / Basalt 配置第一次打开新页面时会自动带过来，原来的供应商卡不动、不删。\n对话顶栏的 KVMem / Basalt 状态按钮，以及「API 供应商」弹窗里的控制台块已撤走；「本机 KVMem」「本机 Basalt」预设改成和 llama.cpp 一样的普通本地预设，只填地址和模型名，启动后在这里添加即可使用。\n停止模型前会检查是否还有任务在用同一个推理地址，有就先提示，不会把正在跑的任务停掉。\nCat Chat 5.3.1 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。",

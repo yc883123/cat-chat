@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.3.6-beta
-  RELEASE_TAG: v5.3.6-beta
+  RELEASE_VERSION: 5.3.7-beta
+  RELEASE_TAG: v5.3.7-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.3.6-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.3.7-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.3.6-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.3.7-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.3.6 Beta release
+      - name: Publish 5.3.7 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.3.6 Beta
+          name: Cat Chat 5.3.7 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,6 +251,7 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.3.6 Beta：皮肤/壁纸下工作台玻璃质感补全
-            修复：提词库中间一栏、贴签匠与造梦机页头在皮肤/壁纸下仍是不透明色块，现统一为磨砂玻璃；提词库分类条滚动条改细款。
-            Cat Chat 5.3.6 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.3.7 Beta：运行设置页分层布局与长思考熔断上限可调
+            改进：运行设置页改为分层布局，顶部分组导航条与底部保存条固定不动，只有中间一段滚动；内容不再从两条栏下面滚过，壁纸/皮肤下不会再出现图层重叠。
+            新增：运行设置 → 思考回放新增「长思考熔断上限」，思考超过该字符数而正文仍为空时自动中断本次请求；默认 48000，填 0 关闭。
+            Cat Chat 5.3.7 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

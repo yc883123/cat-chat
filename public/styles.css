@@ -12869,17 +12869,18 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
   flex-wrap: wrap;
   margin: 0 -26px 16px;
   padding: 10px 26px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in oklab, var(--bg) 88%, transparent);
-  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--glass-card-border);
+  background: var(--glass-dialog-bar-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
 }
 .settings-dialog .rt-anchors button {
   flex: none;
   height: 28px;
   padding: 0 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--glass-card-border);
   border-radius: var(--r-full);
-  background: var(--surface);
+  background: var(--glass-card-bg);
   color: var(--muted);
   font-size: 12px;
   transition: color var(--t-fast), border-color var(--t-fast);
@@ -12990,9 +12991,10 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
   gap: 10px;
   margin: 16px -26px -34px;
   padding: 12px 26px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in oklab, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--glass-card-border);
+  background: var(--glass-dialog-bar-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
 }
 .settings-dialog .rt-state { color: var(--muted); font-size: 12.5px; }
 .settings-dialog .rt-state b { color: var(--accent); font-weight: 600; }

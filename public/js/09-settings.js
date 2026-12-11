@@ -1363,6 +1363,10 @@ export function populateRuntimeSettings() {
   if ($('#reasoningReplayTurnChars')) {
     $('#reasoningReplayTurnChars').value = Number(settings.reasoning_replay_turn_chars ?? 16000);
   }
+  // 长思考熔断：0 = 关闭熔断，同样不能用 `|| 默认值` 回填。
+  if ($('#reasoningStreamBreakChars')) {
+    $('#reasoningStreamBreakChars').value = Number(settings.reasoning_stream_break_chars ?? 48000);
+  }
   // 图片编码记忆同上：0 = 关闭记忆，不能用 `|| 默认值` 回填。
   if ($('#imageEncodeCacheMb')) {
     $('#imageEncodeCacheMb').value = Number(settings.image_encode_cache_mb ?? 512);
@@ -4957,6 +4961,7 @@ export async function saveRuntimeSettings() {
   const maxStepsRaw = String($('#agentStepLimit')?.value ?? '').trim();
   const replayMaxRaw = String($('#reasoningReplayMaxChars')?.value ?? '').trim();
   const replayTurnRaw = String($('#reasoningReplayTurnChars')?.value ?? '').trim();
+  const streamBreakRaw = String($('#reasoningStreamBreakChars')?.value ?? '').trim();
   const imageCacheRaw = String($('#imageEncodeCacheMb')?.value ?? '').trim();
   const payload = {
     command_timeout: Number($('#commandTimeout')?.value || 120),
@@ -4975,6 +4980,8 @@ export async function saveRuntimeSettings() {
     // 思考回放限长：0 有意义（关闭限长），只有「留空」才回落到默认值。
     reasoning_replay_max_chars: replayMaxRaw === '' ? 4000 : Number(replayMaxRaw),
     reasoning_replay_turn_chars: replayTurnRaw === '' ? 16000 : Number(replayTurnRaw),
+    // 长思考熔断：0 有意义（关闭熔断），只有「留空」才回落到默认值。
+    reasoning_stream_break_chars: streamBreakRaw === '' ? 48000 : Number(streamBreakRaw),
     // 图片编码记忆：0 = 关闭记忆（每轮重编码），同样只有「留空」才回落默认值。
     image_encode_cache_mb: imageCacheRaw === '' ? 512 : Number(imageCacheRaw),
     agent_step_limit: maxStepsRaw === '' ? 200 : Number(maxStepsRaw),

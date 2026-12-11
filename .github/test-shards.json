@@ -140,6 +140,7 @@
   "test_quick_messages",
   "test_read_roots_confirmed",
   "test_reasoning_coalesce",
+  "test_reasoning_break_setting",
   "test_reasoning_replay",
   "test_release_watch",
   "test_run_state_guard",

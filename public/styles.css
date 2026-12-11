@@ -12861,13 +12861,11 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
    可展开的详细说明 + 右侧控件）。数值控件带单位与「默认 N / 恢复默认」，
    偏离默认值时高亮（.changed）。配色全部走既有变量，深色主题自动跟随。 */
 .settings-dialog .rt-anchors {
-  position: sticky;
-  top: 0;
-  z-index: 4;
+  flex: none;
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin: 0 -26px 16px;
+  margin: 0 -26px;
   padding: 10px 26px;
   border-bottom: 1px solid var(--glass-card-border);
   background: var(--glass-dialog-bar-bg);
@@ -12886,7 +12884,7 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
   transition: color var(--t-fast), border-color var(--t-fast);
 }
 .settings-dialog .rt-anchors button:hover { color: var(--text); border-color: var(--line-strong); }
-.settings-dialog .rt-card { scroll-margin-top: 78px; }
+.settings-dialog .rt-card { scroll-margin-top: 0; }
 
 /* 阈值刻度：提醒线与整理线画在同一条 0–100% 上 */
 .settings-dialog .rt-meter { margin: 0 0 6px; padding: 12px 14px 10px; border-radius: var(--set-r-ctl); background: var(--surface-inset); }
@@ -12983,18 +12981,41 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
 
 /* 吸底保存条 */
 .settings-dialog .rt-savebar {
-  position: sticky;
-  bottom: 0;
-  z-index: 4;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 16px -26px -34px;
+  margin: 0 -26px;
   padding: 12px 26px;
   border-top: 1px solid var(--glass-card-border);
   background: var(--glass-dialog-bar-bg);
   -webkit-backdrop-filter: blur(18px) saturate(1.15);
   backdrop-filter: blur(18px) saturate(1.15);
+}
+/* 分层布局：运行设置面板打开时，内容区不再整体滚动，改成「标题 / 导航条 / 中段滚动 / 保存条」
+   四段纵向排列，只有 .rt-scroll 滚动。内容滚到导航条、保存条边缘就被裁掉，不会进到栏底下。 */
+.settings-dialog .settings-content:has(> [data-settings-panel="runtime"]:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.settings-dialog [data-settings-panel="runtime"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.settings-dialog [data-settings-panel="runtime"] > .settings-panel-head { flex: none; margin-bottom: 12px; }
+.settings-dialog .rt-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -26px;
+  padding: 16px 26px 6px;
+  scroll-padding-top: 16px;
 }
 .settings-dialog .rt-state { color: var(--muted); font-size: 12.5px; }
 .settings-dialog .rt-state b { color: var(--accent); font-weight: 600; }
@@ -13002,10 +13023,11 @@ html[data-theme="dark"] .settings-dialog .appearance-live-bubble.is-user {
 .settings-dialog .rt-savebar button[disabled] { opacity: .5; cursor: default; box-shadow: none; }
 
 @media (max-width: 760px) {
-  .settings-dialog .rt-anchors { margin: 0 -16px 14px; padding: 9px 16px; flex-wrap: nowrap; overflow-x: auto; }
+  .settings-dialog .rt-anchors { margin: 0 -16px; padding: 9px 16px; flex-wrap: nowrap; overflow-x: auto; }
+  .settings-dialog .rt-scroll { margin: 0 -16px; padding: 14px 16px 4px; scroll-padding-top: 14px; }
   .settings-dialog .rt-row { grid-template-columns: minmax(0, 1fr); }
   .settings-dialog .rt-seg { grid-template-columns: minmax(0, 1fr); }
-  .settings-dialog .rt-savebar { margin: 14px -16px -34px; padding: 10px 16px; flex-wrap: wrap; row-gap: 8px; }
+  .settings-dialog .rt-savebar { margin: 0 -16px; padding: 10px 16px; flex-wrap: wrap; row-gap: 8px; }
   .settings-dialog .rt-savebar .rt-state { flex: 1 1 100%; }
   .settings-dialog .rt-savebar .rt-fill { display: none; }
   .settings-dialog .rt-savebar button { flex: 1 1 0; justify-content: center; }

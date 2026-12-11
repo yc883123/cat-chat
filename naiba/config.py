@@ -669,6 +669,10 @@ def default_config() -> dict[str, Any]:
         # 默认值与 core.history.MODEL_REASONING_REPLAY_* 必须一致。
         "reasoning_replay_max_chars": 4000,
         "reasoning_replay_turn_chars": 16000,
+        # 「长思考熔断」阈值（字符，0 = 关闭）：思考累计超过该值而正文仍为空时掐断这条流。
+        # 只在正文为空时生效，正文一出现即解除。默认值与 llm.runtime.REASONING_STREAM_BREAK_CHARS
+        # 必须一致（由 tests/test_reasoning_break_setting.py 守门）。
+        "reasoning_stream_break_chars": 48000,
         # 图片编码记忆（进程内 LRU）的字节预算（MB）：`build_model_history` 每轮都要把历史里
         # 每张图重新「读盘 → PIL 解码 → 缩到 1600px → JPEG 多档试压 → base64」，而服务端的
         # 前缀/KV 缓存省不掉这段**客户端**的活（真实出图 3.9MB PNG 实测单张中位 77ms，12 张
@@ -2872,6 +2876,7 @@ class ConfigStore:
             "local_first_byte_timeout_seconds",
             "reasoning_replay_max_chars",
             "reasoning_replay_turn_chars",
+            "reasoning_stream_break_chars",
             "image_encode_cache_mb",
             "skill_max_size_mb",
             "agent_step_limit",
@@ -3387,6 +3392,19 @@ class ConfigStore:
                                 raise ValueError("思考回放限长必须是整数（字符数）") from None
                             if chars != 0 and not 100 <= chars <= 1000000:
                                 raise ValueError("思考回放限长必须在 100-1000000 之间（0 = 关闭限长）")
+                            self.data[key] = chars
+                    elif key == "reasoning_stream_break_chars":
+                        # 0 = 关闭熔断；否则 1000-10000000 字符。留空按默认值处理（避免误清空导致熔断静默失效）。
+                        raw = values[key]
+                        if raw in (None, ""):
+                            self.data[key] = REASONING_STREAM_BREAK_CHARS_DEFAULT
+                        else:
+                            try:
+                                chars = int(raw)
+                            except (TypeError, ValueError):
+                                raise ValueError("长思考熔断上限必须是整数（字符数）") from None
+                            if chars != 0 and not 1000 <= chars <= 10000000:
+                                raise ValueError("长思考熔断上限必须在 1000-10000000 之间（0 = 关闭熔断）")
                             self.data[key] = chars
                     elif key == "image_encode_cache_mb":
                         # 0 = 关闭记忆；否则 1-4096 MB（超上限即按最旧淘汰）。留空按默认值处理。
@@ -4315,6 +4333,11 @@ class ConfigStore:
         except (TypeError, ValueError):
             steps = AGENT_MAX_STEPS_DEFAULT
         options["max_steps"] = max(0, steps)
+        try:
+            break_chars = int(self.data.get("reasoning_stream_break_chars", REASONING_STREAM_BREAK_CHARS_DEFAULT))
+        except (TypeError, ValueError):
+            break_chars = REASONING_STREAM_BREAK_CHARS_DEFAULT
+        options["reasoning_stream_break_chars"] = max(0, break_chars)
         return options
 
     def image_encode_cache_options(self) -> dict[str, int]:
@@ -4922,6 +4945,9 @@ AGENT_MAX_STEPS_DEFAULT = 200
 # （一致性由 tests/test_reasoning_replay.py 守门）。
 REASONING_REPLAY_MAX_CHARS_DEFAULT = 4000
 REASONING_REPLAY_TURN_CHARS_DEFAULT = 16000
+# 长思考熔断阈值默认值。必须与 llm.runtime.REASONING_STREAM_BREAK_CHARS 一致
+# （一致性由 tests/test_reasoning_break_setting.py 守门）。
+REASONING_STREAM_BREAK_CHARS_DEFAULT = 48000
 # 图片编码记忆上限默认值/上限。必须与 core.history 的
 # IMAGE_ENCODE_CACHE_MB_DEFAULT / IMAGE_ENCODE_CACHE_MB_MAX 一致
 # （一致性由 tests/test_image_encode_cache.py 守门）。

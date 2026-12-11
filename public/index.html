@@ -3428,6 +3428,9 @@
             <button type="button" data-rt-jump="rtStorage">历史数据</button>
           </div>
 
+          <!-- 中段滚动区：只有这一段滚动，上方导航条与下方保存条固定不动，互不叠压。 -->
+          <div class="rt-scroll">
+
           <!-- 1. 上下文与自动整理 -->
           <div class="settings-card rt-card" id="rtContext">
             <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"></path></svg></span><div><h4>上下文与自动整理</h4><p>决定什么时候提醒你、什么时候把较早的内容换成一份交接总结，让当前对话继续往下走。</p></div></div>
@@ -3613,6 +3616,20 @@
                 </div>
               </div>
             </div>
+
+            <div class="rt-row">
+              <div class="rt-lbl">
+                <label for="reasoningStreamBreakChars">长思考熔断上限</label>
+                <span class="rt-sub">思考超过该长度而正文仍为空时，自动中断这次请求。</span>
+                <details class="rt-why"><summary>详细说明</summary><p>模型陷入超长思考循环时，思考内容会一直流下去却迟迟不出正文。思考累计超过该长度、<b>且正文仍为空</b>时，会中断这次请求并提示原因；正文一旦出现即解除，不会打断正常的长思考后回答。调大可容忍更长的思考，0 = 关闭熔断。改动立即用于下一次请求，不影响缓存。</p></details>
+              </div>
+              <div class="rt-ctl">
+                <div class="rt-num" data-rt-default="48000">
+                  <span class="rt-box"><input id="reasoningStreamBreakChars" type="number" min="0" max="10000000" step="1000"><span class="rt-unit">字符</span></span>
+                  <span class="rt-def"><span class="rt-chip">默认 48000</span><button type="button" class="rt-reset" data-rt-reset hidden>恢复默认</button></span>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 4. 新会话种子消息 -->
@@ -3722,6 +3739,8 @@
               <button class="control-button" id="compactDatabase" type="button" title="回收已删除历史数据占用的磁盘空间（VACUUM），可能耗时数秒">压缩数据库</button>
             </div>
           </div>
+
+          </div><!-- /.rt-scroll -->
 
           <!-- 吸底保存条：改了多少一眼可见，不用滚到面板底部再保存。 -->
           <div class="rt-savebar">

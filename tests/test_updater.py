@@ -7,6 +7,7 @@
 """
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -127,13 +128,14 @@ class RequestStub:
         return value
 
 
-def fake_download_response(payload: bytes, *, on_read=None):
-    """构造 `_download` 需要的响应对象（只用得到 headers / read / 上下文管理）。"""
+def fake_download_response(payload: bytes, *, on_read=None, status: int = 200):
+    """构造 `_download` 需要的响应对象（只用得到 headers / status / read / 上下文管理）。"""
 
     class FakeResponse:
         def __init__(self):
             self._buf = io.BytesIO(payload)
             self.headers = {"Content-Length": str(len(payload))}
+            self.status = status
             self.reads = 0
 
         def read(self, size=-1):
@@ -707,13 +709,61 @@ class ExecutableUpdateTests(unittest.TestCase):
             if reads == 2:
                 raise ConnectionResetError("network dropped")
 
-        response = fake_download_response(payload, on_read=boom)
-        self.manager._open = lambda request, timeout=None: response
+        # 每次重试都拿到一条同样会断的新连接：重试耗尽后才报错，且半成品必须清掉。
+        self.manager._open = lambda request, timeout=None: fake_download_response(payload, on_read=boom)
 
-        with self.assertRaises(ConnectionResetError):
-            self.manager._download(self._latest(checksum))
+        with mock.patch.object(self.manager._cancel, "wait", return_value=False):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.manager._download(self._latest(checksum))
 
+        self.assertIn("中断", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, ConnectionResetError)
         self.assertFalse(self._downloaded_path().exists(), "断网留下的半成品必须被清理")
+
+    def test_mid_download_drop_resumes_with_range_header(self):
+        """中途断流后按已收字节 Range 续传，最终拼出完整且校验通过的文件。"""
+        payload, checksum = self._payload(size=4 * 1024 * 1024)
+        first_cut = 1024 * 1024
+        requests = []
+
+        def drop_after_first_chunk(reads):
+            if reads == 2:
+                raise http.client.IncompleteRead(b"", 1)
+
+        def fake_open(request, timeout=None):
+            requests.append(request.headers.get("Range"))
+            if len(requests) == 1:
+                return fake_download_response(payload, on_read=drop_after_first_chunk)
+            return fake_download_response(payload[first_cut:], status=206)
+
+        self.manager._open = fake_open
+        with mock.patch.object(self.manager._cancel, "wait", return_value=False):
+            path = self.manager._download(self._latest(checksum))
+
+        self.assertEqual(requests, [None, f"bytes={first_cut}-"])
+        self.assertEqual(path.read_bytes(), payload)
+
+    def test_mid_download_drop_restarts_when_server_ignores_range(self):
+        """服务器不理会 Range（回 200 整包）时整体重下，不能把整包拼在半截后面。"""
+        payload, checksum = self._payload(size=4 * 1024 * 1024)
+        calls = []
+
+        def drop_after_first_chunk(reads):
+            if reads == 2:
+                raise http.client.IncompleteRead(b"", 1)
+
+        def fake_open(request, timeout=None):
+            calls.append(request.headers.get("Range"))
+            if len(calls) == 1:
+                return fake_download_response(payload, on_read=drop_after_first_chunk)
+            return fake_download_response(payload)
+
+        self.manager._open = fake_open
+        with mock.patch.object(self.manager._cancel, "wait", return_value=False):
+            path = self.manager._download(self._latest(checksum))
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(path.read_bytes(), payload)
 
     def test_install_failure_leaves_status_retryable(self):
         """下载失败后必须回到可重试状态（error 而不是一直卡在 downloading）。"""
@@ -874,12 +924,16 @@ class ExecutableUpdateTests(unittest.TestCase):
         def drop_on_first_read(_reads):
             raise ConnectionResetError("network dropped")
 
-        response = fake_download_response(payload, on_read=drop_on_first_read)
-        self.manager._open = lambda request, timeout=None: response
+        self.manager._open = lambda request, timeout=None: fake_download_response(
+            payload, on_read=drop_on_first_read
+        )
 
-        with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
-            with self.assertRaises(ConnectionResetError):
-                self.manager._download(self._latest(checksum))
+        with mock.patch.object(self.manager._cancel, "wait", return_value=False):
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                with self.assertRaises(RuntimeError) as ctx:
+                    self.manager._download(self._latest(checksum))
+
+        self.assertIsInstance(ctx.exception.__cause__, ConnectionResetError)
 
         self.assertTrue(self.manager._cleanup_failures, "删不掉要留下来给界面展示")
         self.assertEqual(self.manager.status()["artifacts"]["state"], "cleanup_failed")

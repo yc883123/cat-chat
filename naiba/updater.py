@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -39,6 +40,10 @@ FALLBACK_TTL_SECONDS = 10 * 60
 # 静态发布页每页 10 条（3 页 = 30 条，足够补上一次版本跨度）。
 MAX_RELEASE_PAGES = 5
 HTML_RELEASE_PAGES = 3
+# 响应读到一半被掐断（IncompleteRead / RemoteDisconnected 等）属于瞬时传输故障，
+# 它们是 http.client.HTTPException 而不是 OSError，原先会穿过所有 URLError/OSError 兜底。
+TRANSIENT_READ_ERRORS = (http.client.HTTPException, ConnectionError, TimeoutError)
+READ_RETRY_ATTEMPTS = 3
 # 静态发布页里版本链接的仓库段：仓库改名后 GitHub 页面用新名，但旧地址仍可访问。
 _RELEASE_TAG_HREF_RE = re.compile(
     r'href="/[^"/]+/(?:naiba-chat|cat-chat)/releases/tag/([^"?#]+)"'
@@ -594,8 +599,16 @@ class UpdateManager:
             },
         )
         open_fn = opener or (lambda req, timeout: net_io.open(req, timeout=timeout))
-        with open_fn(request, timeout) as response:
-            value = json.loads(response.read().decode("utf-8-sig"))
+        for attempt in range(READ_RETRY_ATTEMPTS):
+            try:
+                with open_fn(request, timeout) as response:
+                    raw = response.read()
+                break
+            except TRANSIENT_READ_ERRORS as exc:
+                if attempt + 1 >= READ_RETRY_ATTEMPTS:
+                    raise urllib.error.URLError(f"读取更新服务器响应中断：{exc!r}") from exc
+                time.sleep(1.0 + attempt)
+        value = json.loads(raw.decode("utf-8-sig"))
         if not isinstance(value, (dict, list)):
             raise RuntimeError("更新服务器返回了无效数据")
         return value
@@ -767,8 +780,15 @@ class UpdateManager:
                 "User-Agent": "naiba-chat-updater",
             },
         )
-        with self._open(request, timeout) as response:
-            raw = response.read()
+        for attempt in range(READ_RETRY_ATTEMPTS):
+            try:
+                with self._open(request, timeout) as response:
+                    raw = response.read()
+                break
+            except TRANSIENT_READ_ERRORS as exc:
+                if attempt + 1 >= READ_RETRY_ATTEMPTS:
+                    raise urllib.error.URLError(f"读取更新服务器响应中断：{exc!r}") from exc
+                time.sleep(1.0 + attempt)
         return raw.decode("utf-8", errors="replace")
 
     def _parse_release_tags_html(self, html: str) -> list[dict[str, Any]]:
@@ -1471,22 +1491,44 @@ class UpdateManager:
         with self.lock:
             self._package_file = target
         received = 0
+        total = 0
         try:
-            with self._open(request, timeout=120) as response, target.open("wb") as output:
+            attempt = 0
+            while True:
+                req = request
+                if received:
+                    # 断流后从已落盘的位置续传；服务器不支持 Range 时整体重下。
+                    req = urllib.request.Request(request.full_url, headers={**request.headers, "Range": f"bytes={received}-"})
                 try:
-                    total = int(response.headers.get("Content-Length") or 0)
-                except (TypeError, ValueError):
-                    total = 0
-                self._begin_download(total)
-                while True:
-                    if self._cancel.is_set():
+                    with self._open(req, timeout=120) as response:
+                        resumed = received > 0 and getattr(response, "status", 200) == 206
+                        if received and not resumed:
+                            received = 0
+                        if not received:
+                            try:
+                                total = int(response.headers.get("Content-Length") or 0)
+                            except (TypeError, ValueError):
+                                total = 0
+                            self._begin_download(total)
+                        with target.open("ab" if resumed else "wb") as output:
+                            while True:
+                                if self._cancel.is_set():
+                                    raise UpdateCancelled()
+                                chunk = response.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                output.write(chunk)
+                                received += len(chunk)
+                                self._advance_download(received)
+                    if total and received < total:
+                        raise http.client.IncompleteRead(b"", total - received)
+                    break
+                except TRANSIENT_READ_ERRORS as exc:
+                    attempt += 1
+                    if attempt >= 6:
+                        raise RuntimeError(f"下载中途多次被服务器或网络中断（已收 {received} 字节）：{exc!r}") from exc
+                    if self._cancel.wait(min(2.0 * attempt, 8.0)):
                         raise UpdateCancelled()
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-                    received += len(chunk)
-                    self._advance_download(received)
         except BaseException:
             # 断网 / 取消 / 写盘失败都别把半成品留在磁盘上（with 已先关闭文件句柄再删）。
             self._remove_file(target)

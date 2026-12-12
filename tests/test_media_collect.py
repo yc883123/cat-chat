@@ -350,6 +350,26 @@ class TextSourceBoundaryTests(unittest.TestCase):
     def test_url_without_media_ext_ignored(self) -> None:
         self.assertEqual(_text_media_sources("见 http://127.0.0.1:8188/view?filename=a.txt"), [])
 
+    BING_IMAGE_HTML = (
+        '<a class="iusc" m="{&quot;purl&quot;:&quot;https://zhuanlan.zhihu.com/p/28458097&quot;,'
+        "&quot;murl&quot;:&quot;https://pica.zhimg.com/v2-6be4f2af481ab7ca2929d5eb65ddcc22_720w.jpg"
+        "?source=172ae18b&quot;,&quot;turl&quot;:&quot;https://ts4.mm.bing.net/th?id=OIP.wFs2U"
+        "&amp;pid=15.1&quot;,&quot;md5&quot;:&quot;c05b&quot;}\">"
+    )
+
+    def test_html_entity_quoted_urls_split_at_quotes(self) -> None:
+        """网页源码属性里的 &quot; 必须当引号终止 URL（2026-12-12 Bing 图片结果事故）。"""
+        self.assertEqual(
+            _text_media_sources(self.BING_IMAGE_HTML),
+            ["https://pica.zhimg.com/v2-6be4f2af481ab7ca2929d5eb65ddcc22_720w.jpg?source=172ae18b"],
+        )
+
+    def test_entity_unescape_keeps_query_string_ampersands(self) -> None:
+        self.assertEqual(
+            _text_media_sources("见 http://127.0.0.1:8188/view?filename=a.png&sect=1&type=output"),
+            ["http://127.0.0.1:8188/view?filename=a.png&sect=1&type=output"],
+        )
+
     def test_collect_scan_keeps_comfyui_url_record(self) -> None:
         """端到端（不触网）：ComfyUI 不可达时保留原 URL 记录，而不是丢掉整张图。"""
         collector = MediaCollector(_ConfigStub(Path(tempfile.mkdtemp())))

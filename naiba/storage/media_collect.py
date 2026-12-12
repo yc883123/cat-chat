@@ -381,6 +381,42 @@ def _candidates_from_result(result: str, extract: str, *, tool: str = "") -> lis
     return candidates
 
 
+# HTML 实体形式的引号/尖括号/&。网页源码里的属性值（Bing 图片结果的
+# `m="{&quot;murl&quot;:&quot;https://…jpg&quot;,…}"`）里没有空白，URL 正则会把
+# `&quot;,&quot;murl&quot;:&quot;` 连同后面整串字段吞成一条网址（2026-12-12 会话图片预览异常）。
+# 只还原这几个带分号的实体，不用 html.unescape：它会把 `&sect=`、`&notify=` 这类
+# 无分号的旧式实体误还原，破坏 ComfyUI /view?…&subfolder=&type=… 之类的查询串。
+_MARKUP_ENTITY_RE = re.compile(r"&(?:quot|apos|lt|gt|amp|#0*34|#0*39|#x0*22|#x0*27);", re.IGNORECASE)
+_MARKUP_ENTITY_CHARS = {
+    "quot": '"', "apos": "'", "lt": "<", "gt": ">", "amp": "&",
+    "#34": '"', "#39": "'", "#x22": '"', "#x27": "'",
+}
+
+
+def _unescape_markup_quotes(text: str) -> str:
+    """把文本里的引号/尖括号/& 实体还原成字面字符，让 URL 在引号处正常终止。
+
+    最多两轮，覆盖 `&amp;quot;` 这类双重转义。
+    """
+    if "&" not in text:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(0)[1:-1].lower()
+        if key.startswith("#") and key[1:].isdigit():
+            key = f"#{int(key[1:])}"
+        elif key.startswith("#x"):
+            key = f"#x{key[2:].lstrip('0')}"
+        return _MARKUP_ENTITY_CHARS.get(key, match.group(0))
+
+    for _ in range(2):
+        replaced = _MARKUP_ENTITY_RE.sub(_replace, text)
+        if replaced == text:
+            break
+        text = replaced
+    return text
+
+
 def _text_media_sources(text: str) -> list[str]:
     """纯文本里可识别的媒体路径/URL（按出现顺序，已去掉黏在路径后的散文后缀）。
 
@@ -392,7 +428,7 @@ def _text_media_sources(text: str) -> list[str]:
       终止符不含 `:`（盘符）与空格（路径可含空格）。
     """
     sources: list[str] = []
-    for raw in _TEXT_PATH_RE.findall(str(text or "")):
+    for raw in _TEXT_PATH_RE.findall(_unescape_markup_quotes(str(text or ""))):
         if raw.lower().startswith(("http://", "https://")):
             cjk = _CJK_RE.search(raw)
             if cjk:

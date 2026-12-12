@@ -9058,6 +9058,14 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-
    overflow:hidden 裁掉（用户只看到「对话」两个字）。这里改成向右展开。 */
 #studioPageLibrary .studio-result-menu .wb-media-menu-panel { left: 0; right: auto; }
 .wb-media-menu-panel .control-button { width: 100%; justify-content: flex-start; white-space: normal; text-align: left; }
+/* 开了壁纸/皮肤后，顶栏与各栏都带 backdrop-filter、各自成为层叠上下文：面板的 z-index:30
+   只在自己那一层里有效，后面的兄弟栏会盖住它。有菜单展开时，把装着它的那一层整体抬高。
+   只在展开时抬，平时各栏的原有层级不变。 */
+#studioView .studio-topbar:has(details[open]),
+#studioView .wb-page-head:has(details[open]) { position: relative; z-index: 40; }
+#studioView :is(.studio-cats, .studio-detail, .studio-result, .studio-actions, .studio-followup,
+  .labeler-queue, .labeler-config, .labeler-results, .labeler-config-foot,
+  .comfyui-library, .comfyui-run-col, .comfyui-results-col, .comfyui-batch):has(details.wb-media-menu[open]) { z-index: 30; }
 
 #studioPageLabeler .labeler-columns { grid-template-columns: minmax(210px, 240px) minmax(0, 1fr) minmax(0, 1fr); gap: 0; padding: 0; }
 #studioPageLabeler :is(.labeler-queue, .labeler-config, .labeler-results) {

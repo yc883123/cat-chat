@@ -122,11 +122,39 @@ def member_input(store, crew, member, source, agent, profile, skills, *, app=Non
               '普通回复直接写正文。查询原文时，整条回复只能输出这个 JSON'
               '（不要写解释、不要用代码围栏、JSON 字符串里的方括号不要加反斜杠转义）：'
               '{"crew_action":"history","query":"关键词","after_seq":0,"offset":0}。')
+    from naiba.crew.handoffs import can_transfer
+    members = {m['member_id']:m for m in crew['members']}
+    peers = [dict(member_id=k,name=v['name']) for k,v in members.items()
+             if can_transfer(members,member['member_id'],k,crew['rules'])]
+    if peers:
+        policy += ('可直接传稿给'+json.dumps(peers,ensure_ascii=False)+'。需要下一位接手时，返回'
+                   '{"crew_action":"transfer","member_id":"接手成员ID","content":"完整稿件与下一步要求"}。')
     if reports:
         policy += ('直属组员：'+json.dumps(reports, ensure_ascii=False)+'。需要派活时，整条回复只能输出这个 JSON'
                    '（不要写解释、不要用代码围栏）：'
                    '{"crew_action":"assign","member_id":"直属组员ID","content":"任务"}。'
                    '收到交付后直接给用户答复，或用同样字段以 return 提出一次修改。')
+        if source['sender_id'] == 'user':
+            policy += ('仅当用户明确要求多项独立制作且允许逐项交接时，可返回'
+                       '{"crew_action":"pipeline","stages":["直属成员ID","接手成员ID"],"items":["第一项要求","第二项要求"]}。'
+                       '普通多行问答不要拆。按用户要求增加 mode 字段：整批交接用 batch，逐项依次完成用 serial，'
+                       '先看首项用 first。只有用户明确确认首项并要求继续时才返回'
+                       '{"crew_action":"continue_batch","batch":"批次ID"}，不能代替工具审批。')
+            with store.storage._connect() as db:
+                recent = db.execute("""SELECT json_extract(metadata,'$.work.batch'),
+                    json_extract(metadata,'$.work.item'),json_extract(metadata,'$.work.version')
+                    FROM crew_messages WHERE crew_id=? AND revision=? AND sender_id=? AND kind='handoff'
+                    AND json_extract(metadata,'$.action')='assign' AND json_extract(metadata,'$.work.item') IS NOT NULL
+                    ORDER BY seq DESC LIMIT 200""",(crew['id'],crew['revision'],member['member_id'])).fetchall()
+            if recent:
+                latest = {}
+                for batch, number, version in recent:
+                    latest.setdefault(batch,{}).setdefault(number,version)
+                policy += ('用户明确要修改已有的一项时可返回'
+                           '{"crew_action":"revise_item","batch":"批次ID","item":8,"version":1,"content":"完整的新要求"}。'
+                           '范围不清先追问。最近批次、项号和对应版本：'+json.dumps(latest,ensure_ascii=False))
+    if source['metadata'].get('work') and member['reports_to'] != 'user':
+        policy += '当前是已安排的逐项工作。只完成当前项并直接回复完整稿件，系统按计划传稿。'
     system = (f"你的成员 ID：{member['member_id']}；名字：{member['name']}；直属上级：{member['reports_to']}。\n"
               + ((agent.get('system_prompt') or '') + '\n' + skills + '\n' if native_images is None else '') + policy)
     body = ctx.prompt(budget_chars=12000)
@@ -137,7 +165,7 @@ def member_input(store, crew, member, source, agent, profile, skills, *, app=Non
     return ctx, [{'role':'system','content':system}, {'role':'user','content':content}]
 
 
-_ACTION_TAIL = ('assign', 'return', 'history', 'tool_proposal')
+_ACTION_TAIL = ('continue_batch', 'revise_item', 'pipeline', 'transfer', 'assign', 'return', 'history', 'tool_proposal')
 
 
 def _action(raw, *, whitelist=False):

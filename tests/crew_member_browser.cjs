@@ -80,9 +80,10 @@ const path = require('node:path');
     assert.equal(await page.locator('#crewMemberMore').isVisible(),false,'两位成员不出「+N」');
     const headHeight = (await head.boundingBox()).height;
     assert.ok(headHeight <= 56,`头部单行高度 ${headHeight}`);
-    // 输入区：收件人条 + 模式，不再只有 11px 灰字。
+    // 输入区：收件人条 + 统一发送，不再只有 11px 灰字。
     assert.match((await page.locator('#crewToChip').textContent()).trim(),/导演/);
-    assert.equal((await page.locator('#crewToMode').textContent()).trim(),'· 新任务');
+    assert.equal(await page.locator('#crewToMode,.crew-compose [data-mode]').count(),0);
+    assert.equal(await page.locator('.crew-compose [data-send]').textContent(),'发送');
     assert.equal(await page.locator('.crew-ghosts').count(),1,'占位卡容器存在');
     // 侧栏入口在视图顶栏：收起后出现「展开侧栏」，点一下就恢复。
     await page.locator('#collapseSidebar').click();

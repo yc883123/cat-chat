@@ -300,8 +300,16 @@ class StudioContentTests(unittest.TestCase):
         link = self.skill_dir / "one" / "references" / "linked.md"
         try:
             link.symlink_to(outside)
-        except OSError:
-            self.skipTest("此 Windows 环境没有创建 symlink 的权限")
+        except OSError as exc:
+            if os.name != 'nt' or exc.winerror != 1314:
+                raise
+            folder = self.root / 'outside-docs'
+            folder.mkdir()
+            outside = outside.rename(folder / link.name)
+            alias = link.parent / 'linked-docs'
+            self.assertTrue(_junction(alias, folder))
+            link = alias / outside.name
+        self.assertTrue(link.samefile(outside))
         data = self.service.prepare_generation(self.body(prompt_source="skill", skill_ids=[self.ids["one"]]))
         view = ContentSnapshots(self.app.paths.data_dir).view(data["skill_snapshot"])
         self.assertFalse(view.execute("read_file", {"path": str(link)})[0])

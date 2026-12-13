@@ -33,6 +33,39 @@ ROOT_STATUS_VIEW = '''CREATE VIEW IF NOT EXISTS crew_root_status AS
     GROUP BY d.source_id'''
 
 
+def migrate_projection_versions(db):
+    db.execute('CREATE TABLE IF NOT EXISTS crew_projection_versions (crew_id TEXT PRIMARY KEY, version INTEGER NOT NULL)')
+    for table in ('crew_messages','crew_dispatches','crew_checkpoints','crew_pauses','crew_revisions','crew_decisions'):
+        for op in ('INSERT','UPDATE','DELETE'):
+            row = 'OLD' if op == 'DELETE' else 'NEW'
+            owner = (f'(SELECT crew_id FROM crew_messages WHERE id={row}.root_id)' if table == 'crew_checkpoints'
+                     else f'{row}.crew_id')
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS bump_{table}_{op} AFTER {op} ON {table}
+                WHEN {owner} IS NOT NULL BEGIN
+                INSERT INTO crew_projection_versions VALUES({owner},1)
+                ON CONFLICT(crew_id) DO UPDATE SET version=version+1;
+                END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS drop_projection_version AFTER DELETE ON crews BEGIN
+        DELETE FROM crew_projection_versions WHERE crew_id=OLD.id; END""")
+
+
+def migrate_presets(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS collaboration_presets (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, members TEXT NOT NULL, rules TEXT NOT NULL)""")
+
+
+def migrate_decisions(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS crew_decisions (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, crew_id TEXT NOT NULL, request_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL, message_id TEXT NOT NULL, body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', answers TEXT NOT NULL DEFAULT '{}',
+        UNIQUE(crew_id,request_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS crew_decision_holds (
+        crew_id TEXT NOT NULL, decision_id INTEGER NOT NULL REFERENCES crew_decisions(seq) ON DELETE CASCADE,
+        run_id TEXT NOT NULL, member_id TEXT NOT NULL, root_id TEXT NOT NULL,
+        PRIMARY KEY(run_id,decision_id))""")
+
+
 def migrate_runtime(db):
     db.execute('''CREATE TABLE IF NOT EXISTS crew_profile_bindings (
         crew_id TEXT NOT NULL, revision INTEGER NOT NULL, member_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
@@ -219,6 +252,7 @@ class DispatchLedger:
     def __init__(self, store):
         self.store = store
         self.connect = store.storage._connect
+        self._projection_cache = {}
 
     def interrupt(self):
         # An admitted transport may have reached the provider. Only known safe
@@ -276,14 +310,36 @@ class DispatchLedger:
         """
         from naiba.crew.member_queue import head
         with self.connect() as db:
-            rows = db.execute("""SELECT d.source_id,d.member_id,d.status,k.position,m.recipient_ids,r.status AS root_status
+            rows = db.execute("""SELECT d.source_id,d.member_id,d.status,k.position,m.recipient_ids,r.status AS root_status,
+                json_extract(m.metadata,'$.work')
                 FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id
                 LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
                 LEFT JOIN crew_root_status r ON r.root_id=d.source_id
-                WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval') ORDER BY m.seq""",
+                WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval')
+                AND NOT EXISTS (SELECT 1 FROM crew_decision_holds h WHERE h.root_id=d.source_id
+                    AND h.member_id=d.member_id) ORDER BY m.seq""",
                 (crew_id,)).fetchall()
             claimed, choices = set(), []
-            for root, mid, status, raw, recipients, root_status in rows:
+            barriers = {}
+            for root, mid, status, raw, recipients, root_status, work_json in rows:
+                if work_json:
+                    work = json.loads(work_json)
+                    mode = work.get('mode')
+                    if mode in ('batch','serial') and work['version'] == 1:
+                        group = (crew_id,work['batch'],work['initiator'])
+                        if group not in barriers:
+                            barriers[group] = db.execute("""SELECT json_extract(m.metadata,'$.work.item'),d.member_id,d.status
+                                FROM crew_messages m JOIN crew_dispatches d ON d.source_id=m.id
+                                WHERE m.crew_id=? AND json_extract(m.metadata,'$.work.batch')=? AND m.sender_id=?
+                                AND json_extract(m.metadata,'$.action')='assign'
+                                AND json_extract(m.metadata,'$.work.version')=1""",group).fetchall()
+                        chain = work['stages']+[work['reviewer']]
+                        step = chain.index(mid)
+                        if mode == 'serial' and any(n<work['item'] and s!='completed' for n,_,s in barriers[group]):
+                            continue
+                        if mode == 'batch' and step and any(chain.index(owner)<step and s!='completed'
+                                                          for _,owner,s in barriers[group]):
+                            continue
                 if mid in claimed:
                     continue
                 pos = json.loads(raw or '{}')
@@ -321,12 +377,33 @@ class DispatchLedger:
             row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             return bool(row and row[0])
 
+    @staticmethod
+    def _stop_dependents(db, root, member):
+        row = db.execute("SELECT crew_id,json_extract(metadata,'$.work') FROM crew_messages WHERE id=?",(root,)).fetchone()
+        if not row or not row[1]:
+            return
+        work = json.loads(row[1])
+        mode = work.get('mode')
+        if mode not in ('serial','batch') or work['version'] != 1:
+            return
+        stages = work['stages']+[work['reviewer']]
+        for other, owner, number in db.execute("""SELECT d.source_id,d.member_id,json_extract(m.metadata,'$.work.item')
+                FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id
+                WHERE d.crew_id=? AND d.status='running' AND m.sender_id=? AND d.source_id!=?
+                AND json_extract(m.metadata,'$.work.batch')=? AND json_extract(m.metadata,'$.work.version')=1""",
+                (row[0],work['initiator'],root,work['batch'])).fetchall():
+            blocked = number > work['item'] if mode == 'serial' else stages.index(owner)>stages.index(member)
+            if blocked:
+                db.execute("UPDATE crew_dispatches SET status='failed' WHERE source_id=? AND member_id=?",(other,owner))
+
     def save(self, root, member, position, status='running', *, inflight='', connection=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
             if not db.execute('''UPDATE crew_dispatches SET status=? WHERE source_id=? AND member_id=?
                 AND status IN ('running','queued','waiting_approval')''',
                 (status,root,member)).rowcount:
                 raise CrewConflict('本轮已中断')
+            if status == 'failed':
+                self._stop_dependents(db,root,member)
             if status in ('failed','interrupted','completed','waiting_user'):
                 db.execute("UPDATE crew_member_queue SET status='failed',error='群任务已结束' WHERE kind='group' AND receipt=? AND status='queued'",(root,))
             db.execute('UPDATE crew_checkpoints SET position=?,inflight=? WHERE root_id=? AND member_id=?',
@@ -350,6 +427,20 @@ class DispatchLedger:
             db.execute('UPDATE crew_dispatches SET status=? WHERE source_id=? AND member_id=?',(status,root,member))
             db.execute("UPDATE crew_checkpoints SET inflight='' WHERE root_id=? AND member_id=?",(root,member))
 
+    @staticmethod
+    def _blocked_by_failed_stage(db, root, member):
+        row = db.execute("SELECT crew_id,json_extract(metadata,'$.work') FROM crew_messages WHERE id=?",(root,)).fetchone()
+        if not row or not row[1]:
+            return False
+        work = json.loads(row[1])
+        if work.get('mode') != 'batch' or work['version'] != 1:
+            return False
+        stages = work['stages']+[work['reviewer']]
+        return any(owner in stages[:stages.index(member)] for owner, in db.execute("""SELECT d.member_id
+            FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id WHERE d.crew_id=? AND d.status='failed'
+            AND m.sender_id=? AND json_extract(m.metadata,'$.work.batch')=? AND json_extract(m.metadata,'$.work.version')=1""",
+            (row[0],work['initiator'],work['batch'])))
+
     def hand_over(self, root, source_member, target, position, *, status='completed'):
         """End one segment and start the next one in the same transaction.
 
@@ -361,6 +452,8 @@ class DispatchLedger:
             db.execute('BEGIN IMMEDIATE')
             self.close_segment(root, source_member, status, connection=db)
             self.activate(root, target, position, connection=db)
+            if self._blocked_by_failed_stage(db,root,target):
+                self.close_segment(root,target,'failed',connection=db)
 
     def inputs(self, root, *, connection=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
@@ -503,7 +596,7 @@ class DispatchLedger:
             db.execute('UPDATE crew_call_snapshots SET history_result=? WHERE run_id=?', (result,rid))
             self.save(root,position.get('mid',''),position,connection=db)
 
-    def page(self, crew_id, after, limit):
+    def page(self, crew_id, after, limit, runtime_cursor=None):
         # Read the cursor and runtime state from one WAL snapshot. Pollers can stop
         # when idle without missing the last reply written just after their SELECT.
         with self.connect() as db:
@@ -522,7 +615,7 @@ class DispatchLedger:
                 for message in page['messages']:
                     if message['id'] in states:
                         message['metadata']['delivery_status'] = states[message['id']]
-            page['runtime'] = self.summary(crew_id, connection=db)
+            page['runtime'] = self.summary(crew_id, connection=db, runtime_cursor=runtime_cursor)
             return page
 
     @staticmethod
@@ -539,7 +632,7 @@ class DispatchLedger:
         rows = DispatchLedger.active_roots(db, crew_id)
         return rows[0] if rows else None
 
-    def summary(self, crew_id, *, connection=None):
+    def summary(self, crew_id, *, connection=None, runtime_cursor=None):
         with (nullcontext(connection) if connection is not None else self.connect()) as db:
             if connection is None:
                 db.execute('BEGIN')
@@ -565,7 +658,17 @@ class DispatchLedger:
             member_queue = queued_view(db,crew_id)
             roots = self.active_roots(db, crew_id)
             from naiba.crew.tasks import active_tasks, project
-            projection = project(db, crew_id)
+            version = db.execute('SELECT version FROM crew_projection_versions WHERE crew_id=?',(crew_id,)).fetchone()
+            cached = self._projection_cache.get(crew_id)
+            if version and cached and cached[:2] == (version[0], runtime_cursor):
+                delta = {'runtime_cursor':runtime_cursor, 'active_tasks':cached[2]}
+            else:
+                projection = project(db, crew_id)
+                cursor = digest([crew_id,version[0] if version else None,projection['runtime_cursor']])
+                active_rows = active_tasks(projection['tasks'])
+                if version:
+                    self._projection_cache[crew_id] = (version[0],cursor,active_rows)
+                delta = {'runtime_cursor':cursor,'active_tasks':active_rows,'root_summaries':projection['root_summaries']}
         first = roots[0] if roots else None
         status = 'paused' if paused else first[1] if first else last[0] if last else 'idle'
         active_steps = [{'member_id':row[0],'step':'model'} for row in steps if row[0]]
@@ -573,6 +676,4 @@ class DispatchLedger:
                 'paused':paused, 'active_root_id':first[0] if first else '',
                 'active_root_ids':[r[0] for r in roots], 'queued_count':queued, 'member_queue':member_queue,
                 'active_steps':active_steps, 'usage':dict(usage),
-                'active_tasks':active_tasks(projection['tasks']),
-                'root_summaries':projection['root_summaries'],
-                'runtime_cursor':projection['runtime_cursor']}
+                **delta}

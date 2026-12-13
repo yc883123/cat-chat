@@ -236,6 +236,20 @@ class ApprovalTests(unittest.TestCase):
             self.service.execute(cid,card['id'])
         self.assertFalse(self.calls)
 
+    def test_decision_hold_blocks_approved_submission(self):
+        cid = self.create()
+        proposal = self.proposal(cid)
+        card = self.service.propose(*proposal)['approval']
+        self.decide(cid,card,'allow')
+        with self.app.storage._connect() as db:
+            seq = db.execute('''INSERT INTO crew_decisions(crew_id,request_id,fingerprint,message_id,body)
+                VALUES(?,?,?,?,?)''',(cid,'pause','test',proposal[1],'{}')).lastrowid
+            db.execute('INSERT INTO crew_decision_holds VALUES(?,?,?,?,?)',
+                       (cid,seq,'approval:'+card['id'],'a',proposal[1]))
+        with patch.object(self.service,'_executor') as executor:
+            self.assertEqual(self.service.execute(cid,card['id'])['approval']['status'],'approved')
+            executor.assert_not_called()
+
     def test_expiry_pause_interjection_crash_and_recovery(self):
         cid = self.create()
         card = self.service.propose(*self.proposal(cid))['approval']

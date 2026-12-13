@@ -26,8 +26,15 @@ def migrate(db):
 
 
 def head(db, crew, member):
-    return db.execute("SELECT * FROM crew_member_queue WHERE crew_id=? AND member_id=? AND status='queued' ORDER BY seq LIMIT 1",
-                      (crew, member)).fetchone()
+    # A later recipient holds a place, not the member slot, until hand_over.
+    return db.execute("""SELECT q.* FROM crew_member_queue q
+        LEFT JOIN crew_dispatches d ON d.source_id=q.receipt AND d.member_id=q.member_id AND d.crew_id=q.crew_id
+        LEFT JOIN crew_messages m ON m.id=d.source_id
+        WHERE q.crew_id=? AND q.member_id=? AND q.status='queued'
+        AND (q.kind='direct' OR ((d.status='running' OR
+            (d.status='queued' AND json_extract(m.recipient_ids,'$[0]')=q.member_id))
+            AND NOT EXISTS (SELECT 1 FROM crew_decision_holds h WHERE h.root_id=q.receipt AND h.member_id=q.member_id)))
+        ORDER BY q.seq LIMIT 1""", (crew, member)).fetchone()
 
 
 def epoch(db, cid):

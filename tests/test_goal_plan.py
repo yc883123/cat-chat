@@ -135,10 +135,21 @@ class GoalPlanTests(unittest.TestCase):
         link = self.root / "artifact.txt"
         try:
             link.symlink_to(target)
-        except OSError:
-            self.skipTest("Symlink creation unavailable")
+        except OSError as exc:
+            if os.name != 'nt' or exc.winerror != 1314:
+                raise
+            import subprocess
+            outside = self.parent / 'linked-artifacts'
+            outside.mkdir()
+            target = outside / 'artifact.txt'
+            target.write_text('secret', encoding='utf-8')
+            alias = self.root / 'linked'
+            subprocess.run(['cmd', '/d', '/c', 'mklink', '/J', str(alias), str(outside)],
+                           capture_output=True, check=True, timeout=30)
+            link = alias / target.name
+        self.assertTrue(link.samefile(target))
         with self.assertRaises(ValueError):
-            self.preview("验收文件：artifact.txt")
+            self.preview(f"验收文件：{link.relative_to(self.root).as_posix()}")
 
     def test_other_code_fences_are_manual_and_never_parsed(self):
         preview = self.preview("```sh\n验收文件：not-real\nrm -rf anything\n```\n验收文件：real")

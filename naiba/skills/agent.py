@@ -1524,6 +1524,9 @@ class SkillAgent:
                 # 统一转成 TaskCancelled，使其走"取消"而非"失败"路径。
                 if cancel_event and (cancel_event.is_set() or str(exc) == "任务已取消"):
                     abort_run()
+                if callable(member_pending) and member_pending():
+                    run_context['member_input_yielded'] = True
+                    return '已暂停，未发出后续请求。', runs, reasonings, self._summarize_usage(usages)
                 from naiba.llm.stream import ContextOverflowError
                 if isinstance(exc, ContextOverflowError) and not request_progress and not overflow_recovered and callable(compact_context):
                     overflow_recovered = True
@@ -1584,6 +1587,9 @@ class SkillAgent:
                 )
             if reasoning:
                 reasonings.append(reasoning)
+            if callable(member_pending) and member_pending():
+                run_context['member_input_yielded'] = True
+                return '已暂停，未执行刚返回的动作。', runs, reasonings, self._summarize_usage(usages)
             action = self._parse_action(raw)
             if action.get("type") == "parse_error":
                 # Compatible APIs occasionally finish a stream while a JSON/XML
@@ -1750,6 +1756,7 @@ class SkillAgent:
             parallel_safe = bool(
                 len(normalized_calls) > 1
                 and goal_cycle is None
+                and not callable(member_pending)
                 and action_source != self.SOURCE_FENCED
                 and tool_registry is not None
                 and all(
@@ -1791,6 +1798,14 @@ class SkillAgent:
                     if not tool:
                         event({"type": "run_failed", "error": "工具调用解析失败：缺少工具名或参数"})
                         return "工具调用解析失败，已停止执行。", runs, reasonings, self._summarize_usage(usages)
+                    if callable(member_pending) and member_pending():
+                        if step_runs:
+                            done = normalized_calls[:len(step_runs)]
+                            partial = dict(action, calls=done) if action.get('type') == 'tools' else action
+                            record_tool_group(partial, done, step_runs)
+                            publish_trace(run_context, messages, trace_start)
+                        run_context['member_input_yielded'] = True
+                        return '已暂停，已完成的工具结果已保留。', runs, reasonings, self._summarize_usage(usages)
                     if not parallel_safe:
                         event({"type": "tool_requested", "seq": call_index, "tool": tool, "arguments": arguments, "reason": call.get("reason", ""), "action_source": call_source})  # noqa: event-internal
                     if not parallel_safe and cancel_event and cancel_event.is_set():

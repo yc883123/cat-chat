@@ -61,7 +61,9 @@ class LazyWindowTests(unittest.TestCase):
 
     def test_divider_travels_with_its_anchor(self):
         body = self._body("function messageRangeFragment(")
-        self.assertIn("fragment.append(messageElement(message))", body)
+        self.assertLess(body.index('fragment.append(messageElement(message'),
+                        body.index('const divider = sessionDividerAfter(message)'))
+        self.assertLess(body.index('const divider = sessionDividerAfter(message)'), body.index('fragment.append(divider)'))
         self.assertIn("const divider = sessionDividerAfter(message)", body)
         self.assertIn("if (divider) fragment.append(divider)", body,
                       "分割线必须紧跟锚点消息一起进出窗口")

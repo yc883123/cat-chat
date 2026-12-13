@@ -1542,7 +1542,11 @@ export function conversationSnapshot(conversation) {
   const last = messages.at(-1);
   const todos = Array.isArray(conversation?.todos) ? conversation.todos : [];
   const todoKey = todos.map((item) => `${item?.status || ''}:${item?.content || ''}`).join(',');
-  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey, JSON.stringify(conversation?.member_queue || [])].join('|');
+  const waits = messages.filter(m => m?.metadata?.job_wait).map(({ id, metadata }) => [
+    id, metadata.job_wait, metadata.attachments,
+    Array.isArray(metadata.tool_runs) && metadata.tool_runs.map(run => run?.media),
+  ]);
+  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey, JSON.stringify(conversation?.member_queue || []), JSON.stringify(waits)].join('|');
 }
 
 export async function syncCurrentConversation() {

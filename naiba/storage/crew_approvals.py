@@ -81,6 +81,8 @@ def check_binding(db, crew_id, revision, source_id, member_id, run_id, *, propos
         AND NOT g.archived AND g.status!='paused' AND d.crew_id=b.crew_id
         AND s.revision=b.revision AND c.sent=1 AND d.status IN ('running','waiting_approval')
         AND NOT EXISTS(SELECT 1 FROM crew_pauses p WHERE p.crew_id=b.crew_id AND p.paused=1)
+        AND NOT EXISTS(SELECT 1 FROM crew_decision_holds h WHERE h.crew_id=b.crew_id
+            AND h.root_id=c.root_id AND h.member_id=b.member_id)
         AND NOT EXISTS(SELECT 1 FROM crew_inputs i WHERE i.root_id=c.root_id AND i.consumed_by='')''',
                      (crew_id, revision, source_id, member_id, run_id)).fetchone()
     if not row or (proposing and row['status'] != 'running') or not CrewStore.policy_edits_only(db, crew_id, revision, row['revision']):

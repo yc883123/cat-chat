@@ -228,6 +228,7 @@ export async function jobWaitAction(waitId, action) {
 
 export function messageElement(message, temporary = false, {
   auxConversationId = '',
+  mediaView = null,
   crewAuthor = null,
   genuiMessageId = message.id,
 } = {}) {
@@ -281,7 +282,8 @@ export function messageElement(message, temporary = false, {
       row.dataset.genuiConversationId = genuiConversationId;
       row.dataset.genuiMessageId = String(genuiMessageId || '');
     }
-    const activity = Array.isArray(metadata.activity) ? metadata.activity : [];
+    const display = mediaView || metadata;
+    const activity = Array.isArray(display.activity) ? display.activity : [];
     // 自定义头像：用该 Agent 的会话把默认「AI」圆标换成上传的图片（已中心裁切成正方形）。
     const avatarUrl = crewAuthor ? agentAvatarSrc(crewAuthor) : currentAgentAvatarUrl();
     const avatarEmoji = crewAuthor ? agentAvatarEmoji(crewAuthor) : currentAgentAvatarEmoji();
@@ -295,7 +297,7 @@ export function messageElement(message, temporary = false, {
     const cardOptions = { genui: allowGenui, authorName: agentName };
     const activityHtml = activity.length ? activityMarkup(activity, cardOptions) : '';
     const activityHasProse = activity.some((item) => item && item.type === 'prose');
-    const reasoningToolHtml = activityHtml || (reasoningMarkup(metadata.reasoning) + toolMarkup(metadata.tool_runs, cardOptions));
+    const reasoningToolHtml = activityHtml || (reasoningMarkup(metadata.reasoning) + toolMarkup(display.tool_runs, cardOptions));
     // 当 activity 已内嵌正文（prose 条目）时，正文按时间交错展示，不再在末尾重复渲染；
     // 末尾的 answer-content 仅保留用于复制/检索（隐藏），避免与时间线重复。
     const hideBottomContent = activityHasProse && !temporary;
@@ -307,7 +309,7 @@ export function messageElement(message, temporary = false, {
     // 媒体就地内嵌在工具调用处（toolRunMarkup 自带）；末尾网格只渲染"没有就地归属"的
     // 附件——新消息的附件都在 run.media 里（集合命中→不重复渲染），旧会话没有 run.media
     // （集合为空→末尾网格照旧），两条渲染路径互不打架。
-    const bottomAttachments = remainingAttachments(metadata);
+    const bottomAttachments = remainingAttachments(display);
     const headerTime = temporary ? '' : formatMessageHeaderTime(message.created_at);
     // 「新会话」分割线入口：紧挨「复制」右侧（只有已落库的完整回复才有 id，流式临时气泡不给）。
     const sessionButton = !memberActions && !crewAuthor && (!temporary && message.id)
@@ -1376,12 +1378,65 @@ function initialRenderStart(messages) {
 }
 
 // 一段消息的 DOM 片段（消息 + 紧跟其后的「新会话」分割线，保证两者同进同出）。
+// 只投影预览。编辑、文件清单和会话状态仍读取原消息。
+function resumeMediaViews(messages) {
+  const views = new Map();
+  const byId = new Map();
+  const list = value => Array.isArray(value) ? value : [];
+  const valid = value => typeof value === 'string' && value.trim();
+  const key = file => file?.source || file?.path;
+  for (const msg of messages) {
+    if (valid(msg?.id)) byId.set(msg.id, byId.has(msg.id) ? null : msg);
+  }
+  for (const origin of messages) {
+    const wait = origin?.metadata?.job_wait;
+    if (wait?.state !== 'completed' || origin.role !== 'assistant' || byId.get(wait.origin_message_id) !== origin) continue;
+    const result = byId.get(wait.result_message_id);
+    if (result?.role !== 'assistant' || result === origin || !valid(wait.resume_run_id) ||
+        result.metadata?.run_id !== wait.resume_run_id) continue;
+    const targets = new Set(list(wait.targets).filter(valid));
+    const from = views.get(origin) || origin.metadata;
+    const to = views.get(result) || result.metadata;
+    const owners = new Map();
+    const move = new Map();
+    for (const run of [...list(from.tool_runs), ...list(from.activity).map(item => item?.run)]) {
+      if (!run || run.tool === 'job_wait' || !run.media?.length) continue;
+      let job = null;
+      if (run.tool === 'comfyui_batch') {
+        try {
+          job = (typeof run.result === 'string' ? JSON.parse(run.result) : run.result)?.job_id;
+        } catch { /* 无法核对的来源留在原处 */ }
+      }
+      for (const file of list(run.media)) {
+        const src = key(file);
+        if (!valid(src)) continue;
+        if (owners.has(src) && owners.get(src) !== job) owners.set(src, null);
+        else owners.set(src, job);
+        if (targets.has(job) && mediaKind(src, file.name) !== 'other') move.set(src, file);
+      }
+    }
+    for (const src of move.keys()) if (!owners.get(src)) move.delete(src);
+    if (!move.size) continue;
+    const keep = file => !move.has(key(file));
+    const trim = run => Array.isArray(run?.media) ? { ...run, media: run.media.filter(keep) } : run;
+    const project = meta => ({ ...meta, attachments: list(meta.attachments).filter(keep),
+      tool_runs: list(meta.tool_runs).map(trim),
+      activity: list(meta.activity).map(item => item?.run ? { ...item, run: trim(item.run) } : item) });
+    const target = project(to);
+    target.attachments.push(...move.values());
+    views.set(result, target);
+    views.set(origin, project(from));
+  }
+  return views;
+}
+
 function messageRangeFragment(messages, start, end) {
+  const views = state.memberConversationId ? new Map() : resumeMediaViews(messages);
   const fragment = document.createDocumentFragment();
   for (let index = start; index < end; index += 1) {
     const message = messages[index];
     if (!message) continue;
-    fragment.append(messageElement(message));
+    fragment.append(messageElement(message, false, { mediaView: views.get(message) }));
     const divider = sessionDividerAfter(message);
     if (divider) fragment.append(divider);
     const card = compactionAfter(message);

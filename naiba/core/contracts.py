@@ -19,7 +19,9 @@ from typing import Any, Callable, Literal, NotRequired, Protocol, TypedDict, run
 import threading  # noqa: F401  (供 run_context 键类型引用；协议成员注解用)
 
 # Crew sessions retain full messages independently of finite SuperAgent threads.
-CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False}
+CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False, "cross_group": False}
+# collaboration_presets stores only id/name, ordered CREW_MEMBER_FIELDS and rules.
+CREW_PRESET_FIELDS = frozenset({"name", "members", "rules"})
 CREW_MEMBER_POLICY_DEFAULTS = {"permission_mode": "confirm", "reasoning_effort": "auto"}
 CREW_MEMBER_FIELDS = frozenset({"agent_id", "reports_to", "provider_id", "model_key", "model_name", *CREW_MEMBER_POLICY_DEFAULTS})
 
@@ -27,9 +29,25 @@ CREW_MEMBER_FIELDS = frozenset({"agent_id", "reports_to", "provider_id", "model_
 CREW_MEMBER_QUEUE = "member_queue"
 CREW_HUMAN_EPOCH = "crew_human_epoch"
 CREW_INPUT_BASELINE = "crew_input_baseline"
+# v46 crew_decisions: one receipt per (crew_id, request_id), frozen responders
+# and candidate Run IDs. Each crew_decision_holds row protects just one Run.
+CREW_DECISION = "crew_decision"
+CREW_SUMMARY = 'crew_summary'
+CREW_DECISION_ACTIONS = frozenset({'resume', 'summary', 'progress', 'pause', 'new', 'clarify'})
 CREW_QUEUE_ID = "member_queue_id"
-CREW_HANDOFF_ACTIONS = frozenset({"assign", "deliver"})
+CREW_HANDOFF_ACTIONS = frozenset({"assign", "deliver", "transfer"})
 CREW_REVIEW_ACTIONS = frozenset({"accept", "return"})
+
+
+class CrewWork(TypedDict):
+    batch: str
+    initiator: str
+    reviewer: str
+    item: int
+    version: int
+    stages: list[str]
+    predecessor: str
+    mode: str
 
 
 class CrewCallUsage(TypedDict):
@@ -89,6 +107,7 @@ class CrewRuntimeStatus(TypedDict):
     active_steps: NotRequired[list[CrewActiveStep]]
     # 任务投影（只读推导）：在跑任务、按根汇总、以及「投影内容摘要」游标。
     active_tasks: NotRequired[list[CrewTaskItem]]
+    # Matching runtime_cursor omits root_summaries. Retain the previous list.
     root_summaries: NotRequired[list[CrewRootSummary]]
     runtime_cursor: NotRequired[str]
 

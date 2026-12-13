@@ -43,6 +43,7 @@ export function defaultCrewName(selected) {
   return selected.length === 1 ? `${name} 的协作对话` : `${name} 等 ${selected.length} 位的协作对话`;
 }
 const RULES = [
+  ['cross_group','允许不同组长下的成员直接协作','仅限当前群，套用预设时会关闭。'],
   ['show_handoffs','显示成员间的交接','在对话里查看派活、交付与退回。'],
   ['ask_before_execute','执行前先问我','审批、自动权限的成员执行工具前先确认；完全权限的成员直接执行。'],
   ['wait_after_review','组长审完后等我确认','审核完先等你决定是否继续。'],
@@ -56,10 +57,31 @@ const options = (items, value) => items.map(([v,n]) => `<option value="${esc(v)}
 export function mountSetup(root, existing, { save, cancel }) {
   const controller = new AbortController();
   const { signal } = controller;
-  const rules = Object.fromEntries(RULES.map(([key], i) => [key,existing?.rules?.[key] ?? i !== 2]));
+  const rules = Object.fromEntries(RULES.map(([key]) => [key,existing?.rules?.[key] ?? ['show_handoffs','ask_before_execute'].includes(key)]));
   let rows = [], saving = false, fingerprint = '', submitId, ready = false, error = '';
-  root.innerHTML = `<div class="crew-setup"><div class="crew-setup-main"><div class="crew-setup-head"><button type="button" class="crew-setup-back" data-back aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"></path></svg></button><div><h2>${existing ? '成员与 API' : '新建协作对话'}</h2><p>选择这次参加的 Agent，指定汇报对象和每位成员使用的模型。</p></div></div><label>对话名称<input id="crewName" maxlength="160" placeholder="给这次协作起个名字" value="${esc(existing?.name)}"></label><div><h3>选择成员</h3><div class="crew-table" id="crewRows">正在读取 Agent…</div></div><div><h3>对话规则</h3>${RULES.map(([k,label,hint]) => `<label class="crew-switch"><input type="checkbox" role="switch" data-rule="${k}" ${rules[k] ? 'checked' : ''}><span>${label}<small>${hint}</small></span></label>`).join('')}</div></div><aside class="crew-setup-side"><h3>这样组出来的上下级</h3><div id="crewOrg"></div><div class="crew-warning" id="crewSetupError" role="alert" hidden></div><p class="crew-note">不 @ 时，消息发给所有组长。成员可以查阅群聊文字，相关内容会发给该成员使用的模型。全组可见附件名，原件只随对应任务提供给收件人。</p><div class="crew-buttons"><button data-cancel>取消</button><button class="crew-primary" data-save disabled>${existing ? '保存成员配置' : '建好，开始对话'}</button></div></aside></div>`;
+  root.innerHTML = `<div class="crew-setup"><div class="crew-setup-main"><div class="crew-setup-head"><button type="button" class="crew-setup-back" data-back aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"></path></svg></button><div><h2>${existing ? '成员与 API' : '新建协作对话'}</h2><p>选择这次参加的 Agent，指定汇报对象和每位成员使用的模型。</p></div></div><div class="crew-buttons"><label>群预设<select data-presets><option value="">不套用</option></select></label><button type="button" data-preset="create">另存为预设</button><button type="button" data-preset="edit" hidden>更新预设</button><button type="button" data-preset="rename" hidden>重命名</button><button type="button" data-preset="delete" hidden>删除预设</button></div><label>对话名称<input id="crewName" maxlength="160" placeholder="给这次协作起个名字" value="${esc(existing?.name)}"></label><div><h3>选择成员</h3><div class="crew-table" id="crewRows">正在读取 Agent…</div></div><div><h3>对话规则</h3>${RULES.map(([k,label,hint]) => `<label class="crew-switch"><input type="checkbox" role="switch" data-rule="${k}" ${rules[k] ? 'checked' : ''}><span>${label}<small>${hint}</small></span></label>`).join('')}</div></div><aside class="crew-setup-side"><h3>这样组出来的上下级</h3><div id="crewOrg"></div><div class="crew-warning" id="crewSetupError" role="alert" hidden></div><p class="crew-note">不 @ 时，消息发给所有组长。成员可以查阅群聊文字，相关内容会发给该成员使用的模型。全组可见附件名，原件只随对应任务提供给收件人。</p><div class="crew-buttons"><button data-cancel>取消</button><button class="crew-primary" data-save disabled>${existing ? '保存成员配置' : '建好，开始对话'}</button></div></aside></div>`;
   const find = selector => root.querySelector(selector);
+  let presets = [], template = existing, generation = 0;
+  const presetSelect = find('[data-presets]');
+  function presetButtons() {
+    for (const button of root.querySelectorAll('[data-preset]:not([data-preset=create])')) button.hidden = !presetSelect.value;
+  }
+  async function refreshPresets(id = '') {
+    try {
+      ({presets} = await api('/api/crews/presets',{signal}));
+      if (signal.aborted) return;
+      presetSelect.innerHTML = options([['','不套用'],...presets.map(p=>[p.id,p.name])],id);
+      presetButtons();
+    } catch (e) { if (!signal.aborted) { error = e.message; validate(); } }
+  }
+  presetSelect.addEventListener('change', () => {
+    template = presets.find(p => p.id === presetSelect.value) || existing;
+    for (const [key] of RULES) {
+      rules[key] = template?.rules?.[key] ?? ['show_handoffs','ask_before_execute'].includes(key);
+      find(`[data-rule="${key}"]`).checked = rules[key];
+    }
+    presetButtons(); ready = false; validate(); void load();
+  },{signal});
   const chosen = () => rows.filter(r => r.selected);
   function validate() {
     const selected = chosen();
@@ -98,22 +120,26 @@ export function mountSetup(root, existing, { save, cancel }) {
       if (signal.aborted || r.generation !== generation) return;
       r.models = models.map(m => typeof m === 'string' ? m : m.id).filter(Boolean);
       const wanted = preferred || profiles().find(p => p.model_key === key)?.model;
-      r.model_name = r.models.includes(wanted) ? wanted : r.models[0] || '';
+      r.model_name = r.models.includes(wanted) ? wanted : preferred ? '' : r.models[0] || '';
+      if (preferred && !r.model_name) r.modelError = `原模型 ${preferred} 不可用，请重选`;
       if (!r.models.length) r.modelError = '目录没有可用模型';
     } catch (e) { if (r.generation === generation) r.modelError = '读取失败：' + e.message; }
     finally { if (!signal.aborted && r.generation === generation) { r.loading = false; renderRows(); } }
   }
   async function load() {
+    const version = ++generation;
     try {
       const {agents} = await api('/api/agents',{signal});
-      if (signal.aborted) return;
+      if (signal.aborted || version !== generation) return;
       rows = (agents || []).map(a => {
-        const old = existing?.members?.find(m => m.agent_id === a.id);
+        const old = template?.members?.find(m => m.agent_id === a.id);
         return {member_id:old?.member_id || a.id, agent_id:a.id,name:a.name,avatar:a.avatar,summary:a.system_prompt?.slice(0,55) || `${a.skill_ids?.length || 0} 个 Skill`,selected:!!old,reports_to:old?.reports_to === 'user' ? '' : old?.reports_to || '',model_key:old?.model_key || state.bootstrap?.default_model_key || profiles()[0]?.model_key || '',model_name:old?.model_name || '',permission_mode:old?.permission_mode || 'confirm',reasoning_effort:old?.reasoning_effort || 'auto',models:[],generation:0};
       });
-      for (const old of existing?.members || []) {
-        if (!rows.some(r => r.agent_id === old.agent_id)) rows.push({...old, reports_to:old.reports_to === 'user' ? '' : old.reports_to, missing:true, summary:'此 Agent 已删除', selected:true, models:[],generation:0});
+      for (const old of template?.members || []) {
+        if (!rows.some(r => r.agent_id === old.agent_id)) rows.push({...old, member_id:old.agent_id, name:old.name || old.agent_id, reports_to:old.reports_to === 'user' ? '' : old.reports_to, missing:true, summary:'此 Agent 已删除', selected:true, models:[],generation:0});
       }
+      const order = new Map((template?.members || []).map((m,i)=>[m.agent_id,i]));
+      rows.sort((a,b)=>(order.get(a.agent_id) ?? Infinity) - (order.get(b.agent_id) ?? Infinity));
       ready = true; error = ''; renderRows();
       for (const r of chosen().filter(r => !r.missing)) void catalog(r,r.model_name);
     } catch (e) { if (!signal.aborted) { find('#crewRows').innerHTML = '<button data-reload>重试读取 Agent</button>'; error = e.message; validate(); } }
@@ -140,9 +166,25 @@ export function mountSetup(root, existing, { save, cancel }) {
     if (event.target.closest('[data-back]')) return cancel();
     if (event.target.closest('[data-reload]')) return load();
     if (event.target.closest('[data-retry]')) return catalog(rows.find(r => r.member_id === event.target.closest('[data-row]').dataset.row),'',true);
-    if (!event.target.closest('[data-save]') || find('[data-save]').disabled) return;
+    const action = event.target.closest('[data-preset]')?.dataset?.preset;
+    if (!action && !event.target.closest('[data-save]')) return;
+    if (!['rename','delete'].includes(action) && find('[data-save]').disabled) { error = '请先检查成员、汇报关系和模型。'; validate(); return; }
     const members = chosen().map(({agent_id,reports_to,model_key,model_name,permission_mode,reasoning_effort}) => ({agent_id,permission_mode,reasoning_effort,reports_to:reports_to || 'user',model_key,model_name,provider_id:profiles().find(p=>p.model_key === model_key)?.id}));
     const body = {name:find('#crewName').value.trim() || existing?.name || defaultCrewName(chosen()), members,rules:{...rules}};
+    if (action) {
+      const preset = presets.find(p => p.id === presetSelect.value);
+      if (action !== 'create' && !preset) return;
+      const name = ['create','rename'].includes(action) ? window.prompt('预设名称',action === 'create' ? body.name : preset.name)?.trim() : preset.name;
+      if (!name || (action === 'delete' && !window.confirm(`删除预设「${name}」？已建群不受影响。`))) return;
+      const suffix = action === 'create' ? '' : `/${preset.id}${action === 'delete' ? '/delete' : ''}`;
+      saving = true;
+      try {
+        const result = await api('/api/crews/presets'+suffix,{method:'POST',signal,body:action === 'delete' ? {} : action === 'rename' ? {name} : {...body,name}});
+        await refreshPresets(result.preset?.id);
+      } catch (e) { error = e.message; }
+      finally { saving = false; renderRows(); }
+      return;
+    }
     if (existing) body.expected_revision = existing.revision;
     const signature = JSON.stringify(body);
     if (fingerprint !== signature) { submitId = requestId(); fingerprint = signature; }
@@ -158,6 +200,7 @@ export function mountSetup(root, existing, { save, cancel }) {
     }
     renderRows();
   });
+  void refreshPresets();
   void load();
   return () => { controller.abort(); unsubscribe(); };
 }

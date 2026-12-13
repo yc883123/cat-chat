@@ -158,7 +158,29 @@ class MemberRunsTests(unittest.TestCase):
         self.wait_for_reply(crew,'after reset')
         self.assertNotIn('private sentinel',json.dumps(self.requests[-1][1]['messages']))
 
+    def independent_work(self):
+        from unittest.mock import patch
+        complete = self.app.models.complete
+        def model(profile, messages, options, *args, **kwargs):
+            if options.get('crew_decision'):
+                return json.dumps({'action':'new','reply':''})
+            return complete(profile,messages,options,*args,**kwargs)
+        mock = patch.object(self.app.models,'complete',model)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def wait_for_decisions(self, crew):
+        import time
+        deadline = time.monotonic()+5
+        while time.monotonic()<deadline:
+            with self.app.storage._connect() as db:
+                if not db.execute("SELECT 1 FROM crew_decisions WHERE crew_id=? AND status='pending'", (crew,)).fetchone():
+                    return
+            time.sleep(.01)
+        self.fail('member input decision timed out')
+
     def test_member_fifo_survives_refresh_and_preempts_automatic_assignment(self):
+        self.independent_work()
         import threading
         import time
         from unittest.mock import patch
@@ -194,7 +216,9 @@ class MemberRunsTests(unittest.TestCase):
                 self.assertEqual(direct('private one')[0],202)
                 self.api(f'/{crew}/messages',{'request_id':'next','content':'group two','recipient_ids':['writer']})
                 receipt = direct('private three')
-                self.assertEqual(receipt,direct('private three'))
+                self.wait_for_decisions(crew)
+                self.assertEqual(receipt[0],202)
+                self.assertEqual(direct('private three')[0],202)
                 self.assertEqual(self.app.storage.active_run(cid)['id'],rid)
                 queue = self.api(f'/{crew}/messages')['runtime']['member_queue']
                 self.assertEqual([r['preview'] for r in queue],['private one','group two','private three'])
@@ -217,6 +241,7 @@ class MemberRunsTests(unittest.TestCase):
             self.assertEqual(len(calls),5)
 
     def test_running_tool_finishes_before_queued_direct_command(self):
+        self.independent_work()
         import threading, time
         from unittest.mock import patch
         self.app.config.upsert_agent({**self.app.config.get_agent('director'),'tool_scope':['write_file']})
@@ -247,12 +272,13 @@ class MemberRunsTests(unittest.TestCase):
             try:
                 status, receipt = direct('现在先回答这一条新命令 4938', 'next')
                 self.assertEqual(status,202)
-                self.assertEqual(receipt['member_queue'][0]['content'],'现在先回答这一条新命令 4938')
+                self.assertIn('member_queue_id',receipt)
+                self.wait_for_decisions(crew)
                 req = urllib.request.Request(self.base.removesuffix('/crews')+'/conversations/'+cid+'?member_queue_only=1')
                 with urllib.request.urlopen(req,timeout=5) as res:
                     inbox=json.load(res)
                 self.assertNotIn('messages',inbox)
-                self.assertEqual(inbox['member_queue'],receipt['member_queue'])
+                self.assertEqual([r['content'] for r in inbox['member_queue']],['现在先回答这一条新命令 4938'])
             finally:
                 release.set()
             deadline = time.monotonic()+10
@@ -270,6 +296,7 @@ class MemberRunsTests(unittest.TestCase):
         self.assertEqual(self.app.storage.get_conversation(cid)['member_queue'],[])
 
     def test_group_tool_finishes_before_queued_direct_input(self):
+        self.independent_work()
         import threading, time
         from unittest.mock import patch
         self.app.config.upsert_agent({**self.app.config.get_agent('director'),'tool_scope':['write_file']})
@@ -390,7 +417,62 @@ class MemberRunsTests(unittest.TestCase):
         self.assertEqual(resumed.runs.submit_chat(pending)['status'],'completed')
         self.assertEqual(len(self.requests),2)
 
+    def test_resume_group_preserves_individual_wait(self):
+        from unittest.mock import patch
+        crew = self.create_team()
+        storage = self.app.storage
+        waits = {}
+        for mid in ('writer','director'):
+            cid = self.bind(crew,mid)
+            self.script[mid] = ['opening']
+            self.chat(cid,'open work')
+            rid = storage.get_conversation(cid)['messages'][0]['metadata']['run_id']
+            wait,_ = storage.create_job_wait(conversation_id=cid,origin_run_id=rid,target_job_ids=[mid],snapshot={})
+            self.assertTrue(storage.update_job_wait(wait['id'],status='waiting'))
+            waits[mid] = 'wait:'+wait['id']
+
+        def instruct(key, mid, action, **fields):
+            answer = dict(action=action,reply=key,**fields)
+            with patch.object(self.app.models,'complete',return_value=json.dumps(answer)):
+                self.api(f'/{crew}/messages',dict(request_id=key,content=key,recipient_ids=[mid]))
+                self.wait_for_decisions(crew)
+            with storage._connect() as db:
+                return sorted(r[0] for r in db.execute('SELECT run_id FROM crew_decision_holds WHERE crew_id=?',(crew,)))
+
+        self.assertEqual(instruct('local','writer','pause'),[waits['writer']])
+        both = sorted([*waits.values(),waits['writer']])
+        self.assertEqual(instruct('team','director','pause'),both)
+        self.assertEqual(instruct('ambiguous','director','resume'),both)
+        self.assertEqual(instruct('invalid','director','resume',target=99),both)
+        self.assertEqual(instruct('group','director','resume',target='group'),[waits['writer']])
+        self.assertEqual(instruct('local-resume','writer','resume'),[])
+        self.assertEqual(instruct('team2','director','pause'),sorted(waits.values()))
+        self.assertEqual(len(instruct('one','director','resume',target=1)),1)
+        self.assertEqual(instruct('last','director','resume'),[])
+
+    def test_progress_pause_resume_wait_without_new_ticket(self):
+        from unittest.mock import patch
+        crew = self.create_team()
+        cid = self.bind(crew,'writer')
+        self.script.update(writer=['opening'])
+        self.chat(cid,'open work')
+        storage = self.app.storage
+        rid = storage.get_conversation(cid)['messages'][0]['metadata']['run_id']
+        wait,_ = storage.create_job_wait(conversation_id=cid,origin_run_id=rid,target_job_ids=['finished'],snapshot={})
+        self.assertTrue(storage.update_job_wait(wait['id'],status='waiting'))
+        for action,held in [('progress',0),('pause',1),('progress',1),('resume',0)]:
+            key = action+str(held)
+            with patch.object(self.app.models,'complete',return_value=json.dumps(dict(action=action,reply=key))):
+                self.api(f'/{crew}/messages',dict(request_id=key,content=key,recipient_ids=['writer']))
+                self.wait_for_decisions(crew)
+            self.assertEqual(storage.get_job_wait(wait['id'])['status'],'waiting')
+            self.assertEqual(storage.count_user_messages(cid),wait['human_epoch'])
+            with storage._connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM crew_decision_holds WHERE run_id=?',
+                                            ('wait:'+wait['id'],)).fetchone()[0],held)
+
     def test_wait_survives_automatic_handoff_and_resumes_once_at_same_epoch(self):
+        self.independent_work()
         crew = self.create_team()
         cid = self.bind(crew,'writer')
         self.script.update(writer=['opening','assignment done','background result'],director=[json.dumps({

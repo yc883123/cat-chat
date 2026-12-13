@@ -377,23 +377,20 @@ assert.deepEqual(posts[1].recipient_ids,['writer']);assert.equal(posts[1].conten
 assert.equal(posts[1].interject,undefined);assert.equal(posts[1].source_message_id,undefined);
 ''')
 
-    def test_group_composer_defaults_to_queue_and_explicit_interject(self):
+    def test_group_composer_sends_both_messages_without_modes(self):
         self.execute('35-crew-chat.js', INTERACTIONS + r'''
 await start();
 activeRoot='other-running-task';await poll(epoch);
 type('普通提问');
 assert.equal($('[data-send]').textContent,'发送');
-assert.equal($('[data-mode]').textContent,'改为插话');
 await send();
 assert.equal(posts[0].interject,undefined);
 assert.equal(posts[0].source_message_id,undefined);
-click({mode:''});
 type('纠正一下');
-assert.equal($('[data-send]').textContent,'插话');
-assert.equal($('#crewRecipients').textContent,'插话 · 下步生效');
+assert.equal($('[data-send]').textContent,'发送');
 await send();
-assert.equal(posts[1].interject,true);
-assert.equal(posts[1].source_message_id,'other-running-task');
+assert.equal(posts[1].interject,undefined);
+assert.equal(posts[1].source_message_id,undefined);
 ''')
 
     def test_late_list_message_and_upload_are_scoped_even_if_abort_ignored(self):
@@ -414,7 +411,7 @@ assert.equal(draft().files.length,0);assert.equal(drafts.get('A').files[0].id,'f
 
     def test_member_tab_mounts_bound_document_and_keeps_group_draft_and_run_separate(self):
         self.execute('35-crew-chat.js', INTERACTIONS + r'''
-activeRoot='group-run'; await start(); click({mode:''}); type('补充群任务');
+activeRoot='group-run'; await start(); type('补充群任务');
 await tab('writer'); const writer=memberFrames.get('writer');
 assert.equal(writer.tag,'iframe');assert.equal(writer.src,'./?surface=crew-member');assert.equal(writer.dataset.memberConversation,'conv-writer');
 assert.equal($('.crew-compose').hidden,true); assert.equal($('#crewLog').hidden,true);
@@ -424,7 +421,7 @@ assert.equal(memberFrames.get('director').dataset.memberConversation,'conv-direc
 await tab('writer'); assert.equal(memberFrames.get('writer'),writer); assert.equal(writer.hidden,false);
 assert.deepEqual(bindings,['writer','director']); assert.deepEqual(reads,[]);
 await tab(''); assert.equal($('.crew-compose').hidden,false); assert.equal(writer.hidden,true);
-assert.equal(input.value,'补充群任务');sendClick();await turn();assert.equal(posts[0].source_message_id,'group-run');
+assert.equal(input.value,'补充群任务');sendClick();await turn();assert.equal(posts[0].source_message_id,undefined);assert.equal(posts[0].content,'补充群任务');
 assert.deepEqual(unexpected,[]);
 ''')
 
@@ -751,73 +748,14 @@ assert.equal(panel.hidden,true);
 assert.deepEqual(unexpected,[]);
 ''')
 
-    def test_interject_target_is_chosen_among_live_roots(self):
+    def test_multiple_roots_use_one_composer(self):
         self.execute('35-crew-chat.js', INTERACTIONS + r'''
-await start();
-const task = (root,mid,status)=>({task_key:root+':'+mid,root_id:root,member_id:mid,name:mid,status,waiting_on:''});
-runtime=()=>({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
-  runtime_cursor:'c1',active_tasks:[task('u2','writer','running')],
-  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1}},
-                  {root_id:'u2',seq:2,revision:1,total:1,status:'running',counts:{running:1}}]});
-draft().targetRoot='u2';
-showRuntime(runtime());
-renderComposer();
-assert.equal($('[data-mode]').textContent,'改为新任务');
-assert.match($('#crewRecipients').textContent,/下步生效/);
-// 目标根还在跑就算有效，哪怕它不是 active_root_id。
-assert.equal($('[data-send]').disabled,true,'没有正文时不能发送');
-draft().text='再加一条';
-renderComposer();
-assert.equal($('[data-send]').disabled,false,'目标根仍在跑，插话可提交');
-assert.doesNotMatch($('#crewRecipients').textContent,/原任务已结束/);
-// 目标根结束后才判失效。
-runtime=()=>({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
-  runtime_cursor:'c2',active_tasks:[],
-  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1}}]});
-showRuntime(runtime());
-renderComposer();
-assert.match($('#crewRecipients').textContent,/原任务已结束/);
-assert.deepEqual(unexpected,[]);
+await start();runState={active_root_ids:['a','b']};type('先停一下');renderComposer();
+assert.equal($('[data-send]').textContent,'发送');assert.equal($('[data-attach]').disabled,false);
+await send();assert.equal(posts[0].source_message_id,undefined);assert.equal(posts[0].content,'先停一下');
 ''')
 
-    def test_interject_mode_asks_which_live_root_to_pick(self):
-        """真并发下「改为插话」必须先选目标根：不能默默取单一的 active_root_id。"""
-        self.execute('35-crew-chat.js', INTERACTIONS + r'''
-await start();
-const task = (root,mid,status)=>({task_key:root+':'+mid,root_id:root,member_id:mid,name:mid,status,waiting_on:''});
-const two = () => ({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
-  runtime_cursor:'c-two',
-  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u1','director','running')]},
-                  {root_id:'u2',seq:2,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u2','writer','running')]}]});
-runtime=two;
-showRuntime(runtime());
-draft().targetRoot='';
-click({mode:''});
-assert.equal($('#crewMention').hidden,false,'多条根同时在跑时要弹出目标选择');
-assert.match($('#crewMention').innerHTML,/data-interject-root="u1"/);
-assert.match($('#crewMention').innerHTML,/data-interject-root="u2"/);
-assert.equal(draft().targetRoot,'','没选之前不能默认绑到某一条根');
-click({interjectRoot:'u2'});
-assert.equal(draft().targetRoot,'u2');
-assert.equal($('#crewMention').hidden,true,'选完收起选择器');
-assert.match($('#crewRecipients').textContent,/下步生效/);
-draft().text='只补这一条';renderComposer();
-assert.equal($('[data-send]').disabled,false);
-// 只有一条在跑根时不必多一步：直接进入插话，再点一次退回新任务。
-runtime=()=>({status:'running',active_root_id:'u1',active_member_ids:['director'],queued_count:0,usage:{},
-  runtime_cursor:'c-one',
-  root_summaries:[{root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1},tasks:[task('u1','director','running')]}]});
-showRuntime(runtime());
-draft().targetRoot='';draft().text='';renderComposer();
-click({mode:''});
-assert.equal(draft().targetRoot,'u1','只有一条在跑根时直接选中，不弹选择器');
-assert.equal($('[data-mode]').textContent,'改为新任务');
-click({mode:''});
-assert.equal(draft().targetRoot,'','再点一次退回新任务');
-assert.equal($('[data-mode]').textContent,'改为插话');
-''')
-
-
+    def test_approval_card_choices(self):
         self.execute('35-crew-chat.js', r'''
 selected='room';crew={id:'room',name:'组',status:'running',rules:{},members:[{member_id:'director',name:'导演',reports_to:'user'}]};
 runState={status:'waiting_approval',active_member_ids:[],usage:{}};
@@ -892,13 +830,13 @@ syncApprovals([a]);assert.equal(approvals.size,2,'单张回执不剪枝');
 syncApprovals([a],{prune:true});assert.equal(approvals.size,1,'整组清单才剪枝');
 ''')
 
-    def test_correction_request_stays_bound_to_the_original_run(self):
+    def test_retry_keeps_receipt_and_ignores_old_target(self):
         self.execute('35-crew-chat.js', r'''
 selected='one';crew={id:'one',members:[]};mode='chat';runState={active_root_id:'first'};
 const d=draft();d.targetRoot='first';d.text='第七镜先别跑';let payload, count=0;
 api=(path, opts)=>{count++;payload=opts.body;return Promise.reject(new Error('未提交'));};
-await send();assert.equal(payload.interject,true);assert.equal(payload.source_message_id,'first');assert.deepEqual(payload.recipient_ids,[]);
-runState={active_root_id:'later'};await send();assert.equal(count,1);assert.equal(d.text,'第七镜先别跑');
+await send();assert.equal(payload.interject,undefined);assert.equal(payload.source_message_id,undefined);assert.deepEqual(payload.recipient_ids,[]);
+const key=payload.request_id;runState={active_root_id:'later'};await send();assert.equal(count,2);assert.equal(payload.request_id,key);assert.equal(d.text,'第七镜先别跑');
 ''')
 
     def test_old_task_list_does_not_replace_crew_or_returned_task_list(self):
@@ -1057,6 +995,12 @@ if __name__ == '__main__':
                 cancel.wait(35)
             return original_chat(rid,cancel)
         fixture.app.runs._run_chat = held_chat
+        original_complete = fixture.app.models.complete
+        def decide_new(profile,messages,options,*args,**kwargs):
+            if options.get('crew_decision'):
+                return '{"action":"new","reply":""}'
+            return original_complete(profile,messages,options,*args,**kwargs)
+        fixture.app.models.complete = decide_new
 
         def read_then_finish(store, crew_id, ids):
             result = native_replies(store,crew_id,ids)

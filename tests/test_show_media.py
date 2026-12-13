@@ -393,15 +393,11 @@ class ShowMediaTargetTests(unittest.TestCase):
         except (OSError, NotImplementedError, AttributeError):
             if os.name != "nt":
                 self.skipTest("当前环境不支持创建符号链接")
-            created = subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(link), outside_dir.name],
-                capture_output=True, text=True,
-            )
-            if created.returncode != 0:
-                self.skipTest(f"当前环境无法创建目录联接：{created.stderr.strip()[:80]}")
-            self.addCleanup(lambda: subprocess.run(
-                ["cmd", "/c", "rmdir", str(link)], capture_output=True, text=True
-            ))
+            # cmd 使用系统代码页；只检查退出状态，不按 UTF-8 解码。
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), outside_dir.name],
+                           capture_output=True, check=True, timeout=30)
+            self.assertTrue(link.samefile(outside_dir.name))
+            # 工作区临时目录在 tearDown 中统一清理联接。
         result = resolve_show_media_target(
             ["linked/target.png"], workspace=self.root,
             message_text="显示 linked/target.png",

@@ -43,7 +43,8 @@ def _load(db, crew_id):
     roots = {}
     dispatched_roots = {key[0] for key in dispatches}
     for row in db.execute('''SELECT id,seq,revision,content,recipient_ids FROM crew_messages
-            WHERE crew_id=? AND kind='user' AND sender_id='user' ORDER BY seq''', (crew_id,)):
+            WHERE crew_id=? AND ((kind='user' AND sender_id='user') OR
+            (kind='handoff' AND json_extract(metadata,'$.work.item') IS NOT NULL)) ORDER BY seq''', (crew_id,)):
         if row['id'] in dispatched_roots:
             roots[row['id']] = {'id': row['id'], 'seq': row['seq'], 'revision': row['revision'],
                                 'content': row['content'],
@@ -55,7 +56,7 @@ def _load(db, crew_id):
             (crew_id,)):
         meta = json.loads(row['metadata'] or '{}')
         if meta.get('root_message_id') or meta.get('action') or meta.get('delivery_status') == 'failed':
-            actions.append({'seq': row['seq'], 'sender_id': row['sender_id'],
+            actions.append({'id': row['id'], 'source_message_id': row['source_message_id'], 'seq': row['seq'], 'sender_id': row['sender_id'],
                             'recipient_ids': json.loads(row['recipient_ids'] or '[]'),
                             'metadata': meta})
     return revision, members, dispatches, checkpoints, root_status, roots, actions
@@ -77,32 +78,24 @@ def _participants(root, actions):
 
 def _facts(actions, root_id, member_id):
     """Derive the highest confirmed fact for one member under one root."""
-    assigned = delivered = accepted = returned = failed = False
+    delivery = None
+    state = None
     for item in actions:
         meta = item['metadata']
         if meta.get('root_message_id') != root_id:
             continue
         action = meta.get('action')
         if action == 'assign' and member_id in item['recipient_ids']:
-            assigned = True
+            delivery, state = None, 'assigned'
         elif action == 'deliver' and item['sender_id'] == member_id:
-            delivered = True
-        elif action == 'accept' and member_id in item['recipient_ids']:
-            accepted = True
-        elif action == 'return' and member_id in item['recipient_ids']:
-            returned = True
+            delivery, state = item['id'], 'delivered'
+        elif (action in ('accept','return') and delivery and item['source_message_id'] == delivery
+              and member_id in item['recipient_ids']):
+            state = 'accepted' if action == 'accept' else 'returned'
         elif meta.get('delivery_status') == 'failed' and meta.get('member_id') == member_id:
-            failed = True
-    if returned:
-        return 'returned', '已退回，需重做'
-    if accepted:
-        return 'accepted', ''
-    if delivered:
-        return 'delivered', '等组长验收'
-    if failed:
-        return 'failed', ''
-    if assigned:
-        return 'assigned', ''
+            state = 'failed'
+    if state:
+        return state, {'returned':'已退回，需重做','delivered':'等组长验收'}.get(state,'')
     return None, ''
 
 
@@ -141,14 +134,18 @@ def project(db, crew_id):
     """Return ``{'root_summaries', 'tasks', 'runtime_cursor'}`` for one crew."""
     revision, members, dispatches, checkpoints, root_status, roots, actions = _load(db, crew_id)
     names = {m.get('member_id'): m.get('name') or m.get('member_id') for m in members}
+    by_root = {}
+    for action in actions:
+        by_root.setdefault(action['metadata'].get('root_message_id'), []).append(action)
     tasks, summaries = [], []
     for root_id, root in roots.items():
+        root_actions = by_root.get(root_id, ())
         dispatch_status = root_status.get(root_id, 'pending')
         rows = []
-        for member_id in _participants(root, actions):
+        for member_id in _participants(root, root_actions):
             segment = dispatches.get((root_id, member_id))
             position = checkpoints.get((root_id, member_id))
-            fact = _facts(actions, root_id, member_id)
+            fact = _facts(root_actions, root_id, member_id)
             status, waiting = _status(segment, position, fact, dispatch_status)
             item = {'task_key': task_key(root_id, member_id), 'root_id': root_id,
                     'member_id': member_id, 'name': names.get(member_id, member_id),
@@ -166,8 +163,7 @@ def project(db, crew_id):
                           'counts': counts, 'tasks': rows})
     summaries.sort(key=lambda s: s['seq'])
     cursor = digest([[s['root_id'], s['status'], s['revision'],
-                      [[t['member_id'], t['status'], t['waiting_on']] for t in tasks
-                       if t['root_id'] == s['root_id']]] for s in summaries])
+                      [[t['member_id'], t['status'], t['waiting_on']] for t in s['tasks']]] for s in summaries])
     return {'root_summaries': summaries, 'tasks': tasks, 'runtime_cursor': cursor}
 
 

@@ -57,6 +57,212 @@ class RuntimeTests(unittest.TestCase):
     def action(op, target='c'):
         return json.dumps({'crew_action':op,'member_id':target,'content':'修改灯光'})
 
+    def test_pipeline_first_review(self):
+        cid = self.create()
+        plan = dict(crew_action='pipeline', stages=['c'], items=['第一稿','第二稿','第三稿'], mode='first')
+        self.outputs = [json.dumps(plan),'样稿','请确认']
+        self.send(cid)
+        self.done(cid)
+        rows = self.store.messages(cid)['messages']
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual(rows[-1]['content'],'请确认')
+        self.outputs = [json.dumps(dict(crew_action='continue_batch',batch=rows[0]['id']))]+['完成']*4
+        self.send(cid,key='continue')
+        self.done(cid)
+        self.assertEqual(len(self.calls),8)
+
+    def test_pipeline_early_batch_failure_blocks_later_transfers(self):
+        self.body['members'][1]['reports_to']='a'
+        cid = self.create()
+        plan = dict(crew_action='pipeline', stages=['c','b'], items=['一','二','三'], mode='batch')
+        self.outputs = [json.dumps(plan), self.action('assign'),'第二稿','第三稿']
+        self.send(cid)
+        self.assertEqual(self.done(cid)['status'],'failed')
+        self.assertEqual(len(self.calls),4)
+        self.assertTrue(all('identity-c' in messages[0]['content'] for _,messages in self.calls[1:]))
+
+    def test_pipeline_serial_failure_does_not_leave_dependents_running(self):
+        cid = self.create()
+        plan = dict(crew_action='pipeline', stages=['c'], items=['第一稿','第二稿','第三稿'], mode='serial')
+        self.outputs = [json.dumps(plan), self.action('assign')]
+        self.send(cid)
+        self.assertEqual(self.done(cid)['status'],'failed')
+        self.assertEqual(len(self.calls),2)
+        self.outputs = ['正常答复']
+        self.send(cid,key='unrelated')
+        self.done(cid)
+        self.assertEqual(self.store.messages(cid)['messages'][-1]['content'],'正常答复')
+
+    def test_pipeline_batch_waits_for_all_previous_deliveries(self):
+        self.body['members'][1]['reports_to']='a'
+        cid = self.create()
+        plan = dict(crew_action='pipeline', stages=['c','b'], items=['第一稿','第二稿','第三稿'], mode='batch')
+        self.outputs = [json.dumps(plan)]+['完成']*9
+        self.send(cid)
+        self.done(cid)
+        self.assertEqual(len(self.calls),10)
+        self.assertTrue(all('identity-c' in messages[0]['content'] for _,messages in self.calls[1:4]))
+
+    def test_pipeline_three_stages_overlap_and_read_predecessor(self):
+        import tempfile
+        from pathlib import Path
+        from collections import Counter
+
+        self.body['members'][1]['reports_to'] = 'a'
+        self.agents['d'] = dict(self.agents['c'], id='d', system_prompt='identity-d')
+        self.body['members'].append(dict(self.body['members'][2], agent_id='d', reports_to='a'))
+        cid = self.create()
+        stages = ['c','b','d']
+        items = [f'shot-{n:02}' for n in range(1,21)]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        counts, active, checked, errors = Counter(), set(), set(), []
+        lock = threading.Lock()
+        overlap = threading.Barrier(3, timeout=10)
+
+        def complete(profile, messages, options):
+            self.assertTrue(options['before_request_send']())
+            self.app.models.last_usage = {}
+            mid = next(k for k in ['a',*stages] if 'identity-'+k in messages[0]['content'])
+            with lock:
+                if mid in active:
+                    errors.append('concurrent '+mid)
+                active.add(mid)
+                counts[mid] += 1
+                n = counts[mid]
+            try:
+                if mid == 'a':
+                    if n == 1:
+                        return json.dumps(dict(crew_action='pipeline', stages=stages, items=items))
+                    return '通过'
+                step = stages.index(mid)
+                if n + step == 3:
+                    overlap.wait()
+                body = messages[-1]['content']
+                item = items[n-1]
+                self.assertIn(item, body)
+                if step:
+                    prior = stages[step-1]+'-'+item
+                    path = Path(folder.name)/prior/'draft.txt'
+                    self.assertIn('draft:'+prior, body)
+                    self.assertIn(path.as_posix(), body)
+                    self.assertEqual(path.read_text(encoding='utf-8'), prior)
+                    checked.add((mid,n))
+                mark = mid+'-'+item
+                path = Path(folder.name)/mark/'draft.txt'
+                path.parent.mkdir()
+                path.write_text(mark, encoding='utf-8')
+                return 'draft:'+mark+' '+path.as_posix()
+            except Exception as exc:
+                errors.append(str(exc)[:240])
+                raise
+            finally:
+                with lock:
+                    active.remove(mid)
+
+        self.app.models.complete = complete
+        self.app.crews.post_message(cid,dict(content='逐项制作：'+'\n'.join(items),request_id='shots',recipient_ids=['a']))
+        self.done(cid)
+        self.assertFalse(errors, errors[:2])
+        self.assertEqual(len(checked),40)
+        self.assertEqual(counts,dict(a=21,b=20,c=20,d=20))
+
+    def test_pipeline_revision_ignores_late_reply(self):
+        cid = self.create()
+        started, release = threading.Event(), threading.Event()
+        def slow():
+            started.set()
+            self.assertTrue(release.wait(10))
+            return 'obsolete draft'
+        plan = dict(crew_action='pipeline', stages=['c'], items=['第一项','第二项'])
+        self.outputs = [json.dumps(plan),slow]
+        self.send(cid)
+        try:
+            self.assertTrue(started.wait(5))
+            batch = self.store.messages(cid)['messages'][0]['id']
+            change = dict(crew_action='revise_item',batch=batch,item=1,version=1,content='重写第一项')
+            self.outputs = [json.dumps(change)]+['current']*4
+            self.send(cid,key='revision')
+            deadline = time.monotonic()+5
+            while time.monotonic()<deadline:
+                rows = self.store.messages(cid)['messages']
+                if any(m['metadata'].get('work',{}).get('version')==2 for m in rows):
+                    break
+                self.assertNotEqual(rows[-1]['sender_id'],'system',rows[-1]['content'])
+                time.sleep(.02)
+            else:
+                self.fail('revision was not admitted while the old call was pending')
+        finally:
+            release.set()
+        self.done(cid)
+        rows = self.store.messages(cid)['messages']
+        self.assertFalse(any(m['content']=='obsolete draft' for m in rows))
+        for action in ('deliver','accept'):
+            works = [m['metadata']['work'] for m in rows if m['metadata'].get('action')==action]
+            self.assertEqual(sorted((w['item'],w['version']) for w in works),[(1,2),(2,1)])
+
+    def test_pipeline_single_request(self):
+        self.body['members'][1]['reports_to']='a'
+        cid = self.create()
+        items = [f'镜头{i:02}' for i in range(1,21)]
+        self.outputs = [json.dumps(dict(crew_action='pipeline', stages=['c','b'], items=items))] + ['稿件']*60
+        self.app.crews.post_message(cid,dict(content='逐项制作：'+'\n'.join(items),request_id='batch',recipient_ids=['a']))
+        self.done(cid)
+        rows = self.store.messages(cid,limit=200)['messages']
+        self.assertEqual(sum(m['sender_id']=='user' for m in rows),1)
+        for action in ('assign','transfer','deliver','accept'):
+            records = [m['metadata'] for m in rows if m['metadata'].get('action')==action]
+            self.assertEqual(len(records),20,rows[-1]['content'])
+            self.assertEqual(sorted(m['work']['item'] for m in records),list(range(1,21)))
+        self.assertEqual(len(self.calls),61)
+        batch = rows[0]['id']
+        change = dict(crew_action='revise_item', batch=batch, item=8, version=1, content='镜头08改近景')
+        self.outputs = [json.dumps(change),'新分镜','新版稿件','通过']
+        self.send(cid,key='change')
+        self.done(cid)
+        updates = self.store.messages(cid,after=rows[-1]['seq'])['messages']
+        changes = [m['metadata']['work'] for m in updates if 'work' in m['metadata']]
+        self.assertEqual(len(changes),5,updates[-1]['content'])
+        self.assertEqual({(w['batch'],w['item'],w['version']) for w in changes},{(batch,8,2)})
+        self.assertEqual(len(self.calls),65)
+        self.outputs = [json.dumps(change)]
+        self.send(cid,key='stale')
+        self.done(cid)
+        self.assertEqual(len(self.calls),66)
+        self.assertEqual(self.store.messages(cid,limit=200)['messages'][-1]['sender_id'],'system')
+
+    def test_transfer_to_peer_reports_to_user(self):
+        self.body['members'][1]['reports_to']='a'
+        cid = self.create()
+        self.outputs = [self.action('transfer','b'),'给用户的稿件']
+        self.send(cid,mid='c')
+        self.done(cid)
+        last = self.store.messages(cid)['messages'][-1]
+        self.assertEqual((last['content'],last['recipient_ids']),('给用户的稿件',['user']))
+
+    def test_transfer_disabled_by_default(self):
+        self.agents['d'] = dict(self.agents['c'],id='d')
+        self.body['members'].append(dict(self.body['members'][2],agent_id='d',reports_to='b'))
+        cid = self.create()
+        self.outputs = [self.action('transfer','d'),'不得执行']
+        self.send(cid,mid='c')
+        self.done(cid)
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.store.messages(cid)['messages'][-1]['sender_id'],'system')
+
+    def test_transfer_returns_to_original_leader(self):
+        self.agents['d'] = dict(self.agents['c'],id='d')
+        self.body['members'].append(dict(self.body['members'][2],agent_id='d',reports_to='b'))
+        self.body['rules'] = {'cross_group':True}
+        cid = self.create()
+        self.outputs = [self.action('assign'),self.action('transfer','d'),'跨组稿','原组长验收']
+        self.send(cid)
+        self.done(cid)
+        rows = self.store.messages(cid)['messages']
+        self.assertEqual(rows[-1]['sender_id'],'a')
+        self.assertEqual(rows[-1]['content'],'原组长验收')
+        self.assertEqual(next(m for m in rows if m['content']=='跨组稿')['recipient_ids'],['a'])
+
     def test_assign_return_receive_and_distinct_member_configs(self):
         self.outputs = [self.action('assign'),'一稿',self.action('return'),'二稿','最终回复']
         self.body['members'][0]['reasoning_effort'] = 'high'
@@ -185,6 +391,49 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('fake-provider-secret',str(self.store.messages(cid)))
         self.assertEqual(len(self.calls),2)
         self.assertEqual(len([m for m in self.store.messages(cid)['messages'] if m['kind']=='user']),2)
+
+    def test_restart_keeps_unfinished_decision_held(self):
+        cid = self.create()
+        self.runtime.shutdown()
+        with self.store.storage._connect() as db:
+            decision = db.execute('''INSERT INTO crew_decisions(crew_id,request_id,fingerprint,message_id,body)
+                VALUES(?,?,?,?,?)''',(cid,'pending','fingerprint','source','{}')).lastrowid
+            db.execute('INSERT INTO crew_decision_holds VALUES(?,?,?,?,?)',(cid,decision,'wait:job','a',''))
+        for _ in range(2):
+            self.enable()
+            with self.store.storage._connect() as db:
+                row = db.execute('''SELECT d.status,h.run_id FROM crew_decisions d JOIN crew_decision_holds h
+                    ON d.seq=h.decision_id WHERE d.seq=?''',(decision,)).fetchone()
+                self.assertEqual(tuple(row),('failed','wait:job'))
+            self.runtime.shutdown()
+        self.assertFalse(self.calls)
+
+    def test_v45_copy_preserves_crew_history(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from contextlib import closing
+        from naiba.storage.store import ChatStorage, CURRENT_SCHEMA_VERSION
+        from naiba.crew.store import CrewStore
+        cid = self.create()
+        self.outputs = ['历史答复']
+        self.send(cid)
+        self.done(cid)
+        original = self.store.messages(cid)['messages']
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'copy.db'
+            with self.store.storage._connect() as src, closing(sqlite3.connect(path)) as db:
+                src.backup(db)
+                for name, in db.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'bump_crew_%'").fetchall():
+                    db.execute('DROP TRIGGER "'+name.replace('"','""')+'"')
+                for table in ('crew_decision_holds','crew_decisions','collaboration_presets','crew_projection_versions'):
+                    db.execute('DROP TABLE '+table)
+                db.execute('PRAGMA user_version=45')
+                db.commit()
+            for _ in range(2):
+                storage = ChatStorage(path)
+                self.assertEqual(storage.get_user_version(),CURRENT_SCHEMA_VERSION)
+                self.assertEqual(CrewStore(storage).messages(cid)['messages'],original)
 
     def test_restart_only_marks_interrupted_and_replay_of_p1_never_submits(self):
         cid = self.create()

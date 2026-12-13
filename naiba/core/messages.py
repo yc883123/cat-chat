@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+# 协作群内部消息，不进入普通会话的 metadata。
+CREW_WORK = 'work'
+
 # 全部 metadata 键的权威清单（新增键同步更新本表与 MetadataKeys）。
 MESSAGE_METADATA_KEYS: tuple[str, ...] = (
     "attachments",
@@ -92,6 +95,7 @@ class MetadataKeys:
     PLAN_STEP_TITLE = "plan_step_title"
     ABORTED = "aborted"
     PARTIAL = "partial"
+    # Only completed tool pairs belong to the trace of a yielded member Run.
     MEMBER_INPUT_YIELDED = "member_input_yielded"
     ERROR = "error"
     # 本轮答复截断自述（{"finish_reason","truncated","continued"}）：模型输出被

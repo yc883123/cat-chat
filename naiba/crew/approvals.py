@@ -146,6 +146,8 @@ class CrewApprovals:
             row = journal.lookup(db,crew_id,approval_id)
             if row['status']!='approved':
                 return journal.reply(db,row)
+            if db.execute('SELECT 1 FROM crew_decision_holds WHERE crew_id=? AND run_id=?',(crew_id,'approval:'+approval_id)).fetchone():
+                return journal.reply(db,row)
             journal.publish(db,row,'executing')
         base = json.loads(row['baseline'])
         args = json.loads(row['trial'] if row['choice']=='trial' else row['frozen'])

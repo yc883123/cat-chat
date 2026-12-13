@@ -161,6 +161,9 @@ class CrewService:
 
     def api(self, method, parts, body, query):
         try:
+            if parts[:1] == ['presets']:
+                from naiba.crew.presets import handle
+                return handle(self, method, parts[1:], body), HTTPStatus.OK
             if not parts and method=='GET':
                 return {'crews':self.store.list_crews()}, HTTPStatus.OK
             if not parts and method=='POST':
@@ -229,7 +232,8 @@ class CrewService:
                     read = self.runtime.page if self.runtime else self.store.messages
                     from naiba.crew.native_messages import updates
                     delta = updates(self.store, parts[0], query.get('native_after',[None])[0])
-                    page = read(parts[0], int(query.get('after',['0'])[0]), int(query.get('limit',['100'])[0]))
+                    page = read(parts[0], int(query.get('after',['0'])[0]), int(query.get('limit',['100'])[0]),
+                                **({'runtime_cursor':query['runtime_cursor'][0]} if self.runtime and query.get('runtime_cursor') else {}))
                     from naiba.crew.native_messages import native_replies
                     native = native_replies(self.store, parts[0], [m['id'] for m in page['messages'] if m['run_id']])
                     for msg in page['messages']:

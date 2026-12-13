@@ -22,8 +22,6 @@ const drafts = new Map();
 const summaryOpen = new Set();
 let epoch = 0, controller, timer, pollingEpoch, refreshPending = false, disposeSetup, rows = [], selected = '', crew, messages = [], mode = 'list';
 let memberId = '', handoffMode = 'all', menuOpen = false, panelOpen = false, memberFind = '', composing = false, showMenu = false;
-// 真并发后可以有多条根同时推进，「改为插话」必须先选补给哪一条（payload 仍只带一个根）。
-let targetPickerOpen = false;
 let memberView = null, nativeCursor = null, runtimeCursor = null;
 let olderArtifacts = [], latestArtifacts = [], hasOlderArtifacts = false, loadingArtifacts = false;
 // 连接状态与任务状态分开：断线只是看不到最新状态，不代表后端停了。
@@ -82,7 +80,7 @@ const MANAGE_WAITING = ['waiting_approval','waiting_user'];
 const MANAGE_CALM = ['idle','completed','failed','interrupted','awaiting_runtime'];
 const PERM_LABELS = {confirm:'每次问我', auto:'自动执行', full:'完全权限'};
 const EFFORT_LABELS = {auto:'自动', off:'关闭', low:'低', medium:'中', high:'高'};
-const MANAGE_RULES = [['show_handoffs','显示成员间的交接'],['ask_before_execute','执行前先问我'],['wait_after_review','组长审完后等我确认']];
+const MANAGE_RULES = [['cross_group','允许不同组长下的成员直接协作'],['show_handoffs','显示成员间的交接'],['ask_before_execute','执行前先问我'],['wait_after_review','组长审完后等我确认']];
 const manage = {
   rows: [], q: '', filter: 'active', sort: 'recent', multi: false, picked: new Set(),
   current: '', menu: '', renamed: null, deleting: [], busy: '', q_token: 0, batch: null, expanded: '',
@@ -406,7 +404,7 @@ function manageRoster(c) {
   }
   html += '</div></div></section>';
   html += `<section><h5>对话规则</h5><ul class="crew-manage-rules">`
-    + MANAGE_RULES.map(([key,label]) => `<li class="${c.rules?.[key] === false ? 'off' : ''}"><i aria-hidden="true"></i>${esc(label)}</li>`).join('')
+    + MANAGE_RULES.map(([key,label]) => `<li class="${(c.rules?.[key] ?? ['show_handoffs','ask_before_execute'].includes(key)) ? '' : 'off'}"><i aria-hidden="true"></i>${esc(label)}</li>`).join('')
     + '</ul></section>';
   html += `<div class="crew-manage-roster-foot"><button type="button" class="crew-primary" data-manage-open="${esc(c.id)}">打开对话</button>`
     + `<button type="button" class="crew-btn" data-manage-edit="${esc(c.id)}">成员与 API</button></div>`;
@@ -650,7 +648,9 @@ async function poll(token) {
       const after = messages.at(-1)?.seq || 0;
       const version = controlVersion;
       const delta = nativeCursor === null ? '' : `&native_after=${encodeURIComponent(nativeCursor)}`;
-      const page = await api(`${pathFor(selected)}/messages?after=${after}&limit=100${delta}`,{signal:controller.signal});
+      const known = runtimeCursor && Array.isArray(runState?.root_summaries) && linkState === 'ok'
+        ? `&runtime_cursor=${encodeURIComponent(runtimeCursor)}` : '';
+      const page = await api(`${pathFor(selected)}/messages?after=${after}&limit=100${delta}${known}`,{signal:controller.signal});
       if (!current(token)) return;
       markLink('ok');
       if (version !== controlVersion) { refreshPending = true; break; }
@@ -705,6 +705,9 @@ function applyRuntime(runtime, cursor) {
   // 只有服务端给了非空游标才算一条独立变化；旧响应没有这个字段时不额外重绘。
   const known = typeof cursor === 'string' && cursor !== '';
   const changed = known && cursor !== runtimeCursor;
+  if (known && !changed && !runtime.root_summaries && Array.isArray(runState?.root_summaries)) {
+    runtime.root_summaries = runState.root_summaries;
+  }
   if (known) runtimeCursor = cursor;
   showRuntime(runtime);
   // 游标变了但聊天正文没变：任务卡/汇总卡靠自己的行签名重绘，不依赖新消息。
@@ -1175,7 +1178,7 @@ function renderChat() {
     + `<section id="crewArchive" class="crew-log" aria-label="成员协作记录" hidden></section>`
     + `<section id="crewLog" class="crew-log" aria-label="协作记录"><p id="crewLogEmpty" class="crew-muted">还没有协作记录。</p><div id="crewGhosts" class="crew-ghosts" aria-live="polite"></div></section>`
     + `<div class="crew-compose"><div id="crewMention" class="crew-mention" hidden></div>`
-    + `<div class="crew-to-bar"><span class="crew-to-label">发给</span><button type="button" id="crewToChip" class="crew-to-chip" data-pick title="更换收件人"></button><span id="crewToMode" class="crew-to-mode">· 新任务</span><span class="crew-to-gap"></span><button type="button" class="crew-mode-switch" data-mode hidden>改为插话</button></div>`
+    + `<div class="crew-to-bar"><span class="crew-to-label">发给</span><button type="button" id="crewToChip" class="crew-to-chip" data-pick title="更换收件人"></button></div>`
     + `<div class="crew-input-box"><textarea id="crewInput" rows="2" aria-label="协作消息" placeholder="发给组长，或 @ 一位成员"></textarea><div id="crewFiles" class="crew-files"></div><div class="crew-input-actions"><button type="button" data-mention aria-label="选择收件人">@ <span>成员</span></button><button type="button" data-attach aria-label="添加附件">＋ <span>附件</span></button><input id="crewUpload" type="file" multiple hidden><span class="crew-actions-gap"></span><span id="crewRecipients" class="crew-sr" aria-live="polite"></span><button type="button" data-send class="crew-primary">发送</button></div></div></div>`
     + `</div><aside id="crewSide" class="crew-side"><button data-side class="crew-side-toggle">返回对话</button><section><h3>成员与汇报关系</h3><div id="crewSideMembers">${sideMembersMarkup()}</div></section><section><h3>产物</h3><div id="crewArtifacts"><small>暂无已关联产物</small></div></section><section><h3>用量</h3><div id="crewUsage"><small>暂无调用记录</small></div></section></aside></div>`;
   $('#crewInput').value = draft().text; $('#crewInput').addEventListener('compositionstart',()=>{composing=true;}); $('#crewInput').addEventListener('compositionend',()=>{composing=false;});
@@ -1698,99 +1701,42 @@ export function resolveRecipients(text, members, ids) {
   }
   return {ids:[...result]};
 }
-// 还在推进的根任务集合。多个根可以同时在跑，插话目标从这份集合里选。
-function interjectRoots() {
-  const roots = (runState?.root_summaries || [])
-    .filter(s => ['queued', 'running', 'waiting_approval'].includes(s.status))
-    .map(s => s.root_id);
-  const single = runState?.active_root_id;
-  if (single && !roots.includes(single)) roots.push(single);
-  return roots;
-}
-// 这条插话会落到哪些在跑任务上：写出来比「下步生效」四个字有用。
-function interjectTargetText(root) {
-  const tasks = activeTasks().filter(t => t.root_id === root && ['running', 'waiting_approval', 'queued'].includes(t.status));
-  return tasks.map(t => t.name).join('、');
-}
-// 「改为插话」要补给哪一条根：并发时有多个根在跑，得让用户自己选。
-// 只选一条，payload 仍带单个 source_message_id——补错了会污染无关任务的上下文。
-function interjectRootLabel(root) {
-  const summary = (runState?.root_summaries || []).find(s => s.root_id === root);
-  const message = messages.find(m => m.id === root);
-  const text = String(message?.content || '').replace(/\s+/gu, ' ').trim();
-  const targets = interjectTargetText(root);
-  const slot = summary ? `第 ${summary.seq} 条任务` : '任务';
-  return {lead: text ? text.slice(0, 40) : slot, meta: `${slot}${targets ? ` · ${targets}` : ''}`};
-}
-function interjectRootButton(root) {
-  const label = interjectRootLabel(root);
-  return `<button type="button" data-interject-root="${esc(root)}"><span><b>${esc(label.lead)}</b><small>${esc(label.meta)}</small></span></button>`;
-}
 function renderComposer() {
   const d = draft(), picked = resolveRecipients(d.text,crew.members,d.ids);
   if (!$('#crewInput')) return;
   const to = picked.ids?.length ? crew.members.filter(m => picked.ids.includes(m.member_id)) : crew.members.filter(m=>m.reports_to==='user');
-  const root = d.targetRoot ?? '';
-  const interject = !!root;
-  // 过期按「这条插话的目标根还在不在进行中」判，不再跟唯一活动根比：
-  // 同时在跑多个根时，别的根结束不该把这条插话判死。
-  const liveRoots = interjectRoots();
-  const stale = interject && !liveRoots.includes(root);
-  const modeBtn = $('[data-mode]');
-  modeBtn.hidden = liveRoots.length === 0 && !interject;
-  modeBtn.textContent = interject ? '改为新任务' : '改为插话';
-  modeBtn.disabled = d.sending || !!d.files.length || !!d.ids.length || !!d.uploading;
-  $('[data-mention]').disabled = interject || d.sending;
-  $('[data-attach]').disabled = interject || d.sending;
-  const interjectTargets = interject ? interjectTargetText(root) : '';
-  $('#crewInput').placeholder = interject
-    ? '补充当前任务的要求，下步生效'
-    : (liveRoots.length ? '当前任务结束后处理；需要插话点「改为插话」' : '发给组长，或 @ 一位成员');
+  $('[data-mention]').disabled = d.sending;
+  $('[data-attach]').disabled = d.sending;
+  $('#crewInput').placeholder = '发给组长，或 @ 一位成员';
   const recipients = $('#crewRecipients');
   const addressed = to.map(m => m.name).join('、');
-  const correctionError = interject && (stale ? '原任务已结束，可另发消息。' : d.text.length > 8000 ? '插话最多 8000 字。' : '');
-  recipients.textContent = correctionError || (interject
-    ? `插话 · 下步生效${interjectTargets ? ` · ${interjectTargets}` : ''}`
-    : (picked.error || `${d.files.length ? '附件原件发给' : '发给'}${picked.ids?.length ? '' : '组长'}：${addressed}`));
+  recipients.textContent = picked.error || `${d.files.length ? '附件原件发给' : '发给'}${picked.ids?.length ? '' : '组长'}：${addressed}`;
   recipients.title = '群聊文字和附件名可供全组查阅，原件只随任务发给收件人。';
-  // 收件人条：谁收这条、现在是新任务还是插话，都写在输入框上面一行。
   const chip = $('#crewToChip');
   if (chip) {
-    chip.hidden = interject;
     const first = to[0];
     chip.innerHTML = first ? `${avatar(first)}<span>${esc(addressed)}</span>` : '<span>组长</span>';
     chip.title = picked.error || `收件人：${addressed || '组长'}（点这里更换，或在输入框里 @ 成员）`;
     chip.setAttribute('aria-label',`收件人：${addressed || '组长'}`);
   }
-  const mode = $('#crewToMode');
-  if (mode) mode.textContent = interject ? '· 补充给当前任务，下一步生效' : '· 新任务';
-  $('.crew-compose').classList.toggle('is-interject', interject);
   $('#crewFiles').innerHTML = d.ids.map(id=>`<button type="button" data-remove-id="${esc(id)}">@${esc(memberName(id))} ×</button>`).join('') + d.files.map(f => `<button type="button" data-remove-file="${esc(f.id)}">${esc(f.name)} ×</button>`).join('') + (d.uploading ? `<small>正在上传 ${d.uploading} 个文件</small>` : '') + (d.error ? `<small role="alert">${esc(d.error)}</small>` : '');
   $('#crewInput').disabled = d.sending;
-  $('[data-send]').textContent = interject ? '插话' : '发送';
-  $('[data-send]').disabled = !!(correctionError || (!interject && picked.error) || d.sending || d.uploading || (!d.text.trim() && !d.files.length));
-  if (interject) { showMenu = false; targetPickerOpen = false; }
-  // 浮层只有一块地方：要么是 @ 成员候选，要么是「补给哪条根」的选择器。
-  const picking = targetPickerOpen && !interject && liveRoots.length > 1;
-  $('#crewMention').hidden = !(showMenu || picking);
-  if (picking) $('#crewMention').innerHTML = liveRoots.map(interjectRootButton).join('');
-  else if (showMenu) $('#crewMention').innerHTML = crew.members.map(m => `<button type="button" data-recipient="${esc(m.member_id)}">${avatar(m)}<span><b>${esc(m.name)}</b><small>${m.reports_to === 'user' ? '组长' : '组员'} · ${esc(routeName(m))} · ${esc(m.member_id)}</small></span></button>`).join('');
+  $('[data-send]').textContent = '发送';
+  $('[data-send]').disabled = !!(picked.error || d.sending || d.uploading || (!d.text.trim() && !d.files.length));
+  $('#crewMention').hidden = !showMenu;
+  if (showMenu) $('#crewMention').innerHTML = crew.members.map(m => `<button type="button" data-recipient="${esc(m.member_id)}">${avatar(m)}<span><b>${esc(m.name)}</b><small>${m.reports_to === 'user' ? '组长' : '组员'} · ${esc(routeName(m))} · ${esc(m.member_id)}</small></span></button>`).join('');
 }
 async function send() {
   if (memberId) return;
   const d = draft(), token = epoch, id = selected, picked = resolveRecipients(d.text,crew.members,d.ids);
-  const root = d.targetRoot ?? '';
-  if (composing || d.sending || d.uploading || (!root && picked.error) || (!d.text.trim() && !d.files.length)) return;
-  // 插话只在目标根仍在进行中时提交；多根并发时不再拿单一 active_root_id 静默挡掉。
-  if (root && (!interjectRoots().includes(root) || d.files.length || d.ids.length || d.text.length > 8000)) return;
-  const payload = {content:d.text.trim(),recipient_ids:root ? [] : picked.ids,attachments:d.files.map(f=>({id:f.id}))};
-  if (root) Object.assign(payload,{interject:true,source_message_id:root});
+  if (composing || d.sending || d.uploading || picked.error || (!d.text.trim() && !d.files.length)) return;
+  const payload = {content:d.text.trim(),recipient_ids:picked.ids,attachments:d.files.map(f=>({id:f.id}))};
   const signature = JSON.stringify(payload);
   if (d.signature !== signature) { d.request_id = requestId(); d.signature = signature; }
   d.sending = true; d.error = ''; renderComposer();
   try {
     const result = await api(`${pathFor(id)}/messages`,{method:'POST',body:{...payload,request_id:d.request_id}});
-    d.text = ''; d.files = []; d.ids = []; d.signature = ''; delete d.targetRoot;
+    d.text = ''; d.files = []; d.ids = []; d.signature = '';
     if (current(token)) {
       for (const mid of result.message?.recipient_ids || picked.ids || []) {
         memberFrames.get(mid)?.dispatchEvent?.(new Event('member-inbox-refresh'));
@@ -1804,7 +1750,6 @@ async function send() {
 async function upload(files) {
   if (memberId) return;
   const id = selected, d = draft(); if (d.sending) return;
-  d.targetRoot = ''; // Files belong to a new addressed task, even if a run begins during upload.
   d.uploading += files.length; d.error = ''; renderComposer();
   for (const file of files) {
     try {
@@ -1954,21 +1899,7 @@ function handleAction(e) {
     return void copyText(el.closest('.code-block')?.querySelector('code')?.textContent || '');
   }
   const d = draft(); if (memberId || d.sending) return;
-  if ('mode' in data) {
-    // 退出插话：清掉目标。进入插话：只有一个在跑根就直接选中，多个就弹出选择器，
-    // 不能默认拿 active_root_id——并发时那只是其中一条，用户想补另一条就发不出去。
-    targetPickerOpen = false;
-    if (d.targetRoot) d.targetRoot = '';
-    else {
-      const live = interjectRoots();
-      if (live.length > 1) { targetPickerOpen = true; showMenu = false; }
-      else d.targetRoot = live[0] || '';
-    }
-    d.error = '';
-  }
-  else if ('interjectRoot' in data) { d.targetRoot = data.interjectRoot; targetPickerOpen = false; d.error = ''; }
-  else if ('pick' in data) { d.targetRoot = ''; targetPickerOpen = false; showMenu = !showMenu; }
-  else if ('mention' in data) { d.targetRoot = ''; targetPickerOpen = false; showMenu = !showMenu; }
+  if ('pick' in data || 'mention' in data) showMenu = !showMenu;
   else if ('recipient' in data) { d.ids = [...new Set([...d.ids,data.recipient])]; d.text = d.text.replace(/(?:^|\s)@[^\s@]*$/u,' '); $('#crewInput').value = d.text; showMenu = false; $('#crewInput').focus(); }
   else if ('removeId' in data) d.ids = d.ids.filter(id=>id!==data.removeId);
   else if ('attach' in data) return $('#crewUpload').click();
@@ -2001,9 +1932,7 @@ export function bindCrewChat() {
     }
     if (memberId || e.target.id !== 'crewInput') return;
     const d = draft(); d.text = e.target.value;
-    targetPickerOpen = false;
-    if (d.ids.length || /(?:^|\s)@/u.test(d.text)) d.targetRoot = '';
-    showMenu = !d.targetRoot && /(?:^|\s)@[^\s@]*$/u.test(d.text); renderComposer();
+    showMenu = /(?:^|\s)@[^\s@]*$/u.test(d.text); renderComposer();
   });
   $('#crewBody').addEventListener('change',e=> {
     if (e.target.id === 'crewUpload') { const files = Array.from(e.target.files); e.target.value = ''; void upload(files); return; }
@@ -2011,7 +1940,7 @@ export function bindCrewChat() {
   });
   // 管理页行点击已由 handleAction 统一处理（无按钮时落到行展开），这里不再重挂。
   $('#crewBody').addEventListener('keydown',e=> {
-    if (e.key === 'Escape' && (showMenu || menuOpen || panelOpen || targetPickerOpen)) { showMenu = menuOpen = panelOpen = targetPickerOpen = false; renderComposer(); renderMenu(); renderMemberPanel(); return; }
+    if (e.key === 'Escape' && (showMenu || menuOpen || panelOpen)) { showMenu = menuOpen = panelOpen = false; renderComposer(); renderMenu(); renderMemberPanel(); return; }
     if (e.target.id === 'crewInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !composing && e.keyCode !== 229) { e.preventDefault(); void send(); }
     // 管理页：Esc 收浮层与弹层；改名输入框回车直接保存。
     if (mode === 'manage') {

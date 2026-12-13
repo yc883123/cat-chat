@@ -7,7 +7,7 @@ import time
 import uuid
 from pathlib import Path
 
-from naiba.core.contracts import CREW_MEMBER_POLICY_DEFAULTS, CrewMessage
+from naiba.core.contracts import CREW_MEMBER_POLICY_DEFAULTS, CREW_RULE_DEFAULTS, CrewMessage
 from naiba.core.paths import resolved_path_key
 
 
@@ -45,7 +45,7 @@ class CrewStore:
                          (revision, crew_id)).fetchone()
         if row is None:
             raise LookupError("协作对话或成员版本不存在")
-        return {**dict(row), "archived": bool(row['archived']), "rules": json.loads(row['rules']),
+        return {**dict(row), "archived": bool(row['archived']), "rules": {**CREW_RULE_DEFAULTS, **json.loads(row['rules'])},
                 "members": [{**CREW_MEMBER_POLICY_DEFAULTS, **m} for m in json.loads(row['members'])]}
 
     @classmethod
@@ -280,8 +280,9 @@ class CrewStore:
                 if not binding or (sender_id != 'system' and sender_id != binding['member_id']):
                     raise ValueError('运行不属于此会话、成员或成员版本')
             if kind in ('handoff', 'review'):
-                from naiba.crew.handoffs import validate_handoff
-                validate_handoff(kind, sender_id, recipient_ids, members, metadata or {}, source_message_id)
+                from naiba.crew.handoffs import validate_handoff, reviewer
+                validate_handoff(kind, sender_id, recipient_ids, members, metadata or {}, source_message_id,
+                                 rules=crew['rules'], owner=reviewer(db,crew_id,source_message_id))
             files = self._attachments(db, crew_id, attachments or [])
             mid, now = uuid.uuid4().hex, _now()
             seq = db.execute('SELECT COALESCE(MAX(seq),0)+1 FROM crew_messages WHERE crew_id=?',

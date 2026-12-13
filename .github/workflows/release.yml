@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.3.10-beta
-  RELEASE_TAG: v5.3.10-beta
+  RELEASE_VERSION: 5.4.0-beta
+  RELEASE_TAG: v5.4.0-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.3.10-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.4.0-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.3.10-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.4.0-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.3.10 Beta release
+      - name: Publish 5.4.0 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.3.10 Beta
+          name: Cat Chat 5.4.0 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,6 +251,8 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.3.10 Beta：修复网页搜索图片结果的预览地址被错误拼接
-            修复：从 Bing 图片搜索等网页源码里提取图片时，源码中以 &quot; 转义的引号不会截断网址，来源页、原图和缩略图地址被连成一条错误网址，会话里的图片预览加载失败；现在先还原这些转义再提取，得到的是真正的图片直链。
-            Cat Chat 5.3.10 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.4.0 Beta：协作群预设、逐项传稿与暂停恢复，修复 ComfyUI 结果卡片错位
+            - 协作群可以保存和套用成员预设。套用时沿用 Agent 的最新配置，跨组协作默认关闭。
+            - 群聊和成员页支持询问进度、暂停和继续工作。组长可按清单安排逐项传稿、整批交接或首项先审，独立项可以单独改稿。
+            - 普通对话中，ComfyUI 自动续答完成后，可确认归属的图片和视频只在结果回复下方显示一次。
+            Cat Chat 5.4.0 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

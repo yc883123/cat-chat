@@ -32,7 +32,7 @@ from naiba.crew.sessions import migrate as migrate_crew_sessions
 from naiba.storage.crews import migrate_crews
 from naiba.storage.crews_runtime import (
     migrate_control as migrate_crew_control,
-    migrate_member_segments,
+    migrate_member_segments, migrate_decisions, migrate_presets, migrate_projection_versions,
     migrate_runtime as migrate_crew_runtime,
 )
 from naiba.storage.goals import (
@@ -47,7 +47,7 @@ _METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # 当前数据库 schema 版本（user_version）。每次新增迁移 +1。
-CURRENT_SCHEMA_VERSION = 45
+CURRENT_SCHEMA_VERSION = 48
 
 # 自该版本起存在"数据改写型"迁移（v14 起），执行前自动备份整库。
 FIRST_DATA_WRITING_MIGRATION = 14
@@ -1187,6 +1187,9 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     43: migrate_crew_artifacts,
     44: migrate_member_queue,
     45: migrate_member_segments,
+    46: migrate_decisions,
+    47: migrate_presets,
+    48: migrate_projection_versions,
 }
 
 
@@ -4217,6 +4220,10 @@ class ChatStorage:
                     raise RuntimeError("等待尚未就绪或已处理")
                 if str(wait_row["resume_run_id"] or ""):
                     raise RuntimeError("等待已派发过结果回复")
+                if db.execute("SELECT 1 FROM crew_decision_holds WHERE run_id=?", ('wait:'+wait_id,)).fetchone() or db.execute(
+                        '''SELECT 1 FROM crew_member_sessions s JOIN crew_pauses p USING(crew_id)
+                           WHERE s.conversation_id=? AND p.paused=1''', (conversation_id,)).fetchone():
+                    raise ActiveRunError('wait:'+wait_id)
                 epoch = human_input_epoch(db, conversation_id)
                 if int(epoch or 0) != int(wait_row["human_epoch"] or 0):
                     raise RuntimeError("会话已有新的人工输入，旧等待不得抢占")

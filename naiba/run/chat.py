@@ -608,6 +608,13 @@ class ConversationRunMixin:
                 if fresh_direct:
                     if revision_of and not any(m['id']==revision_of and m['role']=='user' for m in conversation['messages']):
                         raise ValueError('修订来源消息不存在或不属于当前成员')
+                    if body.get('request_id') and not (attachments or revision_of):
+                        from naiba.crew.decisions import receive
+                        receipt = receive(self.app.crews.runtime, member_owner['crew_id'], dict(
+                            request_id=body['request_id'], kind='user', sender_id='user',
+                            recipient_ids=[member_owner['member_id']], content=message, attachments=[]), direct=body)
+                        if receipt:
+                            return {CREW_QUEUE_ID:receipt[0], 'status':receipt[2], 'conversation_id':conversation_id}
                     ticket = direct_receipt(self.app.storage,member_owner,body)
                     member_ticket = ticket['seq']
                     if ticket['status'] == 'sent':
@@ -1257,7 +1264,13 @@ class ConversationRunMixin:
             )
             # 排队消息（群新任务/成员页直聊）只排队，不抢占正在跑的成员 Run。
             # 只有群聊里显式「插话」走 crew_inputs，在成员运行时按新要求继续当前步。
+            def member_pending():
+                from naiba.crew.decisions import boundary
+                return boundary(self.app.storage, run_id, cancel_event)
+
             def execution_guard() -> str:
+                if is_member_run and member_pending():
+                    return '当前工作已暂停'
                 if dispatch:
                     from naiba.crew.sessions import dispatch_denial
                     return dispatch_denial(self.app, dispatch, cancel_event)
@@ -1316,7 +1329,7 @@ class ConversationRunMixin:
                 "event_sink": event,
                 "confirmation_ui": True,
                 "execution_guard": execution_guard,
-                "member_input_pending": None,
+                "member_input_pending": member_pending if is_member_run else None,
                 "model_key": model_key,
                 # RunContext 只带登记授权面；完整执行配置从持久化原 Run 快照读取。
                 "conv_kind": conv_kind,
@@ -1340,7 +1353,7 @@ class ConversationRunMixin:
                 prompt += '\n本次协作产物目录：' + str(run_context['crew_artifacts'].directory) + '。新文件和脚本生成的交付物放在此目录。'
             if 'crew_ask_before_execute' in snapshot or dispatch:
                 run_context['crew_ask_before_execute'] = snapshot.get('crew_ask_before_execute', (dispatch or {}).get('ask_before_execute', True))
-            if dispatch:
+            if is_member_run or dispatch:
                 options['before_request_send'] = lambda: not execution_guard()
             if goal_cycle is not None:
                 run_context["goal_cycle"] = goal_cycle
@@ -1531,6 +1544,8 @@ class ConversationRunMixin:
                 **({MetadataKeys.TRACE_VIEW: run_context["trace_view"]} if (run_context or {}).get("trace_view") else {}),
                 **({"error": sink.failure_message} if sink.failure_message else {}),
             }
+            if (run_context or {}).get('member_input_yielded'):
+                metadata[MetadataKeys.MEMBER_INPUT_YIELDED] = True
             if attachments_truncated:
                 metadata[MetadataKeys.ATTACHMENTS_TRUNCATED] = attachments_truncated
             # 本轮答复的截断自述（finish_reason / 是否已自动续写）：由 Agent 循环写入

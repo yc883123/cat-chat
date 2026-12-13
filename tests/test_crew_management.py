@@ -205,9 +205,17 @@ class ManagementTests(runtime_fixtures.RuntimeTests):
         self.done(cid)
         tasks_page = self.http('GET', f'/{cid}/tasks?limit=20')[1]
         statuses = {t['member_id']: t['status'] for t in tasks_page['tasks']}
-        self.assertEqual(statuses['c'], 'returned')
-        self.assertIn('已退回', next(t['waiting_on'] for t in tasks_page['tasks']
-                                     if t['member_id'] == 'c'))
+        self.assertEqual(statuses['c'], 'delivered')
+
+    def test_latest_delivery_ignores_older_review(self):
+        from naiba.crew.tasks import _facts
+        def record(action, key, source=''):
+            return dict(id=key,source_message_id=source,sender_id='c' if action=='deliver' else 'a',
+                        recipient_ids=['a' if action=='deliver' else 'c'],metadata=dict(action=action,root_message_id='r'))
+        history = [record('deliver','one'),record('return','review','one')]
+        self.assertEqual(_facts(history,'r','c')[0],'returned')
+        history.extend([record('deliver','two'),record('accept','pass','two'),record('return','late','one')])
+        self.assertEqual(_facts(history,'r','c')[0],'accepted')
 
     def test_tasks_endpoint_pages_and_counts_server_side(self):
         cid = self.managed()

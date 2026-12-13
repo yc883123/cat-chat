@@ -29,6 +29,7 @@
   "test_crew_member_activity",
   "test_crew_member_revisions",
   "test_crew_member_runs",
+  "test_crew_boundaries",
   "test_crew_native_media_e2e",
   "test_crew_p1",
   "test_crew_runtime",

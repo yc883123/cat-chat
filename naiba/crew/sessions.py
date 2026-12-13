@@ -132,6 +132,11 @@ def mirror_input(db, owner, rid, content, attachments):
     from naiba.storage.crews_runtime import in_transaction
     store = in_transaction(db)
     text = _public_row(dict(sender_id='user',seq=0,kind='user',content=content,attachments=attachments))['content']
+    decision = db.execute("""SELECT d.message_id FROM crew_member_queue q JOIN crew_decisions d
+        ON d.crew_id=q.crew_id AND d.request_id=q.receipt WHERE q.run_id=? AND q.kind='direct'""", (rid,)).fetchone()
+    if decision:
+        store.bind_run(db,owner['crew_id'],owner['revision'],owner['member_id'],decision[0],rid)
+        return
     source = store.append_message(owner['crew_id'],request_id='member-input:'+rid,kind='user',sender_id='user',
         recipient_ids=[owner['member_id']],content=text,revision=owner['revision'],transaction_started=True,
         metadata={'delivery_status':'member_chat','conversation_id':owner['conversation_id']})
@@ -149,7 +154,7 @@ def mirror_reply(db, owner, rid, content, route_content=None):
             action = control(route_content if route_content is not None else content)
         except MemberError:
             action = None
-        if action and action['crew_action'] in ('assign','return'):
+        if action and action['crew_action'] in ('assign','return','transfer'):
             root = row[0]
             db.execute("INSERT OR IGNORE INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,'running')",
                        (root,owner['member_id'],owner['crew_id']))

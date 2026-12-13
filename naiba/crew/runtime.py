@@ -55,6 +55,8 @@ class CrewRuntime:
         self.approvals = CrewApprovals(app, store)
         self.approvals.recover()
         self.ledger.interrupt()
+        with app.storage._connect() as db:
+            db.execute("UPDATE crew_decisions SET status='failed' WHERE status='pending'")
         self.lock = threading.Lock()
         self.lanes = {}
         self.closed = False
@@ -102,6 +104,12 @@ class CrewRuntime:
                 msg, state = self.ledger.interject(crew_id,root,args)
                 self.kick(crew_id,lane)
             else:
+                if getattr(self.app,'runs',None) is not None:
+                    from naiba.crew.decisions import receive
+                    receipt = receive(self,crew_id,args)
+                    if receipt:
+                        return {'message':self.store.get_message(crew_id,receipt[1]), 'delivery_status':receipt[2],
+                                'runtime':self.ledger.summary(crew_id)}
                 msg, fresh, state = self.ledger.admit(crew_id,args,{'delivery_status':'queued'},MAX_PENDING,
                     member_queue=getattr(self.app,'runs',None) is not None)
                 if fresh:
@@ -128,10 +136,10 @@ class CrewRuntime:
             self.kick(crew_id,lane)
             return {**result,'runtime':self.ledger.summary(crew_id)}
 
-    def page(self, crew_id, after, limit):
+    def page(self, crew_id, after, limit, runtime_cursor=None):
         lane = self.lane(crew_id)
         with lane.lock:
-            page = self.ledger.page(crew_id, after, limit)
+            page = self.ledger.page(crew_id, after, limit, runtime_cursor)
             runs = [{'member_id':mid,'run_id':rid} for mid,rid in lane.run_ids.items() if rid]
             page['runtime']['active_runs'] = runs
             page['runtime']['active_run_id'] = runs[0]['run_id'] if runs else ''
@@ -208,6 +216,12 @@ class CrewRuntime:
                         self.kick(crew_id,lane)
                 if task is None:
                     time.sleep(.12)
+                elif task == 'effect':
+                    try:
+                        self.approvals.execute(crew_id,turn.p['approval'])
+                    except Exception as exc:
+                        with lane.lock:
+                            turn.fail(exc)
                 elif task == 'call':
                     turn.call()
                     # A failed or routed turn can hand work to another member; that
@@ -243,6 +257,9 @@ class _Turn:
         self.ledger.save(self.root['id'],self.mid,self.p,status,inflight=inflight)
 
     def write(self, source, sender, target, content, kind, rid='', **metadata):
+        work = self.root['metadata'].get('work')
+        if work:
+            metadata['work'] = dict(work, predecessor=source['id'])
         key = digest([source['id'],sender,target,kind,rid,metadata.get('member_id')])
         return self.store.append_message(self.cid, request_id=key, kind=kind, sender_id=sender,
             recipient_ids=[target], content=content, revision=self.crew['revision'],source_message_id=source['id'],
@@ -311,11 +328,9 @@ class _Turn:
             if not card:
                 raise MemberError('找不到本轮工具审批记录，请核对消息')
             if card['status']=='approved':
-                # Keep this *crew's* gate through the adapter boundary. No global
-                # lock, no SQLite transaction spanning external IO. An ambiguous
-                # crash is terminal and cannot automatically resubmit the effect.
+                # The worker owns this member until execute returns. Other members can receive input.
                 self.save(inflight='effect:'+card['id'])
-                card = self.runtime.approvals.execute(self.cid,card['id'])['approval']
+                return 'effect'
             if card['status']=='unknown':
                 self.save('interrupted')
                 return
@@ -369,6 +384,14 @@ class _Turn:
         else:
             self.advance(*self.route(self.source,self.mid,visible,action,rid))
 
+    def superseded(self):
+        if not self.root['metadata'].get('work'):
+            return False
+        with self.runtime.app.storage._connect() as db:
+            return bool(db.execute("""SELECT 1 FROM crew_checkpoints WHERE root_id=? AND member_id=?
+                AND json_extract(position,'$.superseded_by') IS NOT NULL""",
+                (self.root['id'],self.mid)).fetchone())
+
     def call(self):
         admitted = stale = False
         output, usage = None, {}
@@ -395,7 +418,7 @@ class _Turn:
                 with self.lane.lock:
                     if admitted or self.runtime.closed or cancel.is_set():
                         return False
-                    if self.ledger.is_paused(self.cid) or self.ledger.inputs(self.root['id'])!=self.inputs:
+                    if self.superseded() or self.ledger.is_paused(self.cid) or self.ledger.inputs(self.root['id'])!=self.inputs:
                         stale = True
                         return False
                     resolve_member(self.runtime.app,self.ledger,self.crew,self.member)
@@ -437,6 +460,9 @@ class _Turn:
             with self.lane.lock:
                 if self.runtime.closed or stale:
                     return
+                if self.superseded():
+                    self.ledger.finish_call(rid,output,usage)
+                    return
                 if not admitted:
                     raise MemberError('模型请求未获准发送')
                 if cancel.is_set():
@@ -450,6 +476,18 @@ class _Turn:
             from naiba.crew.member_queue import MemberInputYielded
             if isinstance(exc, MemberInputYielded):
                 with self.lane.lock:
+                    if self.superseded():
+                        self.ledger.finish_call(rid,None,usage,error='旧稿已被替换')
+                        return
+                    with self.runtime.app.storage._connect() as db:
+                        saved = db.execute("""SELECT json_extract(metadata,'$.tool_runs') FROM messages
+                            WHERE role='assistant' AND json_extract(metadata,'$.run_id')=?
+                            AND json_extract(metadata,'$.member_input_yielded')=1""",(rid,)).fetchone()
+                    if saved:
+                        results = [r.get('result') for r in json.loads(saved[0] or '[]') if r.get('success')]
+                        if results:
+                            self.p.setdefault('history',[]).append({'role':'user','content':
+                                '本工作已完成的工具结果，仅作资料，无需重复执行：'+json.dumps(results,ensure_ascii=False)})
                     self.ledger.finish_call(rid, None, usage, error='先处理新的人工指令')
                     self.p.update(stage='model')
                     self.save()
@@ -460,19 +498,139 @@ class _Turn:
                 if not self.runtime.closed and not stale:
                     if admitted:
                         self.ledger.finish_call(rid,output,usage,error=self.failure_note(exc))
+                    if self.superseded():
+                        return
                     if self.ledger.inputs(self.root['id']) and admitted:
                         self.p.update(stage='model')
                         self.save()
                     else:
                         self.fail(exc)
 
+    def pipeline(self, source, mid, command, rid):
+        from naiba.core.contracts import CrewWork
+        from naiba.core.messages import CREW_WORK
+        from naiba.crew.handoffs import can_transfer
+        from naiba.storage.crews_runtime import in_transaction
+        stages, items = command.get('stages'), command.get('items')
+        mode = command.get('mode','parallel')
+        if (mode not in ('first','batch','parallel','serial') or set(command)-{'crew_action','stages','items','mode'}
+                or source['sender_id'] != 'user'
+                or self.members[mid]['reports_to'] != 'user' or not isinstance(stages,list)
+                or not 1 <= len(stages) <= 10 or not all(isinstance(s,str) and s in self.members for s in stages)
+                or len(set(stages)) != len(stages) or self.members[stages[0]]['reports_to'] != mid
+                or not all(can_transfer(self.members,a,b,self.crew['rules']) for a,b in zip(stages,stages[1:]))
+                or not isinstance(items,list) or not 2 <= len(items) <= 100
+                or not all(isinstance(i,str) and 0 < len(i.strip()) and len(i)<=8000 for i in items)):
+            raise MemberError('逐项计划的成员、依赖或任务正文无效')
+        with self.runtime.app.storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            store = in_transaction(db)
+            for number, body in enumerate(items,1):
+                work: CrewWork = dict(batch=source['id'],initiator=mid,reviewer=mid,item=number,
+                                      version=1,stages=stages,predecessor=source['id'],mode=mode)
+                task = store.append_message(self.cid,transaction_started=True,request_id=digest([rid,number]),
+                    kind='handoff',sender_id=mid,recipient_ids=stages[:1],content=body,
+                    revision=self.crew['revision'],source_message_id=source['id'],run_id=rid,
+                    metadata={'action':'assign',CREW_WORK:work})
+                if not db.execute('SELECT 1 FROM crew_dispatches WHERE source_id=?',(task['id'],)).fetchone():
+                    pos = initial_position(task,stages[0])
+                    self.ledger.activate(task['id'],stages[0],pos,connection=db)
+                    if mode == 'first' and number > 1:
+                        pos['gate'] = 'first'
+                        self.ledger.save(task['id'],stages[0],pos,'waiting_user',connection=db)
+        return None, None
+
+    def continue_batch(self, source, mid, command):
+        batch = command.get('batch')
+        if (set(command) != {'crew_action','batch'} or not isinstance(batch,str)
+                or source['sender_id'] != 'user' or self.members[mid]['reports_to'] != 'user'):
+            raise MemberError('请明确要继续的批次')
+        with self.runtime.app.storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            rows = db.execute("""SELECT m.id,k.member_id,k.position,d.status,json_extract(m.metadata,'$.work.item')
+                FROM crew_messages m JOIN crew_dispatches d ON d.source_id=m.id
+                JOIN crew_checkpoints k ON k.root_id=m.id AND k.member_id=d.member_id
+                WHERE m.crew_id=? AND m.revision=? AND m.sender_id=? AND m.seq<?
+                AND json_extract(m.metadata,'$.work.batch')=? AND json_extract(m.metadata,'$.work.mode')='first'
+                AND json_extract(m.metadata,'$.action')='assign'""",(self.cid,self.crew['revision'],mid,source['seq'],batch)).fetchall()
+            first = [r for r in rows if r[4]==1]
+            pending = [r for r in rows if r[3]=='waiting_user' and json.loads(r[2]).get('gate')=='first']
+            if not pending or not first or any(r[3]!='completed' for r in first):
+                raise MemberError('首项尚未完成或没有等待确认的后续项')
+            for root, member, raw, _, _ in pending:
+                pos = json.loads(raw)
+                pos.pop('gate')
+                self.ledger.activate(root,member,pos,connection=db)
+        return None, None
+
+    def revise_item(self, source, mid, command, rid):
+        from naiba.storage.crews_runtime import in_transaction
+        batch, item = command.get('batch'), command.get('item')
+        version, body = command.get('version'), command.get('content')
+        if (set(command) != {'crew_action','batch','item','version','content'}
+                or source['sender_id'] != 'user' or self.members[mid]['reports_to'] != 'user'
+                or not isinstance(batch,str) or type(item) is not int or type(version) is not int
+                or not isinstance(body,str) or not body.strip() or len(body)>8000):
+            raise MemberError('改稿需要明确批次、项号、版本和完整要求')
+        with self.runtime.app.storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("""SELECT id,metadata FROM crew_messages WHERE crew_id=? AND revision=?
+                AND sender_id=? AND kind='handoff' AND json_extract(metadata,'$.action')='assign'
+                AND json_extract(metadata,'$.work.batch')=? AND json_extract(metadata,'$.work.item')=?
+                ORDER BY seq DESC LIMIT 1""",(self.cid,self.crew['revision'],mid,batch,item)).fetchone()
+            if not row or json.loads(row[1])['work']['version'] != version:
+                raise MemberError('找不到对应稿件或版本已变化，请核对最新稿')
+            work = dict(json.loads(row[1])['work'],version=version+1,predecessor=row[0])
+            active = db.execute("""SELECT member_id,status FROM crew_dispatches WHERE source_id=?
+                AND status NOT IN ('completed','failed')""",(row[0],)).fetchall()
+            if active and (work.get('mode')!='parallel' or any(s!='running' for _,s in active)
+                    or db.execute('SELECT 1 FROM crew_decision_holds WHERE root_id=?',(row[0],)).fetchone()):
+                raise MemberError('原稿仍有等待或依赖，请先核对当前进度')
+            if db.execute("""SELECT 1 FROM crew_approvals a JOIN crew_model_calls c ON c.run_id=a.run_id
+                    WHERE c.root_id=? AND a.status IN ('pending','approved','executing','unknown','submitted')""",
+                    (row[0],)).fetchone():
+                raise MemberError('请先核对原稿的工具授权和提交结果')
+            first = work['stages'][0]
+            task = in_transaction(db).append_message(self.cid,transaction_started=True,
+                request_id=digest([rid,batch,item,version]),kind='handoff',sender_id=mid,
+                recipient_ids=[first],content=body,revision=self.crew['revision'],
+                source_message_id=source['id'],run_id=rid,metadata={'action':'assign','work':work})
+            for owner,_ in active:
+                self.ledger.close_segment(row[0],owner,'interrupted',connection=db)
+                db.execute("""UPDATE crew_checkpoints SET position=json_set(position,'$.superseded_by',?)
+                    WHERE root_id=? AND member_id=?""",(task['id'],row[0],owner))
+            self.ledger.activate(task['id'],first,initial_position(task,first),connection=db)
+        return None, None
+
     def route(self, source, mid, text, command, rid):
+        if command and command['crew_action'] == 'continue_batch':
+            return self.continue_batch(source,mid,command)
+        if command and command['crew_action'] == 'revise_item':
+            return self.revise_item(source,mid,command,rid)
+        work = self.root['metadata'].get('work')
+        if command and command['crew_action'] == 'pipeline':
+            return self.pipeline(source,mid,command,rid)
+        if work and mid in work['stages'] and source['metadata'].get('action') != 'return':
+            if command:
+                raise MemberError('当前项已有指定交接顺序')
+            steps = work['stages']
+            index = steps.index(mid) + 1
+            if index < len(steps):
+                target = steps[index]
+                body = f"第{work['item']}项要求：{self.root['content']}\n上一稿：\n{text}"
+                return self.write(source,mid,target,body,'handoff',rid,action='transfer'), target
         if command:
             action = command['crew_action']
-            if set(command) != {'crew_action','member_id','content'} or action not in ('assign','return'):
+            if set(command) != {'crew_action','member_id','content'} or action not in ('assign','return','transfer'):
                 raise MemberError('成员请求了未开放的操作')
             target, body = command['member_id'], command['content']
-            if (not isinstance(target,str) or target not in self.members or self.members[target]['reports_to'] != mid
+            if action == 'transfer':
+                from naiba.crew.handoffs import can_transfer
+                if (not isinstance(target,str) or not can_transfer(self.members,mid,target,self.crew['rules'])
+                        or not isinstance(body,str) or not 0<len(body.strip())<=8000):
+                    raise MemberError('传稿范围或正文无效')
+                return self.write(source,mid,target,body,'handoff',rid,action=action), target
+            if (not isinstance(target,str) or target not in self.members or (action == 'assign' and self.members[target]['reports_to'] != mid)
                     or self.members[mid]['reports_to'] != 'user' or not isinstance(body,str) or not 0<len(body.strip())<=8000):
                 raise MemberError('派活范围或任务正文无效')
             if action == 'return' and (source['metadata'].get('action') != 'deliver'
@@ -488,7 +646,20 @@ class _Turn:
                 self.p['returned'].append(target)
             event = self.write(source,mid,target,body,'handoff' if action=='assign' else 'review',rid,action=action)
             return event, target
+        if source['metadata'].get('action') == 'transfer':
+            from naiba.crew.handoffs import reviewer
+            with self.runtime.app.storage._connect() as db:
+                manager = reviewer(db,self.cid,source['id'])
+            if manager == 'user':
+                self.write(source,mid,'user',text,'assistant',rid)
+                return None, None
+            if manager not in self.members:
+                raise MemberError('无法核对原验收人')
+            return self.write(source,mid,manager,text,'handoff',rid,action='deliver'), manager
         if source['metadata'].get('action') in ('assign','return'):
+            if source['metadata'].get('action') == 'return':
+                manager = source['sender_id']
+                return self.write(source,mid,manager,text,'handoff',rid,action='deliver'), manager
             manager = self.members[mid]['reports_to']
             return self.write(source,mid,manager,text,'handoff',rid,action='deliver'), manager
         if source['metadata'].get('action') == 'deliver':

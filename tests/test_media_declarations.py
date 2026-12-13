@@ -246,6 +246,35 @@ class FrontendInlineMediaTests(unittest.TestCase):
     def _read(self, name: str) -> str:
         return (ROOT / "public" / "js" / name).read_text(encoding="utf-8")
 
+    def test_resume_media_projection(self):
+        import subprocess
+        source = self._read('04-messages.js')
+        start = source.find('function resumeMediaViews(')
+        helper = source[start:source.index('function messageRangeFragment')] if start >= 0 else 'function resumeMediaViews(){return new Map()}'
+        subprocess.run(['node', '-'], check=True, input=helper + r'''
+const assert = require('node:assert/strict');
+const mediaKind = () => 'image';
+const x = {source:'a/x.jpg'}, y = {path:'b/x.jpg'}, z = {source:'z.mp4'};
+const runs = [{tool:'comfyui_batch',result:{job_id:'abcd'},media:[x]},
+  {tool:'comfyui_batch',result:'{"job_id":"abc"}',media:[y,z]}, {tool:'job_wait',media:[y,z]}];
+const wait = {state:'completed',origin_message_id:'a',result_message_id:'b',resume_run_id:'r',targets:['abc']};
+const a = {id:'a',role:'assistant',metadata:{job_wait:wait,tool_runs:runs,activity:runs.map(run=>({run})),attachments:[x,y,z]}};
+const b = {id:'b',role:'assistant',metadata:{run_id:'r'}};
+const list = [a,{id:'input',role:'user'},b], before = JSON.stringify(list);
+const view = resumeMediaViews(list);
+assert.deepEqual((view.get(b)||b.metadata).attachments,[y,z]);
+assert.deepEqual(view.get(a).attachments,[x]);
+assert.deepEqual(view.get(a).activity.map(i=>i.run.media),[[x],[],[]]);
+assert.deepEqual(view.get(a).tool_runs.map(i=>i.media),[[x],[],[]]);
+assert.equal(JSON.stringify(list),before);
+assert.equal(resumeMediaViews([a]).size,0);
+assert.equal(resumeMediaViews([...list,b]).size,0);
+b.metadata.attachments=[y];
+assert.deepEqual(resumeMediaViews(list).get(b).attachments,[y,z]);
+for (const state of ['failed','cancelled','running']) {wait.state=state; assert.equal(resumeMediaViews(list).size,0);}
+wait.state='completed'; runs[1].result='{'; assert.equal(resumeMediaViews(list).size,0);
+''', text=True, encoding='utf-8')
+
     def test_tool_block_renders_media_inline(self) -> None:
         source = self._read("03-media.js")
         self.assertIn("export function toolMediaMarkup(", source)
@@ -259,7 +288,7 @@ class FrontendInlineMediaTests(unittest.TestCase):
 
     def test_bottom_grid_dedupes_inline_media(self) -> None:
         source = self._read("04-messages.js")
-        self.assertIn("remainingAttachments(metadata)", source)
+        self.assertIn("remainingAttachments(display)", source)
 
     def test_truncation_notice_is_rendered(self) -> None:
         self.assertIn("media-truncated", self._read("03-media.js"))

@@ -377,6 +377,30 @@ assert.deepEqual(posts[1].recipient_ids,['writer']);assert.equal(posts[1].conten
 assert.equal(posts[1].interject,undefined);assert.equal(posts[1].source_message_id,undefined);
 ''')
 
+    def test_stop_and_send_are_independent_in_group_composer(self):
+        self.execute('35-crew-chat.js', INTERACTIONS + r'''
+await start();
+const markup = $('#crewBody').innerHTML;
+assert.doesNotMatch(markup,/id="crewPause"/);
+assert.match(markup,/id="crewStop"[^>]*data-run-control/);
+showRuntime({status:'running',can_stop:true,active_member_ids:['director'],active_root_ids:['r1'],usage:{}});
+type('现在进度如何');
+assert.equal($('#crewStop').hidden,false);
+assert.equal($('[data-send]').disabled,false);
+assert.equal($('#crewInput').disabled,false);
+showRuntime({status:'idle',can_stop:false,active_member_ids:[],active_root_ids:[],usage:{}});
+assert.equal($('#crewStop').hidden,true);
+assert.equal($('[data-send]').disabled,false);
+''')
+
+    def test_single_member_reply_has_no_task_summary(self):
+        self.execute('35-crew-chat.js', INTERACTIONS + r'''
+await start();
+const summary = {root_id:'u1',seq:1,revision:1,total:1,status:'running',counts:{running:1}};
+runState = {root_summaries:[summary]};
+assert.equal(summaryCard({id:'u1'}),'');
+''')
+
     def test_group_composer_sends_both_messages_without_modes(self):
         self.execute('35-crew-chat.js', INTERACTIONS + r'''
 await start();
@@ -641,7 +665,7 @@ renderStream();
 await poll(epoch);
 const shown = () => $('#crewLog').children.map(el=>el.outerHTML ?? el.innerHTML).join('');
 assert.match(shown(),/本次安排 3 项/);
-assert.match(shown(),/1 项已交付待验收/,'交付要单独写，不能算成完成');
+assert.match(shown(),/1 项待组长确认/,'交付要单独写，不能算成完成');
 assert.match(shown(),/1 项等前置/);
 assert.doesNotMatch(shown(),/crew-summary-list/,'20 项默认不展开');
 assert.match(shown(),/看看 3 项/);
@@ -667,7 +691,7 @@ runtime=()=>({status:'running',active_root_id:'u1',active_member_ids:['director'
 showRuntime(runtime());
 const capsule = $('#crewRunStatus').textContent;
 assert.match(capsule,/导演回复中/);
-assert.match(capsule,/1 项等验收/);
+assert.match(capsule,/1 项待组长确认/);
 assert.match(capsule,/1 项等确认/);
 assert.match(capsule,/1 项失败或取消/);
 assert.equal($('#crewRunStatus').dataset.state,'approval','混合态优先把待确认顶出来');
@@ -676,6 +700,12 @@ const queue = String($('#crewQueueDetails').querySelector('ol').innerHTML || '')
 assert.match(queue,/群指令 · 已排队/);
 assert.match(queue,/直发 · 供应商超时/,'失败的直发要写真实原因');
 assert.equal($('#crewQueueDetails').hidden,false);
+showRuntime({status:'idle',active_member_ids:[],usage:{},root_summaries:[
+  {status:'completed',counts:{completed:4,accepted:1}},
+  {status:'interrupted',counts:{delivered:1}}
+]});
+assert.equal($('#crewRunStatus').dataset.state,'idle');
+assert.doesNotMatch($('#crewRunStatus').textContent,/验收|待组长确认/);
 assert.deepEqual(unexpected,[]);
 ''')
 
@@ -723,7 +753,7 @@ showRuntime(runtime());
 renderStream();
 await poll(epoch);
 const cards = () => $('#crewLog').children.map(el=>String(el.innerHTML ?? el.outerHTML ?? '')).join('');
-assert.match(cards(),/已交付，等验收/,'状态脚读服务端任务投影');
+assert.match(cards(),/已交付，待组长确认/,'状态脚读服务端任务投影');
 // 详情走服务端投影；本地不编造。
 const key='u1:writer';
 let fetched=null;

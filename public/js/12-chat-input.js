@@ -1562,6 +1562,9 @@ function syncChoicePanelLock() {
   const can = choiceCanInteract();
   const hasAnswer = entry ? choiceResolved(entry, entry.index) : false;
   host.classList.toggle('is-busy', !can);
+  host.classList.toggle('is-submitting', choiceSubmitting);
+  const customInput = host.querySelector('.choice-custom-input');
+  if (customInput) customInput.disabled = !can;
   $$('#choiceButtons button').forEach((button) => {
     const nav = button.dataset.choiceNav;
     if (nav === 'collapse') return;            // 折叠是纯显示操作，任何状态都允许
@@ -1665,7 +1668,11 @@ function completeChoicePanel() {
   };
   // 面板不在这里提前隐藏：sendChatMessage 的守卫（模型未选 / 回复进行中 / 上下文提醒）都在
   // beginChoiceSubmit 之前 return，被拦下时面板与答案保持原样，用户可修正后重试。
-  Promise.resolve(sendMessage(text, { choiceSource })).finally(() => { choiceSubmitting = false; });
+  Promise.resolve(sendMessage(text, { choiceSource })).finally(() => {
+    choiceSubmitting = false;
+    // 新题或失败回滚的面板可能已在提交期间渲染，解锁后就地刷新。
+    refreshChoicePanelLock();
+  });
 }
 
 function renderChoicePanel() {

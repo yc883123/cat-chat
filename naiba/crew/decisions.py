@@ -69,6 +69,16 @@ def receive(runtime, cid, args, *, direct=None):
                 JOIN crew_decisions d ON d.seq=h.decision_id WHERE h.crew_id=? AND d.status IN ('paused','failed')
                 AND json_extract(d.body,'$.revision')=?""", (cid,crew['revision'])):
             if row[1] in ids or set(ids).intersection(leaders):
+                # 活动运行、等待和审批已在上方收集。历史暂停记录只有留下恢复点才参与新消息判断。
+                if tuple(row) not in candidates:
+                    if row[0].startswith(('wait:', 'approval:')):
+                        continue
+                    if not db.execute("""SELECT 1 FROM crew_member_sessions s JOIN messages m
+                            ON m.conversation_id=s.conversation_id WHERE s.crew_id=? AND s.member_id=?
+                            AND s.revision=? AND m.role='assistant' AND json_extract(m.metadata,'$.run_id')=?
+                            AND json_extract(m.metadata,'$.member_input_yielded')=1 LIMIT 1""",
+                            (cid,row[1],crew['revision'],row[0])).fetchone():
+                        continue
                 paused.append(tuple(row))
                 if tuple(row) not in candidates:
                     candidates.append(tuple(row))

@@ -13,7 +13,7 @@ _ROOT_STATUS = {
 }
 
 TASK_STATES = ('pending', 'queued', 'assigned', 'running', 'waiting_approval',
-               'delivered', 'accepted', 'returned', 'failed', 'cancelled')
+               'completed', 'waiting_user', 'delivered', 'accepted', 'returned', 'failed', 'cancelled')
 ACTIVE_TASK_STATES = ('queued', 'running', 'waiting_approval')
 ACTIVE_RUN_STATES = ('queued', 'running', 'waiting_approval')
 
@@ -103,8 +103,8 @@ def _facts(actions, root_id, member_id):
 _SEGMENT_STATUS = {
     'running': ('running', '成员正在处理'),
     'waiting_approval': ('waiting_approval', '等你确认工具操作'),
-    'completed': ('delivered', ''),
-    'waiting_user': ('delivered', ''),
+    'completed': ('completed', ''),
+    'waiting_user': ('waiting_user', '等你回复'),
     'failed': ('failed', ''),
     'interrupted': ('cancelled', ''),
 }
@@ -114,7 +114,7 @@ def _status(segment, position, fact, root_status='running'):
     """Resolve one (root, member) task's state from its own segment.
 
     每个收件人都有独立的段：正在跑的段报 ``running``，已经跑完的段报
-    ``delivered``，还没接手的占位段报 ``pending``（等前面成员交付）或
+    ``completed``（明确交付才报 ``delivered``），还没接手的占位段报 ``pending``（等前面成员交付）或
     ``queued``（整条根任务还在排队）。同一 root 里不会出现两位成员同时 running。
     """
     state, waiting = fact

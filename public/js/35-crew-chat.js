@@ -1,5 +1,5 @@
 // 协作对话属于任务总管的内部页。任何在途读取只可写回启动它的页面代次。
-import { $, api, state, escapeHtml, copyText, localFileUrl } from './01-core.js';
+import { $, api, state, escapeHtml, copyText, toast, localFileUrl } from './01-core.js';
 import { isHistoryAction } from './02c-handoff.js';
 import { messageElement } from './04-messages.js';
 import { openSidebar, closeSidebar, sidebarDesktop, setLeftSidebarCollapsed } from './14-file-panel.js';
@@ -130,7 +130,7 @@ function changeTab(name) {
 // 只认自己的 data-* 键：未知按钮落回 false，让上层当普通动作处理。
 function handleManageAction(el, data, e) {
   const keys = ['new','refresh','manageBack','manageFilter','manageMulti','managePick','manageMenu',
-    'manageAll','manageExit','manageClear','manageOpen','manageEdit','manageRename','manageArchive',
+    'manageAll','manageExit','manageClear','manageOpen','manageEdit','manageRename','manageCopyId','manageArchive',
     'manageDelete','manageBatchArchive','manageBatchDelete','manageRenameSave','manageDeleteSave',
     'manageModalClose','manageRow'];
   if (!keys.some(key => key in data)) {
@@ -180,6 +180,15 @@ function handleManageAction(el, data, e) {
     if (!target) return true;
     manage.renamed = target; manage.menu = ''; renderManage();
     $('#crewManageName')?.focus?.();
+    return true;
+  }
+  if ('manageCopyId' in data) {
+    const target = manage.rows.find(c => c.id === data.manageCopyId);
+    if (!target) return true;
+    copyText(target.id)
+      .then(() => toast('已复制会话 ID'))
+      .catch(error => toast(`复制会话 ID 失败：${error.message}`));
+    manage.menu = ''; renderManage();
     return true;
   }
   if ('manageArchive' in data) {
@@ -376,6 +385,7 @@ function manageRow(c) {
   const more = manage.multi ? '' : `<button type="button" class="crew-row-more" data-manage-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${menu}" aria-label="${esc(c.name)} 的更多操作">⋯</button>`;
   const menuMarkup = menu ? `<div class="crew-row-menu" role="menu">`
     + `<button type="button" role="menuitem" data-manage-rename="${esc(c.id)}">改名</button>`
+    + `<button type="button" role="menuitem" data-manage-copy-id="${esc(c.id)}">复制会话 ID</button>`
     + `<button type="button" role="menuitem" data-manage-archive="${esc(c.id)}"${noArchive ? ` disabled title="${esc(noArchive)}"` : ''}>${c.archived ? '取消归档' : '归档'}</button>`
     + `<button type="button" role="menuitem" class="crew-danger" data-manage-delete="${esc(c.id)}"${noDelete ? ` disabled title="${esc(noDelete)}"` : ''}>删除</button>`
     + (noDelete ? `<small>${esc(noDelete)}</small>` : noArchive ? `<small>${esc(noArchive)}</small>` : '')
@@ -837,7 +847,7 @@ async function control(action, card, choice) {
   const token = epoch, id = selected;
   if (!runState || !current(token)) return;
   if (card && (!card.choices?.includes(choice) || (runState.paused && choice !== 'reject'))) return;
-  const key = card ? `approval:${id}:${card.id}` : `pause:${id}`;
+  const key = card ? `approval:${id}:${card.id}` : `stop:${id}`;
   let op = decisionsInFlight.get(key);
   if (op?.busy) return;
   const intent = card ? choice : action;
@@ -863,20 +873,12 @@ async function control(action, card, choice) {
   }
 }
 function refreshControls() {
-  const paused = !!runState?.paused, busy = !!decisionsInFlight.get(`pause:${selected}`)?.busy;
-  const btn = $('#crewPause');
-  if (btn) {
-    btn.disabled = !runState || busy;
-    btn.textContent = paused ? '继续' : '暂停';
-    btn.title = paused ? '继续当前协作' : '暂停后，已提交的操作可以收尾';
-  }
-  for (const item of document.querySelectorAll?.('[data-run-control]') || []) {
-    item.disabled = !runState || busy;
-    if (item.id === 'crewPause') continue;
-    item.textContent = paused ? '继续当前协作' : '暂停';
-  }
+  const btn = $('#crewStop');
+  if (!btn) return;
+  const busy = !!decisionsInFlight.get(`stop:${selected}`)?.busy;
+  btn.hidden = !(busy || runState?.can_stop || runState?.paused || activeIds().length || runState?.active_root_ids?.length);
+  btn.disabled = busy;
 }
-// ── 占位卡：谁在回复、回复了多久 ─────────────────────────────────────────────
 function activeIds() {
   return Array.isArray(runState?.active_member_ids) ? runState.active_member_ids : [];
 }
@@ -1061,14 +1063,14 @@ function showRuntime(runtime) {
   // 混合态：没有成员在跑也不能只说「待命」，几个等验收/等确认/失败要一眼看出。
   else if (mixedState(runtime) === 'approval') summary.push('等你确认');
   else if (mixedState(runtime) === 'failed') summary.push('有任务失败');
-  else if (mixedState(runtime) === 'running') summary.push('等验收');
-  else summary.push(statusName(runtime.status));
+  else if (state !== 'running') summary.push(statusName(runtime.status));
+
   const counts = rootCounts(runtime);
   if (runtime.queued_count > 0) summary.push(`${runtime.queued_count} 项排队`);
   // 混合态：几个在跑、几个等验收、几个失败要一眼看出，不再压成单值胶囊。
-  if (counts.delivered) summary.push(`${counts.delivered} 项等验收`);
+  if (counts.delivered) summary.push(`${counts.delivered} 项待组长确认`);
   if (counts.waiting_approval) summary.push(`${counts.waiting_approval} 项等确认`);
-  if (counts.failed || counts.cancelled) summary.push(`${(counts.failed || 0) + (counts.cancelled || 0)} 项失败或取消`);
+  if (counts.failed) summary.push(`${counts.failed} 项失败或取消`);
   if ($('#crewInput') && crew && mode === 'chat') renderComposer();
   const tickets = (runtime.member_queue || []).filter(item => !memberId || item.member_id === memberId);
   const details = $('#crewQueueDetails');
@@ -1108,7 +1110,9 @@ function activeMemberNames() {
 function rootCounts(runtime) {
   const counts = {};
   for (const summary of runtime?.root_summaries || []) {
+    if (summary.status === 'interrupted') continue;
     for (const [key, value] of Object.entries(summary.counts || {})) {
+      if (key === 'delivered' && ['completed', 'failed', 'interrupted'].includes(summary.status)) continue;
       if (typeof value === 'number') counts[key] = (counts[key] || 0) + value;
     }
   }
@@ -1117,9 +1121,9 @@ function rootCounts(runtime) {
 function mixedState(runtime) {
   const counts = rootCounts(runtime);
   if (counts.waiting_approval) return 'approval';
-  if (counts.failed || counts.cancelled) return 'failed';
+  if (counts.failed) return 'failed';
   if (activeMemberNames().length) return 'running';
-  if (counts.delivered || counts.accepted) return 'running';
+  if (counts.delivered) return 'running';
   if (runtime?.status === 'failed') return 'failed';
   if (runtime?.status === 'waiting_approval') return 'approval';
   return 'idle';
@@ -1168,7 +1172,6 @@ function renderChat() {
     + `<div class="crew-switcher"><button type="button" class="crew-grp" data-filter="" aria-pressed="true">群聊</button><span class="crew-switcher-sep" aria-hidden="true"></span><div id="crewFilters" class="crew-avs" role="group" aria-label="切换页面"></div><span class="crew-pop"><button type="button" id="crewMemberMore" class="crew-avs-more" data-members hidden aria-haspopup="dialog" aria-expanded="false"></button><div id="crewMemberPanel" class="crew-mpanel" role="dialog" aria-label="成员列表" hidden></div></span></div>`
     + `<span id="crewLinkState" class="crew-link-state" role="status" hidden></span>`
     + `<span class="crew-head-gap"></span>`
-    + `<button type="button" id="crewPause" class="crew-btn" data-run-control disabled>暂停</button>`
     + `<span class="crew-pop"><button type="button" id="crewMenuBtn" class="crew-btn crew-btn-ghost" data-menu aria-haspopup="menu" aria-expanded="false" aria-controls="crewMenu" aria-label="更多操作" title="更多操作">⋯</button><div id="crewMenu" class="crew-menu" role="menu" hidden></div></span>`
     + `</header>`
     + `<div id="crewApprovalBar" class="crew-approval-bar" hidden></div>`
@@ -1179,7 +1182,7 @@ function renderChat() {
     + `<section id="crewLog" class="crew-log" aria-label="协作记录"><p id="crewLogEmpty" class="crew-muted">还没有协作记录。</p><div id="crewGhosts" class="crew-ghosts" aria-live="polite"></div></section>`
     + `<div class="crew-compose"><div id="crewMention" class="crew-mention" hidden></div>`
     + `<div class="crew-to-bar"><span class="crew-to-label">发给</span><button type="button" id="crewToChip" class="crew-to-chip" data-pick title="更换收件人"></button></div>`
-    + `<div class="crew-input-box"><textarea id="crewInput" rows="2" aria-label="协作消息" placeholder="发给组长，或 @ 一位成员"></textarea><div id="crewFiles" class="crew-files"></div><div class="crew-input-actions"><button type="button" data-mention aria-label="选择收件人">@ <span>成员</span></button><button type="button" data-attach aria-label="添加附件">＋ <span>附件</span></button><input id="crewUpload" type="file" multiple hidden><span class="crew-actions-gap"></span><span id="crewRecipients" class="crew-sr" aria-live="polite"></span><button type="button" data-send class="crew-primary">发送</button></div></div></div>`
+    + `<div class="crew-input-box"><textarea id="crewInput" rows="2" aria-label="协作消息" placeholder="发给组长，或 @ 一位成员"></textarea><div id="crewFiles" class="crew-files"></div><div class="crew-input-actions"><button type="button" data-mention aria-label="选择收件人">@ <span>成员</span></button><button type="button" data-attach aria-label="添加附件">＋ <span>附件</span></button><input id="crewUpload" type="file" multiple hidden><span class="crew-actions-gap"></span><span id="crewRecipients" class="crew-sr" aria-live="polite"></span><button type="button" id="crewStop" data-run-control hidden title="停止本群所有成员当前的工作">■ 停止</button><button type="button" data-send class="crew-primary">发送</button></div></div></div>`
     + `</div><aside id="crewSide" class="crew-side"><button data-side class="crew-side-toggle">返回对话</button><section><h3>成员与汇报关系</h3><div id="crewSideMembers">${sideMembersMarkup()}</div></section><section><h3>产物</h3><div id="crewArtifacts"><small>暂无已关联产物</small></div></section><section><h3>用量</h3><div id="crewUsage"><small>暂无调用记录</small></div></section></aside></div>`;
   $('#crewInput').value = draft().text; $('#crewInput').addEventListener('compositionstart',()=>{composing=true;}); $('#crewInput').addEventListener('compositionend',()=>{composing=false;});
   renderFilters(); renderMenu(); renderStream(); renderComposer(); renderApprovalBar();
@@ -1363,7 +1366,6 @@ function renderMemberPanelList() {
 // ⋯ 菜单：不常用项收进来，状态仍然跟当前运行态一致。
 function menuMarkup() {
   const items = [];
-  if (narrowScreen()) items.push(`<button type="button" class="crew-menu-item" data-run-control${runState ? '' : ' disabled'}>${runState?.paused ? '继续当前协作' : '暂停'}</button>`);
   items.push('<button type="button" class="crew-menu-item" data-edit>成员与 API</button>');
   items.push('<button type="button" class="crew-menu-item" data-side>成员与产物</button>');
   if (memberId) items.push(`<button type="button" class="crew-menu-item" data-member-history>${memberView?.history ? '返回成员对话' : '协作记录'}</button>`);
@@ -1523,7 +1525,8 @@ function rootTasks(rootId) {
 }
 const TASK_STATUS_TEXT = {
   pending: '等前置交付', queued: '排队中', assigned: '已派出', running: '',
-  waiting_approval: '工具待确认', delivered: '已交付，等验收', accepted: '验收通过',
+  completed: '已回复', waiting_user: '等你回复',
+  waiting_approval: '工具待确认', delivered: '已交付，待组长确认', accepted: '验收通过',
   returned: '已退回修改', failed: '本轮失败', cancelled: '已取消',
 };
 function projectionFoot(task) {
@@ -1545,7 +1548,7 @@ function taskFoot(m) {
     const s = projected.status;
     if (action === 'assign') {
       if (s === 'accepted') return '<span class="crew-task-wait">已验收</span>';
-      if (s === 'delivered') return '<span class="crew-task-wait">已交付，等验收</span>';
+      if (s === 'delivered') return '<span class="crew-task-wait">已交付，待组长确认</span>';
       return projectionFoot(projected);
     }
     if (action === 'deliver' || action === 'return' || action === 'accept') return projectionFoot(projected);
@@ -1554,7 +1557,7 @@ function taskFoot(m) {
   const target = targetId && targetId !== 'user' ? memberById(targetId) || { member_id: targetId, name: targetId } : null;
   const state = target ? memberState(target) : 'idle';
   if (action === 'assign') {
-    if (later.some(item => item.sender_id === targetId && item.metadata?.action === 'deliver')) return '<span class="crew-task-wait">已交付，等验收</span>';
+    if (later.some(item => item.sender_id === targetId && item.metadata?.action === 'deliver')) return '<span class="crew-task-wait">已交付</span>';
     if (state === 'approval') return '<span class="crew-task-warn"><i class="crew-dot" data-state="approval" aria-hidden="true"></i>工具有待确认</span>';
     if (state === 'failed') return '<span class="crew-task-warn"><i class="crew-dot" data-state="failed" aria-hidden="true"></i>本轮失败</span>';
     if (state === 'running') return `<span class="crew-task-live"><i class="crew-dot" data-state="running" aria-hidden="true"></i>${esc(memberName(targetId))} 正在处理</span>`;
@@ -1625,16 +1628,18 @@ function summaryCounts(summary) {
 }
 function summaryCard(m) {
   const summary = rootSummaryFor(m.id);
-  if (!summary || !summary.total) return '';
+  if (!summary || !(summary.total > 1)) return '';
   const counts = summaryCounts(summary);
-  const done = (counts.accepted || 0) + (counts.failed || 0) + (counts.cancelled || 0);
+  const done = (counts.completed || 0) + (counts.accepted || 0) + (counts.failed || 0) + (counts.cancelled || 0);
   const percent = Math.round((done / summary.total) * 100);
   const open = summaryOpen.has(m.id);
   const parts = [];
   if (counts.running) parts.push(`${counts.running} 项在做`);
   if (counts.queued) parts.push(`${counts.queued} 项排队`);
   if (counts.waiting_approval) parts.push(`${counts.waiting_approval} 项等确认`);
-  if (counts.delivered) parts.push(`${counts.delivered} 项已交付待验收`);
+  if (counts.completed) parts.push(`${counts.completed} 项已回复`);
+  if (counts.waiting_user) parts.push(`${counts.waiting_user} 项等你回复`);
+  if (counts.delivered) parts.push(`${counts.delivered} 项待组长确认`);
   if (counts.accepted) parts.push(`${counts.accepted} 项已验收`);
   if (counts.returned) parts.push(`${counts.returned} 项被退回`);
   if (counts.failed || counts.cancelled) parts.push(`${(counts.failed || 0) + (counts.cancelled || 0)} 项失败或取消`);
@@ -1876,7 +1881,7 @@ function handleAction(e) {
   if ('taskKey' in data) return void openTaskDetail(data.taskKey);
   if ('taskClose' in data) return closeTaskDetail();
   if ('resync' in data) { closeMenus(); void resync(); return; }
-  if ('runControl' in data) return void control(runState?.paused ? 'resume' : 'pause');
+  if ('runControl' in data) return void control('stop');
   if ('approval' in data) {
     const card = approvals.get(data.approval);
     if (card) void control('',card,data.choice);

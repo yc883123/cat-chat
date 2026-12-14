@@ -77,7 +77,7 @@ class CrewTaskItem(TypedDict):
     member_id: str
     name: str
     status: Literal['pending', 'queued', 'assigned', 'running', 'waiting_approval',
-                    'delivered', 'accepted', 'returned', 'failed', 'cancelled']
+                    'completed', 'waiting_user', 'delivered', 'accepted', 'returned', 'failed', 'cancelled']
     waiting_on: str
     run_id: NotRequired[str]
 
@@ -98,6 +98,7 @@ class CrewRuntimeStatus(TypedDict):
     queued_count: int
     usage: CrewCallUsage
     paused: NotRequired[bool]
+    can_stop: NotRequired[bool]
     active_root_id: NotRequired[str]
     # 真并发：可以同时有多条根在推进，id 列表按「在途调用优先、再按根消息序号」排序。
     active_root_ids: NotRequired[list[str]]

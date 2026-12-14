@@ -417,6 +417,26 @@ class MemberRunsTests(unittest.TestCase):
         self.assertEqual(resumed.runs.submit_chat(pending)['status'],'completed')
         self.assertEqual(len(self.requests),2)
 
+    def test_stale_pause_without_resume_point_allows_new_group_message(self):
+        crew = self.create_team()
+        self.bind(crew, 'director')
+        storage = self.app.storage
+        with storage._connect() as db:
+            seq = db.execute('''INSERT INTO crew_decisions
+                (crew_id,request_id,fingerprint,message_id,body,status)
+                VALUES(?,?,?,?,?,'paused')''',
+                (crew,'pause','fp','old-message',json.dumps({'revision':1}))).lastrowid
+            db.execute('INSERT INTO crew_decision_holds VALUES(?,?,?,?,?)',
+                       (crew,seq,'cancelled-run','director','old-root'))
+        self.script['director'] = ['channels found']
+        self.api(f'/{crew}/messages',dict(request_id='channels',content='查其他渠道',recipient_ids=['director']))
+        self.wait_for_reply(crew,'channels found')
+        with storage._connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM crew_decisions WHERE crew_id=?',
+                                        (crew,)).fetchone()[0],1)
+            self.assertFalse(db.execute('SELECT 1 FROM crew_dispatches WHERE source_id=?',
+                                        ('old-root',)).fetchone())
+
     def test_resume_group_preserves_individual_wait(self):
         from unittest.mock import patch
         crew = self.create_team()

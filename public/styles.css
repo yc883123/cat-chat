@@ -12592,7 +12592,7 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) .crew-task .crew-task-foot{
 .crew-task-detail{margin:0 9px 8px;max-height:min(52vh,320px)}
 .crew-chat-head h2{flex:1;max-width:none;font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .crew-chat-head .crew-status{max-width:42%;font-size:11px;padding:1px 8px}
-.crew-chat-head #crewPause{display:none}
+.crew-input-actions #crewStop{white-space:nowrap}
 .crew-page .crew-switcher .crew-grp{height:22px;padding:0 7px;font-size:11px}
 .crew-switcher{gap:4px}
 .crew-avs{gap:3px}

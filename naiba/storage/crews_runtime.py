@@ -6,6 +6,7 @@ roots at the same time. Within one root the baton still moves one member at a
 time — only the segment that carries the position may run; every other segment
 is a ``queued`` placeholder (未接手) or a finished one.
 """
+import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 import json
@@ -273,6 +274,36 @@ class DispatchLedger:
                 invalidate_approvals(db,row[0])
             db.execute('''INSERT OR REPLACE INTO crew_pauses SELECT DISTINCT crew_id,1 FROM crew_dispatches
                 WHERE status IN ('queued','running','waiting_approval')''')
+
+    def stop_current(self, crew_id, key):
+        from naiba.storage.crew_approvals import invalidate_approvals
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.store._crew(db, crew_id)
+            if not db.execute('INSERT OR IGNORE INTO crew_control_receipts VALUES(?,?,0)',
+                              (crew_id,'stop:'+key)).rowcount:
+                return None
+            runs = {self.store.storage._active_top_level_run_id(db, row[0]) for row in db.execute(
+                'SELECT conversation_id FROM crew_member_sessions WHERE crew_id=?', (crew_id,))}
+            # 先封住旧回包和队列，再取消运行；之后收到的消息不受影响。
+            db.execute("""UPDATE crew_checkpoints SET inflight='',position=json_set(position,'$.stopped',1)
+                WHERE (root_id,member_id) IN (SELECT source_id,member_id FROM crew_dispatches
+                WHERE crew_id=? AND status IN ('queued','running','waiting_approval'))""", (crew_id,))
+            db.execute("""UPDATE crew_dispatches SET status='interrupted' WHERE crew_id=?
+                AND status IN ('queued','running','waiting_approval')""", (crew_id,))
+            db.execute("UPDATE crew_member_queue SET status='cancelled' WHERE crew_id=? AND status='queued'", (crew_id,))
+            db.execute("UPDATE crew_decisions SET status='stopped' WHERE crew_id=? AND status='pending'", (crew_id,))
+            db.execute('UPDATE crew_pauses SET paused=0 WHERE crew_id=?', (crew_id,))
+            invalidate_approvals(db,crew_id)
+            db.execute("UPDATE crew_decisions SET status='stopped' WHERE crew_id=? AND status IN ('paused','failed')", (crew_id,))
+            db.execute('DELETE FROM crew_decision_holds WHERE crew_id=?', (crew_id,))
+            for (wait,) in db.execute("""SELECT w.id FROM job_waits w JOIN crew_member_sessions s
+                USING(conversation_id) WHERE s.crew_id=? AND w.status IN ('registered','waiting','ready')""",
+                (crew_id,)).fetchall():
+                db.execute("UPDATE job_waits SET status='cancelled',reason='用户停止全群当前工作',updated_at=? WHERE id=?",
+                           (int(time.time()*1000),wait))
+                self.store.storage._sync_job_wait_message(db,wait)
+            return runs
 
     def pause(self, crew_id, paused, key):
         with self.connect() as db:
@@ -649,6 +680,13 @@ class DispatchLedger:
                 (SELECT root_id FROM crew_root_status WHERE crew_id=?)''', (crew_id,)).fetchone()
             paused_row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             paused = bool(paused_row and paused_row[0])
+            can_stop = bool(active or queued or db.execute("""SELECT 1 FROM crew_decisions
+                WHERE crew_id=? AND status='pending' LIMIT 1""", (crew_id,)).fetchone() or db.execute(
+                """SELECT 1 FROM job_waits w JOIN crew_member_sessions s USING(conversation_id)
+                WHERE s.crew_id=? AND w.status IN ('registered','waiting','ready') LIMIT 1""",
+                (crew_id,)).fetchone() or any(
+                self.store.storage._active_top_level_run_id(db, r[0]) for r in db.execute(
+                    'SELECT conversation_id FROM crew_member_sessions WHERE crew_id=?', (crew_id,))))
             # 检查点的 inflight 指向正在等模型回包的那次调用：它比 activity 更准，也不额外扫表。
             steps = db.execute('''SELECT d.member_id,c.run_id FROM crew_dispatches d
                 JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
@@ -674,6 +712,7 @@ class DispatchLedger:
         active_steps = [{'member_id':row[0],'step':'model'} for row in steps if row[0]]
         return {'status':'idle' if status=='completed' else status, 'active_member_ids':[r[0] for r in active if r[0]],
                 'paused':paused, 'active_root_id':first[0] if first else '',
+                'can_stop':can_stop or bool(roots),
                 'active_root_ids':[r[0] for r in roots], 'queued_count':queued, 'member_queue':member_queue,
                 'active_steps':active_steps, 'usage':dict(usage),
                 **delta}

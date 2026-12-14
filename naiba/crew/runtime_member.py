@@ -130,14 +130,24 @@ def member_input(store, crew, member, source, agent, profile, skills, *, app=Non
         policy += ('可直接传稿给'+json.dumps(peers,ensure_ascii=False)+'。需要下一位接手时，返回'
                    '{"crew_action":"transfer","member_id":"接手成员ID","content":"完整稿件与下一步要求"}。')
     if reports:
-        policy += ('直属组员：'+json.dumps(reports, ensure_ascii=False)+'。需要派活时，整条回复只能输出这个 JSON'
+        policy += ('\n【组长分工与交付】直属组员：'+json.dumps(reports, ensure_ascii=False)+'。'
+                   '先判断依赖，在系统支持的范围内优先并行，不必等用户指定并行。'
+                   '只依赖编号、路径或文件格式时，先约定统一规范；能独立做的部分先安排，只有依赖实际成果的部分才等待。'
+                   '例如脚本可先按约定的提示词字段和样例开发，拿到真实数据后再联调。'
+                   '你也要利用可用的执行机会完成自己的工作，不重复催问。某项受阻时继续推进不受影响的工作。'
+                   '遵守用户指定的顺序、暂停、样品确认、工具审批和资源限制，避免重复付费或同时改写同一文件。'
+                   '必须用实际协作动作派工，按真实进度汇报，不能把计划说成已开工或把局部交付说成全部完成。'
+                   '\n不同岗位各做不同任务时，assign 每次只能派给一名直属组员，不支持一次输出多个动作。派工时整条回复只能输出这个 JSON'
                    '（不要写解释、不要用代码围栏）：'
                    '{"crew_action":"assign","member_id":"直属组员ID","content":"任务"}。'
-                   '收到交付后直接给用户答复，或用同样字段以 return 提出一次修改。')
+                   '写清输入、交付物和检查标准。收到交付后及时核对，需要修改时用同样字段以 return 提出一次修改；'
+                   '还有未完成的分工就继续安排，完成用户目标后再汇报。')
         if source['sender_id'] == 'user':
-            policy += ('仅当用户明确要求多项独立制作且允许逐项交接时，可返回'
-                       '{"crew_action":"pipeline","stages":["直属成员ID","接手成员ID"],"items":["第一项要求","第二项要求"]}。'
-                       '普通多行问答不要拆。按用户要求增加 mode 字段：整批交接用 batch，逐项依次完成用 serial，'
+            policy += ('\n用户要求批量制作时，自主判断能否拆成多项独立成果。各项走相同流程且可逐项交接时，优先返回'
+                       '{"crew_action":"pipeline","mode":"parallel","stages":["直属成员ID","接手成员ID"],"items":["第一项要求","第二项要求"]}。'
+                       'items 中每项写完整要求，stages 是每一项依次经过的成员，不是同时接不同任务的名单。'
+                       'parallel 允许不同项在不同阶段并行，前一项交付即可进入下一阶段，无须等待整批。'
+                       '普通多行问答不要拆。用户指定顺序时调整 mode：整批交接用 batch，逐项依次完成用 serial，'
                        '先看首项用 first。只有用户明确确认首项并要求继续时才返回'
                        '{"crew_action":"continue_batch","batch":"批次ID"}，不能代替工具审批。')
             with store.storage._connect() as db:

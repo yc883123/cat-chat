@@ -117,6 +117,16 @@ class CrewRuntime:
             return {'message':msg, 'delivery_status':state, 'delivery_note':NOTES.get(state,NOTES['interrupted']),
                     'runtime':self.ledger.summary(crew_id)}
 
+    def stop_current(self, crew_id, key):
+        lane = self.lane(crew_id)
+        with lane.lock:
+            runs = self.ledger.stop_current(crew_id, key)
+            if runs is not None and getattr(self.app, 'runs', None) is not None:
+                for rid in runs.union(lane.run_ids.values()):
+                    if rid:
+                        self.app.runs.cancel(rid)
+            return {'runtime': self.ledger.summary(crew_id)}
+
     def set_paused(self, crew_id, paused, key):
         lane = self.lane(crew_id)
         with lane.lock:
@@ -385,11 +395,9 @@ class _Turn:
             self.advance(*self.route(self.source,self.mid,visible,action,rid))
 
     def superseded(self):
-        if not self.root['metadata'].get('work'):
-            return False
         with self.runtime.app.storage._connect() as db:
             return bool(db.execute("""SELECT 1 FROM crew_checkpoints WHERE root_id=? AND member_id=?
-                AND json_extract(position,'$.superseded_by') IS NOT NULL""",
+                AND (json_extract(position,'$.superseded_by') IS NOT NULL OR json_extract(position,'$.stopped')=1)""",
                 (self.root['id'],self.mid)).fetchone())
 
     def call(self):

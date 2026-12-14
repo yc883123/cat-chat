@@ -243,13 +243,15 @@ class CrewService:
                     return {**page, **delta, 'artifacts':artifact_page(self.store.storage,parts[0])}, HTTPStatus.OK
                 if method=='POST':
                     return self.post_message(parts[0],body), HTTPStatus.OK
-            if method=='POST' and ((len(parts)==2 and parts[1] in ('pause','resume')) or
+            if method=='POST' and ((len(parts)==2 and parts[1] in ('pause','resume','stop')) or
                                    (len(parts)==3 and parts[1]=='confirmations')):
                 self.store.get_crew(parts[0])
                 if not self.runtime:
                     return {'error':'成员尚未接入执行，此操作不可用','code':'crew_runtime_unavailable'}, HTTPStatus.CONFLICT
                 if len(parts)==2:
                     _fields(body, {'request_id'})
+                    if parts[1]=='stop':
+                        return self.runtime.stop_current(parts[0],request_key(body.get('request_id'))), HTTPStatus.OK
                     return self.runtime.set_paused(parts[0],parts[1]=='pause',request_key(body.get('request_id'))), HTTPStatus.OK
                 _fields(body, {'request_id','source_message_id','choice'})
                 return self.runtime.decide(parts[0],parts[2],body), HTTPStatus.OK

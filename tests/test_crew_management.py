@@ -285,7 +285,7 @@ class ManagementTests(runtime_fixtures.RuntimeTests):
         与真实执行（同一 root 只有一位成员在跑）以及
         `CrewRuntimeStatus.active_member_ids` 对不上：界面上只亮一盏绿灯，
         胶囊却写着「N 位成员回复中」、汇总卡写着「N 项在做」。
-        真并发后状态来自成员段自己：正在跑的段 running、跑完的段 delivered、
+        真并发后状态来自成员段自己：正在跑的段 running、跑完的段 completed、
         还没接手的占位段 pending（等前面交付）或 queued（整条根还在排队）。
         """
         from naiba.crew.tasks import _status
@@ -297,9 +297,11 @@ class ManagementTests(runtime_fixtures.RuntimeTests):
                 if mid == 'c':
                     self.assertEqual(waiting, '等前面成员交付',
                                      '排在后面的成员要写明在等前面交付')
-        # 成员自己那一轮跑完：段是 completed，报已交付而不是继续 running。
+        # 成员自己那一轮跑完：段是 completed，不算待组长确认。
         self.assertEqual(_status({'status': 'completed'}, {'mid': 'a', 'index': 0}, (None, ''), 'running')[0],
-                         'delivered')
+                         'completed')
+        self.assertEqual(_status({'status': 'waiting_user'}, None, (None, '')),
+                         ('waiting_user', '等你回复'))
         # 整条根还在排队：占位段就是排队中。
         self.assertEqual(_status({'status': 'queued'}, None, (None, ''), 'queued'),
                          ('queued', '排队中'))

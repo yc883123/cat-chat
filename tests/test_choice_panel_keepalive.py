@@ -285,6 +285,38 @@ class ChoicePanelLockAndIsolationTests(unittest.TestCase):
         self.assertNotIn("syncChoicePanelLock(busy)", CHAT_JS)
         self.assertNotIn("busy ||= goalBlocksChat();", CHAT_JS)
 
+    @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
+    def test_next_choices_unlock_after_send_settles(self):
+        locks = CHAT_JS[CHAT_JS.index('export function choiceCanInteract()'):CHAT_JS.index('function syncChoiceSelectionUi(')]
+        submit = CHAT_JS[CHAT_JS.index('  Promise.resolve(sendMessage(text, { choiceSource })'):].split('\n}', 1)[0]
+        script = locks.replace('export function', 'function') + '''
+const assert = require('node:assert/strict');
+const state = {}, text = 'A', choiceSource = {}, activeChoiceKey = 'next';
+const option = {dataset: {}}, done = {dataset: {choiceNav: 'done'}}, input = {};
+const host = {dataset: {choiceKey: activeChoiceKey}, classList: {toggle() {}},
+  querySelector: s => s === '.choice-custom-input' ? input : null};
+const $ = () => host, $$ = () => [option, done];
+const choiceSelections = new Map(), currentChoiceEntry = () => ({index: 0});
+const choiceKeyIsCurrent = () => true, choiceResolved = () => false, goalInputLocked = () => false;
+let choiceSubmitting = true;
+async function sendMessage() {
+  syncChoicePanelLock();
+  assert.equal(option.disabled, true);
+}
+''' + submit + '''
+setImmediate(() => {
+  assert.equal(option.disabled, false);
+  assert.equal(input.disabled, false);
+  assert.equal(done.disabled, true);
+  state.abortController = {};
+  refreshChoicePanelLock();
+  assert.equal(option.disabled, true);
+  assert.equal(input.disabled, true);
+});
+'''
+        result = subprocess.run(['node', '-'], input=script, capture_output=True, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_choice_and_composer_locks_do_not_use_goal_blocks_chat_for_input(self):
         media = (ROOT / "public/js/03-media.js").read_text(encoding="utf-8")
         self.assertIn("const goalAccepts = Boolean(goalInputGoal()) && !goalInputLocked();", media)

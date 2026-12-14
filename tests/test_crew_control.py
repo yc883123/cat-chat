@@ -37,6 +37,29 @@ class CrewControlTests(unittest.TestCase):
         return self.app.crews.post_message(cid,{'request_id':key,'source_message_id':root,
                                                 'interject':True,'content':content})
 
+    def test_stop_drops_late_assignment_and_accepts_followup(self):
+        cid = self.create()
+        entered, release = threading.Event(), threading.Event()
+        def old_reply():
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return fixture.RuntimeTests.action('assign')
+        self.outputs = [old_reply, '新消息已收到']
+        self.send(cid)
+        try:
+            self.assertTrue(entered.wait(5))
+            stopped = self.pause(cid,'stop','stop-button')
+            self.assertFalse(stopped['paused'])
+            self.assertFalse(stopped['active_root_ids'])
+            self.send(cid,'followup')
+            self.pause(cid,'stop','stop-button')
+        finally:
+            release.set()
+        self.assertEqual(self.done(cid)['status'],'idle')
+        rows = self.store.messages(cid)['messages']
+        self.assertFalse(any(m['kind']=='handoff' for m in rows))
+        self.assertEqual(rows[-1]['content'],'新消息已收到')
+
     def test_pause_before_transport_and_input_survive_restart(self):
         cid = self.create()
         ready, gate = threading.Event(),threading.Event()

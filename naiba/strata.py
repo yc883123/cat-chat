@@ -148,9 +148,11 @@ def probe(port: int, timeout: float = PROBE_TIMEOUT) -> dict[str, Any]:
         return {"kind": "unreachable"}
     except ValueError:
         return {"kind": "foreign", "error": "端口返回了无效响应"}
-    models = [str(item.get("id") or "") for item in (payload.get("data") or []) if isinstance(item, dict)] \
-        if isinstance(payload, dict) else []
-    return {"kind": "ok", "models": [m for m in models if m]}
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return {"kind": "foreign", "error": "未返回模型列表"}
+    models = [item["id"].strip() for item in payload["data"]
+              if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()]
+    return {"kind": "ok" if models else "empty", "models": models}
 
 
 def parse_running(output: str) -> list[Any]:
@@ -178,6 +180,42 @@ def _log_tail(path: Path | None, limit: int = 400) -> str:
     return " | ".join(lines[-3:])[-limit:]
 
 
+def _mark(path: Path) -> tuple[int, int, int, bytes]:
+    try:
+        with path.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            stream.seek(max(0, stat.st_size - 128))
+            return stat.st_ino, stat.st_size, stat.st_mtime_ns, stream.read(128)
+    except OSError:
+        return 0, 0, 0, b""
+
+
+def _launch_error(handle: dict[str, Any]) -> str:
+    # 服务可能在 launch 返回后才退出；只检查本轮追加或重写的内容。
+    for path, (inode, offset, modified, anchor) in handle.get("logs", {}).items():
+        try:
+            with path.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                if stat.st_ino != inode or stat.st_size < offset:
+                    offset = 0
+                elif offset:
+                    stream.seek(offset - len(anchor))
+                    if stream.read(len(anchor)) != anchor or (stat.st_size == offset and stat.st_mtime_ns != modified):
+                        offset = 0
+                stream.seek(max(offset, stat.st_size - 16384))
+                lines = stream.read(16384).decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            text = line.strip().lower()
+            if any(word in text for word in ("warning", "fallback", "falling back", "continuing")):
+                continue
+            if text.startswith(("fatal:", "panic:")) or (text.startswith("strata serve:") and any(
+                    word in text for word in ("out of memory", "failed", "error", "cannot", "unable"))):
+                return line.strip()[:400]
+    return ""
+
+
 def _run(argv: list[str], cwd: str, timeout: float = COMMAND_TIMEOUT) -> subprocess.CompletedProcess:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     return subprocess.run(  # noqa: S603 - 参数数组，不经 shell
@@ -200,10 +238,12 @@ class StrataManager:
     def _managed_by_strata(self, cfg: dict[str, Any]) -> bool:
         try:
             install = validate_install(cfg["install_dir"])
-            done = _run(_command(install, "launch", "--status", "--output", "json"), str(install), 30.0)
+            done = _run(_command(install, "launch", "--status", "--output", "json"), str(install), 5.0)
         except (StrataError, OSError, subprocess.SubprocessError):
             return False
-        return bool(parse_running(done.stdout.decode("utf-8", errors="replace")))
+        rows = parse_running(done.stdout.decode("utf-8", errors="replace"))
+        return (done.returncode == 0 and len(rows) == 1 and isinstance(rows[0], dict)
+                and str(rows[0].get("port")) == str(cfg["port"]))
 
     def status(self, config: dict[str, Any]) -> dict[str, Any]:
         cfg = normalize_config(config)
@@ -211,27 +251,39 @@ class StrataManager:
         with self._lock:
             handle = self._handles.get(port)
         process = handle["process"] if handle else None
-        alive = bool(process and process.poll() is None)
+        if process:
+            process.poll()
         found = probe(port)
         payload: dict[str, Any] = {"ok": True, "port": port, "inference_url": inference_url(port),
                                    "model": Path(cfg["model"]).name if cfg["model"] else "",
                                    "managed": bool(handle)}
-        if found["kind"] == "ok":
+        failure = (handle.get("failure") or _launch_error(handle)) if handle else ""
+        if failure:
+            handle["failure"] = failure
+            reason = "内存或显存不足" if "out of memory" in failure.lower() else "服务启动失败"
+            payload.update(status="failed", error=f"Strata {reason}：{failure}")
+        elif found["kind"] == "empty" and not handle:
+            external = not (cfg["install_dir"] and self._managed_by_strata(cfg))
+            payload.update(status="failed", external=external, error=f"端口 {port} 模型列表为空，模型未就绪"
+                           + ("；无法确认归属，请在原处停止服务" if external else ""))
+        elif found["kind"] == "ok":
+            if handle:
+                handle["ready"] = True
             # 本程序没启动过它时，再问 Strata 自己是否登记了这个实例，决定能不能在这里停止。
             external = not handle and not (cfg["install_dir"] and self._managed_by_strata(cfg))
             payload.update(status="ready", external=external, models=found.get("models", []))
         elif found["kind"] == "foreign":
             payload.update(status="failed", error=f"端口 {port} 被其他程序占用：{found.get('error', '')}")
-        elif handle and handle.get("stopping"):
-            payload.update(status="stopped")
-        elif alive:
-            payload.update(status="starting")
+        elif handle and handle.get("ready"):
+            payload.update(status="failed", error="Strata 服务失去响应，请刷新或停止后重试")
         elif handle and process.returncode not in (0, None):
             tail = _log_tail(handle.get("log_path"))
             payload.update(status="failed", error=f"Strata 启动命令已退出（退出码 {process.returncode}）"
                            + (f"：{tail}" if tail else ""))
-        elif handle and time.time() - float(handle.get("started") or 0) < LOAD_GRACE_SECONDS:
-            payload.update(status="starting")
+        elif handle and time.time() - handle["started"] >= LOAD_GRACE_SECONDS:
+            payload.update(status="failed", error="Strata 启动超时，模型未就绪，请检查 bin/stderr.log")
+        elif handle:
+            payload.update(status="starting", hint="模型列表为空，等待加载" if found["kind"] == "empty" else "")
         else:
             payload.update(status="stopped")
         payload["label"] = _STATUS_LABEL.get(payload["status"], payload["status"])
@@ -251,6 +303,8 @@ class StrataManager:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             try:
+                stderr = Path(cfg["install_dir"]) / "bin" / "stderr.log"
+                logs = {path: _mark(path) for path in (stderr, log_path)}
                 log = log_path.open("ab")
             except OSError as exc:
                 raise StrataError(f"无法写 Strata 日志（{log_path.parent}）：{exc}") from None
@@ -262,7 +316,8 @@ class StrataManager:
                 raise StrataError(f"无法启动 Strata：{exc}") from None
             finally:
                 log.close()
-            self._handles[port] = {"process": process, "log_path": log_path, "started": time.time()}
+            self._handles[port] = {"process": process, "log_path": log_path, "logs": logs,
+                                   "install_dir": cfg["install_dir"], "started": time.time()}
         return {"ok": True, "accepted": True, "message": "已请求启动 Strata，等待模型加载"}
 
     def stop(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -270,13 +325,14 @@ class StrataManager:
         port = cfg["port"]
         with self._lock:
             handle = self._handles.get(port)
-            serving = probe(port)["kind"] == "ok"
-            if not handle and serving and not self._managed_by_strata(cfg):
+            if handle and handle.get("install_dir") != cfg["install_dir"]:
+                raise StrataError("安装目录已改变，请使用启动时的目录停止 Strata")
+            serving = probe(port)["kind"] in ("ok", "empty")
+            if serving and (not handle or handle.get("failure")) and not self._managed_by_strata(cfg):
                 raise StrataError("该 Strata 不是由 Cat Chat 或 Strata 启动命令登记的，为避免误杀不会停止它；请在启动它的地方关闭")
             if not handle and not serving:
                 return {"ok": True, "accepted": False, "message": "Strata 已经停止"}
             if handle:
-                handle["stopping"] = True
                 if handle["process"].poll() is None:  # 启动命令还没返回就先结束它
                     handle["process"].kill()
             install = validate_install(cfg["install_dir"])
@@ -284,7 +340,8 @@ class StrataManager:
                 done = _run(_command(install, "launch", "--stop"), str(install))
             except (OSError, subprocess.SubprocessError) as exc:
                 raise StrataError(f"停止 Strata 失败：{exc}") from None
-            if done.returncode != 0 and probe(port)["kind"] == "ok":
+            if done.returncode != 0 and probe(port)["kind"] in ("ok", "empty"):
                 detail = (done.stdout + done.stderr).decode("utf-8", errors="replace").strip()[-200:]
                 raise StrataError(f"Strata 未能停止（退出码 {done.returncode}）" + (f"：{detail}" if detail else ""))
+            self._handles.pop(port, None)
         return {"ok": True, "accepted": True, "message": "已停止 Strata 并释放显存"}

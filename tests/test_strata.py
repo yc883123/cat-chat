@@ -106,6 +106,45 @@ class StrataConfigTests(unittest.TestCase):
 
 
 class StrataStatusTests(unittest.TestCase):
+    @mock.patch.object(strata, "probe", return_value={"kind": "unreachable"})
+    @mock.patch.object(subprocess, "Popen")
+    def test_background_oom_retry_timeout_and_cancel(self, popen, probe):
+        with tempfile.TemporaryDirectory() as tmp:
+            install, model = _fake_install(Path(tmp))
+            cfg = {"install_dir": str(install), "model": str(model)}
+            stderr = install / "bin" / "stderr.log"
+            oom = b"strata serve: prefill: the token id buffer (out of memory)" + bytes([10])
+            stderr.write_bytes(oom)
+            proc = popen.return_value
+            proc.poll.return_value = proc.returncode = 0
+            manager = strata.StrataManager()
+            log = Path(tmp) / "launch.log"
+            manager.start(cfg, log_path=log)
+            with stderr.open("ab") as out:
+                out.write(b"strata serve: swap failed, falling back" + bytes([10]))
+            self.assertEqual(manager.status(cfg)["status"], "starting")
+            with stderr.open("ab") as out:
+                out.write(oom)
+            self.assertIn("out of memory", manager.status(cfg)["error"])
+            stderr.unlink()
+            self.assertEqual(manager.status(cfg)["status"], "failed")
+            manager.start(cfg, log_path=log)
+            self.assertEqual(manager.status(cfg)["status"], "starting")
+            with mock.patch.object(strata, "LOAD_GRACE_SECONDS", 0):
+                self.assertIn("超时", manager.status(cfg)["error"])
+            proc.poll.return_value = proc.returncode = None
+            with mock.patch.object(strata, "_run", return_value=_done(out=b"")):
+                manager.stop(cfg)
+            proc.kill.assert_called_once()
+            self.assertEqual(manager.status(cfg)["status"], "stopped")
+
+    def test_empty_models_do_not_report_ready(self):
+        with mock.patch.object(strata.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value.__enter__.return_value.read.return_value = b'{"data":[]}'
+            result = strata.StrataManager().status({"port": 8080})
+            self.assertEqual(result["status"], "failed")
+            self.assertTrue(result["external"])
+
     def test_parse_running_reads_only_the_running_list(self):
         self.assertEqual(strata.parse_running('{"schema_version": 1, "ok": true, "running": []}\r\n'), [])
         self.assertEqual(len(strata.parse_running('noise {"running": [{"port": 8080}]}')), 1)
@@ -153,7 +192,7 @@ class StrataStatusTests(unittest.TestCase):
 
                 def fake_run(argv, cwd, timeout=60.0):
                     calls.append(argv[1:])
-                    return _done(out=b'{"running": [{"port": 1}]}' if "--status" in argv else b"")
+                    return _done(out=json.dumps({"running": [{"port": port}]}).encode() if "--status" in argv else b"")
 
                 with mock.patch.object(strata, "_run", side_effect=fake_run):
                     self.assertFalse(manager.status(cfg)["external"])

@@ -162,12 +162,12 @@ function render(kind, payload) {
   rt.status = status;
   field(kind, 'Dot').dataset.status = status;
   field(kind, 'Text').textContent = `状态：${statusLabel(status)}`;
-  const external = kind !== 'kvmem' && payload?.external && ['ready', 'running'].includes(status);
+  const external = kind !== 'kvmem' && payload?.external;
   field(kind, 'Hint').textContent = payload?.error
     || (external ? '该服务不是 Cat Chat 启动的，这里只显示状态，不能停止它。' : (payload?.hint || ''));
-  field(kind, 'Refresh').disabled = rt.busy;
-  field(kind, 'Start').disabled = rt.busy || ['ready', 'running', 'starting', 'stopping'].includes(status);
-  field(kind, 'Stop').disabled = rt.busy || external || ['stopped', 'stopping', 'unknown', 'error'].includes(status);
+  field(kind, 'Refresh').disabled = rt.busy && !rt.waiting;
+  field(kind, 'Start').disabled = rt.busy || external || ['ready', 'running', 'starting', 'stopping'].includes(status);
+  field(kind, 'Stop').disabled = (rt.busy && !rt.waiting) || external || ['stopped', 'stopping', 'unknown', 'error'].includes(status);
 }
 
 function requestBody(kind) {
@@ -186,13 +186,30 @@ function missingHint(kind) {
   return '';
 }
 
-async function fetchStatus(kind) {
-  return api(`/api/${kind}/status`, { method: 'POST', body: requestBody(kind) });
+function localPost(kind, path, body, timeout = 12000) {
+  const options = { method: 'POST', body };
+  if (kind === 'strata') options.signal = AbortSignal.timeout(timeout);
+  return api(path, options);
+}
+
+async function fetchStatus(kind, body = requestBody(kind)) {
+  return localPost(kind, `/api/${kind}/status`, body);
 }
 
 export async function refreshLocalModel(kind, { quiet = true } = {}) {
   const rt = runtime[kind];
-  if (rt.busy) return null;
+  if (rt.busy) {
+    if (!rt.waiting || quiet) return null;
+    const current = rt.request;
+    try {
+      const payload = await fetchStatus(kind, rt.waiting);
+      if (current === rt.request && rt.waiting) {
+        render(kind, payload);
+        toast(payload.error || 'Strata：' + statusLabel(payload.status));
+      }
+    } catch (error) { if (current === rt.request) toast(error.message); }
+    return null;
+  }
   const request = ++rt.request;
   const missing = missingHint(kind);
   if (missing) { render(kind, { status: 'unknown', hint: missing }); return null; }
@@ -204,9 +221,10 @@ export async function refreshLocalModel(kind, { quiet = true } = {}) {
     return null;
   }
   try {
-    const payload = await api(`/api/${kind}/status`, { method: 'POST', body });
+    const payload = await fetchStatus(kind, body);
     if (request !== rt.request || rt.busy) return null;
     render(kind, payload);
+    if (!quiet && kind === 'strata') toast(payload.error || 'Strata：' + statusLabel(payload.status));
     return payload;
   } catch (error) {
     if (request !== rt.request || rt.busy) return null;
@@ -219,31 +237,37 @@ export async function refreshLocalModel(kind, { quiet = true } = {}) {
 async function runAction(kind, action) {
   const rt = runtime[kind];
   const label = KINDS[kind].label;
-  if (rt.busy) return;
-  const missing = missingHint(kind);
+  if (rt.busy && !(rt.waiting && action === 'stop')) return;
+  const missing = rt.waiting ? '' : missingHint(kind);
   if (missing) { toast(missing); return; }
   let body;
   try {
-    body = requestBody(kind);
+    body = rt.waiting || requestBody(kind);
   } catch (error) {
     toast(error.message);
     return;
   }
   const request = ++rt.request;
+  rt.waiting = null;
   rt.busy = true;
   const alive = () => rt.busy && request === rt.request;
   render(kind, { status: action === 'start' ? 'starting' : 'stopping' });
   try {
     // 启动成功后要能记住这套配置，下次打开页面直接是填好的；失败不影响启动本身。
     if (action === 'start') await saveLocalModel(kind, { silent: true }).catch(() => {});
-    await api(`/api/${kind}/${action}`, { method: 'POST', body: { ...body, confirm: true } });
+    await localPost(kind, '/api/' + kind + '/' + action, { ...body, confirm: true }, 75000);
+    if (!alive()) return;
+    if (kind === 'strata' && action === 'start') {
+      rt.waiting = body;
+      render(kind, { status: 'starting' });
+    }
     const targets = action === 'start' ? ['ready', 'running'] : ['stopped'];
-    const deadline = Date.now() + KVMEM_POLL_LIMITS[action];
+    const deadline = Date.now() + (rt.waiting ? 605000 : KVMEM_POLL_LIMITS[action]);
     let final = null;
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, KVMEM_POLL_INTERVAL_MS));
       if (!alive()) return;
-      const payload = await fetchStatus(kind).catch(() => null);
+      const payload = kind === 'strata' ? await fetchStatus(kind, body) : await fetchStatus(kind).catch(() => null);
       if (!alive()) return;
       if (!payload) continue;
       render(kind, targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)
@@ -263,6 +287,7 @@ async function runAction(kind, action) {
   } finally {
     if (request === rt.request) {
       rt.busy = false;
+      rt.waiting = null;
       void refreshLocalModel(kind);
     }
   }
@@ -273,7 +298,7 @@ async function runAction(kind, action) {
 export async function saveLocalModel(kind, { silent = false } = {}) {
   const label = KINDS[kind].label;
   const deploy = collect(kind);
-  const result = await api('/api/local-deploy', { method: 'POST', body: { [kind]: deploy } });
+  const result = await localPost(kind, '/api/local-deploy', { [kind]: deploy });
   state.localDeploy = result.deploy || {};
   if (!silent) toast(`${label} 配置已保存`);
   return state.localDeploy;

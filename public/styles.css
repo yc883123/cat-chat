@@ -5559,6 +5559,9 @@ html[data-chat-bg="on"] .studio-view { background: transparent; }
 .studio-image-preview { display: flex; flex-wrap: wrap; gap: 8px; }
 .studio-image-preview[hidden] { display: none; }
 .studio-image-chip { position: relative; width: 76px; }
+.studio-image-chip .studio-ref-preview { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: var(--r-md); }
+.image-lightbox .studio-ref-copy { right: 116px; width: auto; padding: 0 14px; border-radius: 20px; font-size: 14px; background: rgba(0,0,0,.7); }
+.image-lightbox .studio-ref-copy[hidden] { display: none; }
 .studio-image-chip img {
   width: 76px; height: 76px; object-fit: cover; display: block;
   border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2);

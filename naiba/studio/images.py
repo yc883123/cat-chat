@@ -19,7 +19,7 @@ from naiba.storage.media import is_uploads_path
 
 # 与视觉编码层（naiba/vision/images.py::IMAGE_MEDIA_TYPES）保持可解码格式的交集。
 ALLOWED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
-MAX_IMAGES = 6
+MAX_IMAGES = 20
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_TOTAL_BYTES = 60 * 1024 * 1024
 NAME_MAX = 200

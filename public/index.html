@@ -441,7 +441,7 @@
                    点「上传图片」打开多图管理弹窗；「识别图片」走 Studio 的视觉反推接口。 -->
               <div class="studio-image-block">
                 <div class="studio-image-head">
-                  <span>参考图片 <small>可选，最多 6 张</small></span>
+                  <span>参考图片 <small>可选，最多 20 张</small></span>
                   <div class="studio-image-head-actions">
                     <button class="control-button" id="studioImagePick" type="button">上传图片</button>
                     <button class="control-button" id="studioVisionAnalyze" type="button" hidden>识别图片</button>
@@ -2794,7 +2794,7 @@
         <button class="control-button" id="studioImageChoose" type="button">选择图片</button>
         <input id="studioImageFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
       </div>
-      <p class="hint">支持 PNG / JPG / WEBP / GIF；单张不超过 20MB，最多 6 张。</p>
+      <p class="hint">支持 PNG / JPG / WEBP / GIF；单张不超过 20MB，最多 20 张。</p>
       <div class="studio-image-queue" id="studioImageQueue" role="list" aria-label="待加入的图片"></div>
       <div class="form-actions">
         <button class="control-button" type="button" data-close="studioImageDialog">取消</button>
@@ -4869,6 +4869,7 @@
     <span class="undo-bar-progress"></span>
   </div>
   <div class="image-lightbox" id="imageLightbox" hidden aria-hidden="true" tabindex="-1">
+    <button class="lightbox-download studio-ref-copy" id="studioRefCopy" type="button" hidden>复制图片</button>
     <button class="lightbox-download" id="imageLightboxDownload" type="button" title="下载这张图" aria-label="下载这张图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"></path><path d="M8 12l4 4 4-4"></path><path d="M5 19h14"></path></svg></button>
     <button class="lightbox-close" id="imageLightboxClose" type="button" title="关闭" aria-label="关闭大图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     <button class="lightbox-nav lightbox-prev" id="imageLightboxPrev" type="button" title="上一张（←）" aria-label="上一张" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>

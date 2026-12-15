@@ -158,6 +158,14 @@ export function openImageLightbox(largeUrl, sourceEl = null) {
   if (!img || !box || !url) return;
   // 宿主托管的图片链接：/api/file（uploads/generated 等）与 /api/comfyui/tasks/（造梦机产物）。
   if (!/^(\/api\/file|\/api\/comfyui\/tasks\/|https?:\/\/)/i.test(url)) return;
+  const copyButton = $('#studioRefCopy');
+  if (copyButton) {
+    copyButton.hidden = !sourceEl?.closest?.('#studioImagePreview');
+    copyButton.onclick = (event) => {
+      event.stopPropagation();
+      runImageContextAction('copy');
+    };
+  }
   lightboxItems = collectMediaPreviewItems(sourceEl, 'image');
   const selectedKey = mediaPreviewKey(sourceEl, url);
   lightboxIndex = lightboxItems.findIndex((item) => item.key === selectedKey || item.url === url);
@@ -602,7 +610,9 @@ export async function imageBytesFrom(img) {
       if (resp.ok) {
         const blob = await resp.blob();
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (blob.type && blob.type.startsWith('image/')) {
+        // 浏览器剪贴板通用图片格式为 PNG，提词库其他格式按原尺寸转为 PNG。
+        const studioCopy = $('#studioRefCopy')?.hidden === false;
+        if (blob.type && blob.type.startsWith('image/') && (!studioCopy || blob.type === 'image/png')) {
           return { bytes, mime: blob.type };
         }
       }

@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.4.2-beta
-  RELEASE_TAG: v5.4.2-beta
+  RELEASE_VERSION: 5.4.3-beta
+  RELEASE_TAG: v5.4.3-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.4.2-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.4.3-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.4.2-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.4.3-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.4.2 Beta release
+      - name: Publish 5.4.3 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.4.2 Beta
+          name: Cat Chat 5.4.3 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,7 +251,8 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.4.2 Beta：修复 Strata 启动状态和启停控制
-            - Strata 后台启动遇到内存不足等致命错误时显示本次失败原因，加载超时不再静默回到未启动。
-            - 模型列表为空时不再显示运行中，等待加载时可以刷新、停止，失败后可重试。
-            Cat Chat 5.4.2 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.4.3 Beta：工作台提词库参考图扩容、预览复制和中文搜索优化
+            - 工作台 → 提词库：参考图上限从 6 张提高到 20 张，单张最多 20 MB，合计最多 60 MB。
+            - 点击参考图可预览大图，再点「复制图片」即可粘贴到对话框。
+            - 工作台 → 提词库：用中文输入法搜索时，选定汉字后再刷新列表，输入拼音时不再反复刷新。
+            Cat Chat 5.4.3 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

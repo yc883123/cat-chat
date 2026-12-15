@@ -51,7 +51,7 @@ const RECENT_TASK_LIMIT = 3;
 const HISTORY_RANGE_HINT = "本页最近任务，最多显示 60 条";
 
 // 参考图片：与聊天输入区的待发送附件完全独立（Studio 自己的附件状态）。
-const STUDIO_IMAGE_MAX = 6;
+const STUDIO_IMAGE_MAX = 20;
 const STUDIO_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 const STUDIO_IMAGE_TOTAL_BYTES = 60 * 1024 * 1024;
 const STUDIO_IMAGE_ACCEPT = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -1384,7 +1384,14 @@ function renderImagePreview() {
     remove.title = `移除图${index + 1}`;
     remove.setAttribute("aria-label", `移除图${index + 1}`);
     remove.textContent = "×";
-    item.append(thumb, label, remove);
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "studio-ref-preview";
+    preview.title = `预览并复制图${index + 1}`;
+    preview.setAttribute("aria-label", preview.title);
+    preview.dataset.largeUrl = image.path ? localFileUrl(image.path) : thumb.src;
+    preview.append(thumb, label);
+    item.append(preview, remove);
     return item;
   }));
   wrap.hidden = !studio.images.length;
@@ -1533,7 +1540,7 @@ async function addStudioImageFiles(files) {
   }));
   studio.imageQueue.push(...entries);
   renderImageQueue();
-  // 串行上传：最多 6 张，逐张进度/失败状态更清楚，也不打满连接。
+  // 串行上传：逐张进度/失败状态更清楚，也不打满连接。
   for (const entry of entries) {
     if (generation !== studio.imageGeneration || !studioImageOwnerCurrent()) return;
     if (studio.imageQueue.includes(entry)) await uploadStudioImage(entry);
@@ -2951,9 +2958,20 @@ export function bindStudioEvents() {
     void refreshStudio();
     if (!sidebarDesktop() && page === "labeler") closeSidebar();
   });
-  $("#studioSearch")?.addEventListener("input", () => {
-    studio.query = String($("#studioSearch")?.value || "");
+  const studioSearch = $("#studioSearch");
+  let searchComposing = false;
+  const updateStudioSearch = () => {
+    if (studio.query === studioSearch.value) return;
+    studio.query = studioSearch.value;
     void renderStudioList();
+  };
+  studioSearch?.addEventListener("compositionstart", () => { searchComposing = true; });
+  studioSearch?.addEventListener("compositionend", () => {
+    searchComposing = false;
+    updateStudioSearch();
+  });
+  studioSearch?.addEventListener("input", (event) => {
+    if (!searchComposing && !event.isComposing) updateStudioSearch();
   });
   const studioEl = $("#studioView");
   studioEl?.addEventListener("click", (event) => {

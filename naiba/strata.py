@@ -242,8 +242,10 @@ class StrataManager:
         except (StrataError, OSError, subprocess.SubprocessError):
             return False
         rows = parse_running(done.stdout.decode("utf-8", errors="replace"))
-        return (done.returncode == 0 and len(rows) == 1 and isinstance(rows[0], dict)
-                and str(rows[0].get("port")) == str(cfg["port"]))
+        return (done.returncode == 0 and len(rows) == 1
+                and ((isinstance(rows[0], dict) and str(rows[0].get("port")) == str(cfg["port"]))
+                     or (isinstance(rows[0], int) and not isinstance(rows[0], bool)
+                         and rows[0] == cfg["port"])))
 
     def status(self, config: dict[str, Any]) -> dict[str, Any]:
         cfg = normalize_config(config)

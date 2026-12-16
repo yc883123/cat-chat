@@ -192,7 +192,8 @@ class StrataStatusTests(unittest.TestCase):
 
                 def fake_run(argv, cwd, timeout=60.0):
                     calls.append(argv[1:])
-                    return _done(out=json.dumps({"running": [{"port": port}]}).encode() if "--status" in argv else b"")
+                    # The local 5070 Ti wrapper reports running ports as integers.
+                    return _done(out=json.dumps({"running": [port]}).encode() if "--status" in argv else b"")
 
                 with mock.patch.object(strata, "_run", side_effect=fake_run):
                     self.assertFalse(manager.status(cfg)["external"])

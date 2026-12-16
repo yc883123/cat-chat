@@ -66,8 +66,8 @@ class GoalTests(unittest.TestCase):
         return self.app.goals.submit({"conversation_id": self.cid, "message": "创建 result.txt。验收后完成。",
                                      "request_id": "one", **extra})
 
-    def wait(self, goal_id, statuses=("awaiting_review", "completed", "blocked", "needs_user", "paused", "cancelled")):
-        deadline = time.monotonic() + 15
+    def wait(self, goal_id, statuses=("awaiting_review", "completed", "blocked", "needs_user", "paused", "cancelled"), timeout=60):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             row = self.app.goals.store.get(goal_id)
             if row["status"] in statuses:

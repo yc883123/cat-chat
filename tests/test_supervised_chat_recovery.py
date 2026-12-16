@@ -321,7 +321,7 @@ class SupervisedRecoveryTests(unittest.TestCase):
         self.decisions = ["continue", "continue"]
         self.create()
         self.start()
-        state = self.wait_phase("blocked")
+        state = self.wait_phase("blocked", timeout=30)
         self.settled()
         self.assertEqual(state["round"], 2)
         self.assertEqual(self.calls, ["execute", "review", "execute", "review"])

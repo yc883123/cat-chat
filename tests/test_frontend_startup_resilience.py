@@ -11,7 +11,7 @@ class FrontendStartupTests(unittest.TestCase):
     def test_guard_before_modules(self):
         html = (ROOT / 'public/index.html').read_text(encoding='utf-8')
         self.assertLess(html.index('id="startupGuard"'), html.index('</head>'))
-        self.assertLess(html.index('catStartup.begin()'), html.index('src="/js/main.js'))
+        self.assertLess(html.index('naibaStartup.begin()'), html.index('src="/js/main.js'))
 
     @unittest.skipUnless(shutil.which('node'), 'requires Node.js')
     def test_startup_faults(self):

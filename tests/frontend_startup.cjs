@@ -32,7 +32,7 @@ function checkStorage(value) {
 function checkBindings() {
   const source = read('js/15-bind-events.js');
   const steps = [], errors = [];
-  const ctx = { window: { catStartup: { record: name => errors.push(name), show() {} } } };
+  const ctx = { window: { naibaStartup: { record: name => errors.push(name), show() {} } } };
   for (const name of ['bindNavigation','bindChatState','bindContextMenus','bindModelSettings','bindAppearance',
                       'bindConversationEvents','bindSidebarEvents','bindSettingsEvents','bindOnebotSettingsEvents']) {
     ctx[name] = () => { steps.push(name); if (name === 'bindChatState') throw new Error('fixture'); };
@@ -60,7 +60,7 @@ function checkGuard() {
     const location = {pathname:'/', href:'http://localhost/', replace(url){assert(new URL(url).searchParams.has('_r')); reloads++;}};
     vm.runInNewContext(source, {window,document,location,URL,sessionStorage:{getItem:k=>storage.get(k), setItem:(k,v)=>storage.set(k,v)},
       performance:{getEntriesByType:()=>[]}, console:{error(){}},setTimeout:(fn,ms)=>{if(!ms)fn();},clearTimeout(){}});
-    window.catStartup.begin();
+    window.naibaStartup.begin();
     listeners.error({target:{tagName:'SCRIPT',src:'/js/main.js'}});
     listeners.unhandledrejection({reason:'same fault'});
     if (panel) assert.deepEqual(panel.children.map(el=>el.textContent), ['页面加载失败','重新加载','复制错误信息']);

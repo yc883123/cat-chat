@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <script id="startupGuard">
     // 入口及其依赖都可能未执行。恢复按钮不能依赖业务模块。
-    window.catStartup = (() => {
+    window.naibaStartup = (() => {
       const version = '__ASSET_VERSION__';
-      const retryKey = 'catChat:startupRetry:' + location.pathname + ':' + version;
+      const retryKey = 'naibaChat:startupRetry:' + location.pathname + ':' + version;
       let stage = 'HTML 已加载';
       let started = false, recovering = false, edited = false, timer;
       let hasFiles = () => false;
@@ -5001,7 +5001,7 @@
   <div class="image-context-menu" id="imageContextMenu" hidden role="menu" aria-label="图片操作">
     <button type="button" role="menuitem" data-image-context-action="copy">复制图片</button>
   </div>
-  <script>window.catStartup.begin();</script>
+  <script>window.naibaStartup.begin();</script>
   <script type="module" src="/js/main.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>

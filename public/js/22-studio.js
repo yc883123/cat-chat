@@ -6,9 +6,9 @@
 // 应用级视图：入口在侧栏「对话 / 工作台」模式切换，不再是顶栏会话按钮。
 // ============================================================
 
+import { $, api, applyModelSkinFor, copyText, localFileUrl, onProvidersChanged, randomUuid, state, toast } from "./01-core.js";
 import { openStudioView, closeStudioView, attachLibrary, currentStudioPage, isStudioOpen, studioPrefs, applyStudioPrefs, saveStudioPrefs } from "./22-navigation.js";
 export { currentStudioPage, isStudioOpen, onStudioPageChange, setStudioPage, openStudioView, closeStudioView, restoreStudioViewFromPrefs, refreshWorkbench } from "./22-navigation.js";
-import { $, api, applyModelSkinFor, copyText, localFileUrl, onProvidersChanged, randomUuid, state, toast } from "./01-core.js";
 import { loadModelCatalog, populateComposerModels } from "./07-models-agents.js";
 import { beginConversationNavigation, isConversationOpenCurrent, loadConversations, openConversation } from "./08-conversations.js";
 import { closeSidebar, sidebarDesktop } from "./14-file-panel.js";

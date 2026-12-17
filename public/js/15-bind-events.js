@@ -969,9 +969,9 @@ async function runFileAction(button) {
 
 function runStep(name, fn, onFailure) {
   function failed(error) {
-    window.catStartup.record(name, error);
+    window.naibaStartup.record(name, error);
     if (onFailure) onFailure(error);
-    else window.catStartup.show(`${name}加载失败`);
+    else window.naibaStartup.show(`${name}加载失败`);
   }
   try {
     const result = fn();
@@ -981,11 +981,11 @@ function runStep(name, fn, onFailure) {
 
 function startHome() {
   return runStep('首页数据', async () => {
-    if (await initialize() !== false) window.catStartup.complete();
+    if (await initialize() !== false) window.naibaStartup.complete();
   }, error => {
     if (state.memberConversationId) {
       window.frameElement?.dispatchEvent(new CustomEvent('member-chat-error', {detail:error.message}));
-    } else window.catStartup.show('首页加载失败', startHome);
+    } else window.naibaStartup.show('首页加载失败', startHome);
   });
 }
 
@@ -999,7 +999,7 @@ function featureFailure(selector) {
     retry.className = 'control-button';
     retry.textContent = '该功能暂不可用，点击重试';
     // 初始化可能已绑定部分监听，重载避免同一操作被执行两次。
-    retry.onclick = window.catStartup.reload;
+    retry.onclick = window.naibaStartup.reload;
     panel.replaceChildren(retry);
   };
 }
@@ -3795,7 +3795,7 @@ bindEvents();
 void startHome();
 runStep('发送按钮', updateSendButtonState);
 runStep('侧栏折叠', restoreLeftSidebarCollapse);
-runStep('顶栏', restoreTopbarCompact);
+runStep('顶栏', () => { restoreTopbarCompact(); });
 runStep('顶栏宽度', () => { watchTopbarWidth(); });
 runStep('文件标签', updateFileTabsButton);
 runStep('辅助对话', () => { bindAuxChatEvents(); });

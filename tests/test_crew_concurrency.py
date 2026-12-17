@@ -114,6 +114,42 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(state['calls'], 2)
         self.assertEqual(state['peak'], 1, '同一成员任意时刻只能有一轮在跑')
 
+    def test_revised_item_history(self):
+        from naiba.crew import tasks
+        cid = self.create()
+        storage = self.app.storage
+        with storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            from naiba.storage.crews_runtime import in_transaction
+            store = in_transaction(db)
+            source = store.append_message(cid, request_id='batch-source', kind='user', sender_id='user',
+                                          recipient_ids=['a'], content='batch', revision=1, transaction_started=True)
+
+            def assign(item, previous, status):
+                work = dict(batch='drafts', item=item, version=2 if previous else 1, predecessor=previous)
+                msg = store.append_message(cid, request_id=f'draft-{item}-{previous}', kind='handoff',
+                        sender_id='a', recipient_ids=['c'], content='draft', revision=1,
+                        source_message_id=source['id'], metadata={'action': 'assign', 'work': work},
+                        transaction_started=True)
+                db.execute('INSERT INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,?)',
+                           (msg['id'], 'c', cid, status))
+                return msg['id']
+
+            old = assign(1, '', 'failed')
+            second = assign(2, '', 'completed')
+            latest = assign(1, old, 'completed')
+            data = tasks.project(db, cid)
+            self.assertCountEqual([r['root_id'] for r in data['root_summaries']], [second, latest])
+            history = [t for t in data['tasks'] if t['root_id'] == old]
+            self.assertEqual(len(history), 1)
+            self.assertTrue(history[0]['superseded'])
+        current = tasks.page(storage, cid)
+        self.assertEqual(current['total'], 2)
+        self.assertEqual(current['buckets']['completed'], 2)
+        self.assertEqual(current['buckets']['failed'], 0)
+        self.assertCountEqual([t['root_id'] for t in current['tasks']], [second, latest])
+        self.assertEqual(tasks.page(storage, cid, root_id=old)['tasks'], history)
+
     def test_resume_original_queued_work(self):
         cid = self.create()
         calls = []

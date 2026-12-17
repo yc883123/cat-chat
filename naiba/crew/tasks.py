@@ -69,7 +69,7 @@ def _participants(root, actions):
     for item in actions:
         if item['metadata'].get('root_message_id') != root['id']:
             continue
-        if item['metadata'].get('action') not in ('assign', 'return', 'deliver', 'accept'):
+        if item['metadata'].get('action') not in ('assign', 'return', 'deliver', 'accept', 'transfer'):
             continue
         for mid in (item['sender_id'], *item['recipient_ids']):
             if mid and mid not in ('user', 'system') and mid not in order:
@@ -162,6 +162,19 @@ def project(db, crew_id):
                           # 契约 CrewRootSummary 声明了 tasks（逐项任务），前端汇总卡展开就用它：
                           # 不补这一项，展开后只能是空列表（曾经就是靠读不存在的字段静默空转）。
                           'counts': counts, 'tasks': rows})
+    # A revision replaces only its predecessor, never another item in the batch.
+    replaced = {row[0] for row in db.execute("""SELECT old.id FROM crew_messages new
+        JOIN crew_messages old ON old.id=json_extract(new.metadata,'$.work.predecessor')
+        WHERE new.crew_id=? AND old.crew_id=new.crew_id AND old.revision=new.revision
+        AND old.seq < new.seq AND old.sender_id=new.sender_id
+        AND new.kind='handoff' AND old.kind='handoff'
+        AND json_extract(new.metadata,'$.action')='assign' AND json_extract(old.metadata,'$.action')='assign'
+        AND json_extract(new.metadata,'$.work.batch')=json_extract(old.metadata,'$.work.batch')
+        AND json_extract(new.metadata,'$.work.item')=json_extract(old.metadata,'$.work.item')""", (crew_id,))}
+    for task in tasks:
+        if task['root_id'] in replaced:
+            task['superseded'] = True
+    summaries = [summary for summary in summaries if summary['root_id'] not in replaced]
     summaries.sort(key=lambda s: s['seq'])
     cursor = digest([[s['root_id'], s['status'], s['revision'],
                       [[t['member_id'], t['status'], t['waiting_on']] for t in s['tasks']]] for s in summaries])
@@ -169,7 +182,7 @@ def project(db, crew_id):
 
 
 def active_tasks(tasks):
-    return [t for t in tasks if t['status'] in ACTIVE_TASK_STATES]
+    return [t for t in tasks if not t.get('superseded') and t['status'] in ACTIVE_TASK_STATES]
 
 
 def page(storage, crew_id, root_id=None, bucket=None, cursor=None, limit=20):
@@ -177,7 +190,7 @@ def page(storage, crew_id, root_id=None, bucket=None, cursor=None, limit=20):
     limit = max(1, min(int(limit or 20), 100))
     with storage._connect() as db:
         data = project(db, crew_id)
-    tasks = data['tasks']
+    tasks = [t for t in data['tasks'] if root_id or not t.get('superseded')]
     if root_id:
         tasks = [t for t in tasks if t['root_id'] == root_id]
     buckets = {key: sum(1 for t in tasks if t['status'] == key) for key in TASK_STATES}

@@ -106,6 +106,31 @@ class StrataConfigTests(unittest.TestCase):
 
 
 class StrataStatusTests(unittest.TestCase):
+    def test_recovered_managed_probe(self):
+        from unittest.mock import Mock, patch
+        from naiba.strata import StrataManager
+        with tempfile.TemporaryDirectory() as tmp, patch('naiba.strata.probe') as probe:
+            log = Path(tmp) / 'stderr.log'
+            log.touch()
+            stat = log.stat()
+            process = Mock(returncode=None)
+            process.poll.return_value = None
+            manager = StrataManager()
+            cfg = {'port': 18997}
+            manager._handles[18997] = {'process': process, 'started': 0,
+                                       'logs': {log: (stat.st_ino, 0, stat.st_mtime_ns, b'')}}
+            probe.return_value = {'kind': 'ok', 'models': ['local-model']}
+            self.assertEqual(manager.status(cfg)['status'], 'ready')
+            log.write_text('fatal: out of memory', encoding='utf-8')
+            self.assertEqual(manager.status(cfg)['status'], 'failed')
+            log.write_text('', encoding='utf-8')
+            self.assertEqual(manager.status(cfg)['status'], 'ready')
+            probe.return_value = {'kind': 'foreign', 'error': 'foreign-service'}
+            result = manager.status(cfg)
+            self.assertEqual(result['status'], 'failed')
+            self.assertIn('foreign-service', result['error'])
+
+
     @mock.patch.object(strata, "probe", return_value={"kind": "unreachable"})
     @mock.patch.object(subprocess, "Popen")
     def test_background_oom_retry_timeout_and_cancel(self, popen, probe):

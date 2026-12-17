@@ -259,7 +259,13 @@ class StrataManager:
         payload: dict[str, Any] = {"ok": True, "port": port, "inference_url": inference_url(port),
                                    "model": Path(cfg["model"]).name if cfg["model"] else "",
                                    "managed": bool(handle)}
-        failure = (handle.get("failure") or _launch_error(handle)) if handle else ""
+        failure = _launch_error(handle) if handle else ""
+        if handle and not failure and handle.get("failure"):
+            if found["kind"] == "ok" and ((process and process.returncode is None)
+                    or (cfg["install_dir"] and self._managed_by_strata(cfg))):
+                handle["last_failure"] = handle.pop("failure")
+            else:
+                failure = handle["failure"]
         if failure:
             handle["failure"] = failure
             reason = "内存或显存不足" if "out of memory" in failure.lower() else "服务启动失败"

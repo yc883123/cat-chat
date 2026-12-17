@@ -4945,6 +4945,10 @@ export async function saveAgentForm() {
     ...(!$('#agentFormId').value.trim() && pendingDuplicateAvatar
       ? { avatar: pendingDuplicateAvatar } : {}),
   };
+  if (!keepUnrestricted && !payload.tool_scope.length && !payload.tool_opt_ins.length) {
+    $('#agentError').textContent = '请至少保留一项工具或单独授权。全部取消后，新对话会启用所有普通工具。';
+    return;
+  }
   try {
     const saved = await api('/api/agents', { method: 'POST', body: payload });
     // 头像延后到这里上传：新建 Agent 保存前还没有 id。

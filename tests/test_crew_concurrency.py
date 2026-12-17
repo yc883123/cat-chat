@@ -219,7 +219,16 @@ class ConcurrencyTests(unittest.TestCase):
 
     def test_decision_execution_order(self):
         from naiba.crew.decisions import CREW_DECISION
-        cid = self.create()
+        from naiba.crew import decisions
+        original_process = decisions.process
+        finished = threading.Event()
+
+        def process(*args):
+            try:
+                original_process(*args)
+            finally:
+                finished.set()
+
         calls = []
 
         def complete(profile, messages, options):
@@ -237,17 +246,18 @@ class ConcurrencyTests(unittest.TestCase):
                 expected = [mid for i, mid in enumerate(order) if mask & (1 << i)]
                 key = f'case-{order[0]}-{mask}'
                 with self.subTest(order=order, expected=expected):
+                    status, result = self.http('POST', '', dict(self.body, request_id=key, name=key))
+                    self.assertEqual(status, 200, result)
+                    cid = result['crew']['id']
+                    finished.clear()
                     calls.clear()
                     with patch.object(self.app, 'runs', object(), create=True), patch.object(self.runtime, 'kick'):
                         self.send(cid, key + '-seed', ['b'])
-                        root = self.send(cid, key, order)
-                        deadline = time.monotonic() + 5
-                        while time.monotonic() < deadline:
-                            with self.app.storage._connect() as db:
-                                row = db.execute('SELECT status FROM crew_decisions WHERE message_id=?', (root,)).fetchone()
-                            if row and row[0] != 'pending':
-                                break
-                            time.sleep(.02)
+                        with patch.object(decisions, 'process', process):
+                            root = self.send(cid, key, order)
+                            self.assertTrue(finished.wait(15), key)
+                        with self.app.storage._connect() as db:
+                            row = db.execute('SELECT status FROM crew_decisions WHERE message_id=?', (root,)).fetchone()
                         self.assertTrue(row and row[0] == 'released')
                     self.assertEqual(self.runtime.store.get_message(cid, root)['recipient_ids'], order)
                     lane = self.runtime.lane(cid)

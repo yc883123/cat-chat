@@ -288,9 +288,15 @@ class DispatchLedger:
             # 先封住旧回包和队列，再取消运行；之后收到的消息不受影响。
             db.execute("""UPDATE crew_checkpoints SET inflight='',position=json_set(position,'$.stopped',1)
                 WHERE (root_id,member_id) IN (SELECT source_id,member_id FROM crew_dispatches
-                WHERE crew_id=? AND status IN ('queued','running','waiting_approval'))""", (crew_id,))
+                WHERE crew_id=? AND (status IN ('queued','running','waiting_approval') OR
+                (status='waiting_user' AND EXISTS (SELECT 1 FROM crew_checkpoints k
+                    WHERE k.root_id=crew_dispatches.source_id AND k.member_id=crew_dispatches.member_id
+                    AND json_extract(k.position,'$.gate')='first'))))""", (crew_id,))
             db.execute("""UPDATE crew_dispatches SET status='interrupted' WHERE crew_id=?
-                AND status IN ('queued','running','waiting_approval')""", (crew_id,))
+                AND (status IN ('queued','running','waiting_approval') OR
+                (status='waiting_user' AND EXISTS (SELECT 1 FROM crew_checkpoints k
+                    WHERE k.root_id=crew_dispatches.source_id AND k.member_id=crew_dispatches.member_id
+                    AND json_extract(k.position,'$.gate')='first')))""", (crew_id,))
             db.execute("UPDATE crew_member_queue SET status='cancelled' WHERE crew_id=? AND status='queued'", (crew_id,))
             db.execute("UPDATE crew_decisions SET status='stopped' WHERE crew_id=? AND status='pending'", (crew_id,))
             db.execute('UPDATE crew_pauses SET paused=0 WHERE crew_id=?', (crew_id,))
@@ -693,7 +699,10 @@ class DispatchLedger:
                 FROM calls_by_kind""", (crew_id, crew_id)).fetchone()
             paused_row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             paused = bool(paused_row and paused_row[0])
-            can_stop = bool(active or queued or db.execute("""SELECT 1 FROM crew_decisions
+            can_stop = bool(active or queued or db.execute("""SELECT 1 FROM crew_dispatches d
+                JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
+                WHERE d.crew_id=? AND d.status='waiting_user' AND json_extract(k.position,'$.gate')='first'
+                LIMIT 1""", (crew_id,)).fetchone() or db.execute("""SELECT 1 FROM crew_decisions
                 WHERE crew_id=? AND status='pending' LIMIT 1""", (crew_id,)).fetchone() or db.execute(
                 """SELECT 1 FROM job_waits w JOIN crew_member_sessions s USING(conversation_id)
                 WHERE s.crew_id=? AND w.status IN ('registered','waiting','ready') LIMIT 1""",

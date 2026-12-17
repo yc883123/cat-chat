@@ -114,6 +114,49 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(state['calls'], 2)
         self.assertEqual(state['peak'], 1, '同一成员任意时刻只能有一轮在跑')
 
+    def test_stop_cancels_unreviewed_items(self):
+        from naiba.crew import tasks
+        cid = self.create()
+        storage = self.app.storage
+        with storage._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            from naiba.storage.crews_runtime import in_transaction
+            store = in_transaction(db)
+            source = store.append_message(cid, request_id='batch-source', kind='user', sender_id='user',
+                                          recipient_ids=['a'], content='batch', revision=1, transaction_started=True)
+
+            def assign(item, previous, status):
+                work = dict(mode='first_review', batch='drafts', item=item, version=2 if previous else 1, predecessor=previous)
+                msg = store.append_message(cid, request_id=f'draft-{item}-{previous}', kind='handoff',
+                        sender_id='a', recipient_ids=['c'], content='draft', revision=1,
+                        source_message_id=source['id'], metadata={'action': 'assign', 'work': work},
+                        transaction_started=True)
+                db.execute('INSERT INTO crew_dispatches(source_id,member_id,crew_id,status) VALUES(?,?,?,?)',
+                           (msg['id'], 'c', cid, status))
+                return msg['id']
+
+            first = assign(1, '', 'completed')
+            later = [assign(n, '', 'waiting_user') for n in (2, 3)]
+            ordinary = assign(4, '', 'waiting_user')
+            for root in [*later, ordinary]:
+                db.execute('INSERT INTO crew_checkpoints(root_id,member_id,position) VALUES(?,?,?)',
+                           (root, 'c', json.dumps({'gate': 'first'} if root in later else {})))
+        self.assertTrue(self.runtime.ledger.summary(cid)['can_stop'])
+        status, result = self.http('POST', f'/{cid}/stop', {'request_id': 'stop-drafts'})
+        self.assertEqual(status, 200, result)
+        status, result = self.http('POST', f'/{cid}/resume', {'request_id': 'resume-drafts'})
+        self.assertEqual(status, 200, result)
+        with storage._connect() as db:
+            states = dict(db.execute('SELECT source_id,status FROM crew_dispatches WHERE crew_id=?', (cid,)))
+            self.assertEqual(states[first], 'completed')
+            self.assertEqual(states[ordinary], 'waiting_user')
+            for root in later:
+                position = db.execute('SELECT position FROM crew_checkpoints WHERE root_id=?', (root,)).fetchone()[0]
+                self.assertTrue(json.loads(position)['stopped'])
+            self.assertEqual([states[root] for root in later], ['interrupted', 'interrupted'])
+            self.assertEqual(db.execute('SELECT content FROM crew_messages WHERE id=?', (first,)).fetchone()[0], 'draft')
+        self.assertFalse(self.runtime.ledger.runnable_tasks(cid))
+
     def test_revised_item_history(self):
         from naiba.crew import tasks
         cid = self.create()

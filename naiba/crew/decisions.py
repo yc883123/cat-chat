@@ -64,6 +64,13 @@ def receive(runtime, cid, args, *, direct=None):
                 AND a.status IN ('pending','approved','executing')""",(cid,crew['revision'])):
             if mid in ids or set(ids).intersection(leaders):
                 candidates.append(('approval:'+approval,mid,root))
+        # 同一消息的多个排队成员必须有独立的暂停记录。
+        for kind, root, mid in db.execute("""SELECT 'group',source_id,member_id FROM crew_dispatches
+                WHERE crew_id=? AND status='queued'
+                UNION ALL SELECT kind,receipt,member_id FROM crew_member_queue
+                WHERE crew_id=? AND kind='direct' AND status='queued'""", (cid, cid)):
+            if mid in ids or set(ids).intersection(leaders):
+                candidates.append(('queue:' + encoded([kind, root, mid]), mid, root))
         paused = []
         for row in db.execute("""SELECT DISTINCT h.run_id,h.member_id,h.root_id FROM crew_decision_holds h
                 JOIN crew_decisions d ON d.seq=h.decision_id WHERE h.crew_id=? AND d.status IN ('paused','failed')
@@ -71,7 +78,7 @@ def receive(runtime, cid, args, *, direct=None):
             if row[1] in ids or set(ids).intersection(leaders):
                 # 活动运行、等待和审批已在上方收集。历史暂停记录只有留下恢复点才参与新消息判断。
                 if tuple(row) not in candidates:
-                    if row[0].startswith(('wait:', 'approval:')):
+                    if row[0].startswith(('wait:', 'approval:', 'queue:')):
                         continue
                     if not db.execute("""SELECT 1 FROM crew_member_sessions s JOIN messages m
                             ON m.conversation_id=s.conversation_id WHERE s.crew_id=? AND s.member_id=?
@@ -126,7 +133,7 @@ def judge(runtime, crew, seq, msg, body):
             prompt += ('暂停工作：'+encoded(paused)+'。恢复指定一项时 target 填对应整数编号；'
                        '用户明确要求整组继续时组长可填 target="group"，保留单独暂停。'
                        '不能确定是哪一项时返回 clarify。')
-            kinds = ['后台等待' if rid.startswith('wait:') else '工具审批或执行' if rid.startswith('approval:')
+            kinds = ['排队中的工作' if rid.startswith('queue:') else '后台等待' if rid.startswith('wait:') else '工具审批或执行' if rid.startswith('approval:')
                      else '成员运行' for rid,owner,_ in body['candidates'] if owner == mid or member['reports_to']=='user']
             prompt += '相关工作类型：'+encoded(kinds)+'。询问进度请使用 progress，不得重新派单。'
             messages = [dict(role='system',content=prompt),dict(role='user',content=body['text'])]
@@ -152,6 +159,10 @@ def judge(runtime, crew, seq, msg, body):
             return
         if state == 'released':
             db.execute('DELETE FROM crew_decision_holds WHERE decision_id=?', (seq,))
+        if not body['direct'] and state == 'released':
+            recipients = [mid for mid in body['ids'] if answers[mid]['action'] == 'new']
+            db.execute("""UPDATE crew_messages SET metadata=json_set(metadata,'$.effective_recipients',json(?))
+                          WHERE id=?""", (encoded(recipients), msg['id']))
         for mid, answer in answers.items():
             if answer['action'] == 'new' and state == 'released':
                 from naiba.crew.member_queue import enqueue
@@ -242,6 +253,12 @@ def resume_selected(db, runtime, cid, seq, msg, body, answers):
 def resume_one(db, runtime, cid, seq, msg, body, rid, mid, root):
     if not root and not rid:
         return False
+    if rid.startswith('queue:'):
+        if rid == 'queue:' + encoded(['direct', root, mid]):
+            return bool(db.execute("""SELECT 1 FROM crew_member_queue WHERE crew_id=? AND receipt=?
+                AND member_id=? AND kind='direct' AND status='queued'""", (cid, root, mid)).fetchone())
+        return bool(db.execute("""SELECT 1 FROM crew_dispatches WHERE crew_id=? AND source_id=?
+            AND member_id=? AND status='queued'""", (cid, root, mid)).fetchone())
     if rid.startswith(('wait:', 'approval:')):
         if rid.startswith('wait:'):
             active = db.execute("""SELECT 1 FROM job_waits w JOIN crew_member_sessions s USING(conversation_id)

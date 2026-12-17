@@ -297,10 +297,11 @@ class _Turn:
             self.p.pop(key,None)
         if not mid:
             self.p['index'] += 1
-            if self.p['index'] >= len(self.root['recipient_ids']):
+            recipients = self.root.get('metadata', {}).get('effective_recipients', self.root['recipient_ids'])
+            if self.p['index'] >= len(recipients):
                 self.save('failed' if self.p['failed'] else 'waiting_user' if self.p['waiting_user'] else 'completed')
                 return
-            mid = self.root['recipient_ids'][self.p['index']]
+            mid = recipients[self.p['index']]
             source = self.root
         self.hand_over(source, mid)
 

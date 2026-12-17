@@ -114,6 +114,116 @@ class ConcurrencyTests(unittest.TestCase):
         self.assertEqual(state['calls'], 2)
         self.assertEqual(state['peak'], 1, '同一成员任意时刻只能有一轮在跑')
 
+    def test_resume_original_queued_work(self):
+        cid = self.create()
+        calls = []
+
+        def complete(profile, messages, options):
+            self.assertTrue(options['before_request_send']())
+            calls.append(self.member_of(messages))
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return 'done'
+
+        self.app.models.complete = complete
+        self.runtime.set_paused(cid, True, 'legacy-pause')
+        root = self.send(cid, 'original', ['a'])
+        self.assertTrue(self.runtime.ledger.summary(cid)['paused'])
+        self.assertEqual(calls, [])
+        status, result = self.http('POST', f'/{cid}/resume', {'request_id': 'resume-old'})
+        self.assertEqual(status, 200, result)
+        self.assertFalse(result['runtime']['paused'])
+        self.assertEqual(self.run_until_idle(cid)['status'], 'idle')
+        self.assertEqual(calls, ['a'])
+        with self.app.storage._connect() as db:
+            rows = db.execute('SELECT source_id,status FROM crew_dispatches WHERE crew_id=?', (cid,))
+            self.assertEqual([tuple(row) for row in rows], [(root, 'completed')])
+
+    def test_decision_execution_order(self):
+        from naiba.crew.decisions import CREW_DECISION
+        cid = self.create()
+        calls = []
+
+        def complete(profile, messages, options):
+            mid = self.member_of(messages)
+            if options.get(CREW_DECISION):
+                return json.dumps(dict(action='new' if mid in expected else 'progress', reply='ok'))
+            self.assertTrue(options['before_request_send']())
+            calls.append(mid)
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return 'done'
+
+        self.app.models.complete = complete
+        for order in (['a', 'c'], ['c', 'a']):
+            for mask in range(4):
+                expected = [mid for i, mid in enumerate(order) if mask & (1 << i)]
+                key = f'case-{order[0]}-{mask}'
+                with self.subTest(order=order, expected=expected):
+                    calls.clear()
+                    with patch.object(self.app, 'runs', object(), create=True), patch.object(self.runtime, 'kick'):
+                        self.send(cid, key + '-seed', ['b'])
+                        root = self.send(cid, key, order)
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            with self.app.storage._connect() as db:
+                                row = db.execute('SELECT status FROM crew_decisions WHERE message_id=?', (root,)).fetchone()
+                            if row and row[0] != 'pending':
+                                break
+                            time.sleep(.02)
+                        self.assertTrue(row and row[0] == 'released')
+                    self.assertEqual(self.runtime.store.get_message(cid, root)['recipient_ids'], order)
+                    lane = self.runtime.lane(cid)
+                    with lane.lock:
+                        self.runtime.kick(cid, lane)
+                    self.assertEqual(self.run_until_idle(cid)['status'], 'idle')
+                    self.assertEqual(calls.count('b'), 1)
+                    self.assertEqual([mid for mid in calls if mid != 'b'], expected)
+
+    def test_pause_queued_recipients(self):
+        from naiba.crew.decisions import CREW_DECISION
+        cid = self.create()
+        calls = []
+
+        def complete(profile, messages, options):
+            if options.get(CREW_DECISION):
+                return json.dumps(dict(action=messages[-1]['content'], target='group', reply='ok'))
+            self.assertTrue(options['before_request_send']())
+            calls.append(self.member_of(messages))
+            self.app.models.last_usage = {'input_tokens': 1, 'output_tokens': 1}
+            return 'done'
+
+        def decide(action, expected):
+            self.send(cid, action, ['a'], action)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with self.app.storage._connect() as db:
+                    row = db.execute('SELECT status FROM crew_decisions WHERE crew_id=? AND request_id=?',
+                                     (cid, action)).fetchone()
+                if row and row[0] != 'pending':
+                    self.assertEqual(row[0], expected)
+                    return
+                time.sleep(.02)
+            self.fail('decision timed out: ' + action)
+
+        self.app.models.complete = complete
+        # Enable decision routing during admission; use the fixture's model executor after release.
+        with patch.object(self.app, 'runs', object(), create=True), patch.object(self.runtime, 'kick'):
+            root = self.send(cid, 'queued-pair', ['a', 'c'])
+            decide('pause', 'paused')
+        with self.app.storage._connect() as db:
+            holds = db.execute('SELECT member_id,run_id FROM crew_decision_holds WHERE crew_id=? AND root_id=?',
+                               (cid, root)).fetchall()
+        self.assertCountEqual([m for m, _ in holds], ['a', 'c'])
+        self.assertEqual(len({r for _, r in holds}), 2)
+        self.assertFalse(self.runtime.ledger.runnable_tasks(cid))
+        self.assertEqual(calls, [])
+        with patch.object(self.app, 'runs', object(), create=True), patch.object(self.runtime, 'kick'):
+            decide('resume', 'released')
+        lane = self.runtime.lane(cid)
+        with lane.lock:
+            self.runtime.kick(cid, lane)
+        self.assertEqual(self.run_until_idle(cid)['status'], 'idle')
+        self.assertEqual(calls, ['a', 'c'])
+
     def test_one_root_still_walks_its_recipients_in_order(self):
         """同一 root 的收件人仍按顺序：a 跑完 b 才接手，两轮不重叠。"""
         cid = self.create()

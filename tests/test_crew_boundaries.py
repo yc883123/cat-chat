@@ -65,6 +65,11 @@ class BoundaryTests(unittest.TestCase):
         self.script.update(director=['A done'], writer=['B independent', 'B dependent'])
 
         def block(profile, messages, options, *args, **kwargs):
+            from naiba.crew.decisions import CREW_DECISION
+            if options.get(CREW_DECISION):
+                self.assertEqual(profile['id'], 'writer')
+                self.assertIn('independent_8723', messages[-1]['content'])
+                return json.dumps(dict(action='new', reply='ok'))
             if profile['id'] == 'director':
                 entered.set()
                 self.assertTrue(release.wait(10))

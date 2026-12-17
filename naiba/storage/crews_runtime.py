@@ -243,7 +243,7 @@ def save_bound_config(store, crew_id, body, name, rules, members, profiles):
 
 def initial_position(root, member_id):
     """New position for one member's segment of ``root``."""
-    recipients = root['recipient_ids']
+    recipients = root.get('metadata', {}).get('effective_recipients', root['recipient_ids'])
     index = recipients.index(member_id) if member_id in recipients else 0
     return {'stage':'model','index':index,'mid':member_id,'source':root['id'],
             'remaining':len(recipients)+12,'returned':[],'failed':False,'waiting_user':False}
@@ -327,7 +327,7 @@ class DispatchLedger:
                 JOIN crew_messages m ON m.id=d.source_id
                 LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id
                 WHERE d.crew_id=? AND d.status IN ('queued','running','waiting_approval')
-                AND (d.status!='queued' OR d.member_id=json_extract(m.recipient_ids,'$[0]'))
+                AND (d.status!='queued' OR d.member_id=json_extract(coalesce(json_extract(m.metadata,'$.effective_recipients'),m.recipient_ids),'$[0]'))
                 ORDER BY m.seq LIMIT 1''', (crew_id,)).fetchone()
             return (row[0], row[1], row[2], json.loads(row[3] or '{}')) if row else None
 
@@ -341,7 +341,7 @@ class DispatchLedger:
         """
         from naiba.crew.member_queue import head
         with self.connect() as db:
-            rows = db.execute("""SELECT d.source_id,d.member_id,d.status,k.position,m.recipient_ids,r.status AS root_status,
+            rows = db.execute("""SELECT d.source_id,d.member_id,d.status,k.position,coalesce(json_extract(m.metadata,'$.effective_recipients'),m.recipient_ids) AS recipient_ids,r.status AS root_status,
                 json_extract(m.metadata,'$.work')
                 FROM crew_dispatches d JOIN crew_messages m ON m.id=d.source_id
                 LEFT JOIN crew_checkpoints k ON k.root_id=d.source_id AND k.member_id=d.member_id

@@ -42,7 +42,8 @@ def _load(db, crew_id):
         'SELECT root_id,status FROM crew_root_status WHERE crew_id=?', (crew_id,))}
     roots = {}
     dispatched_roots = {key[0] for key in dispatches}
-    for row in db.execute('''SELECT id,seq,revision,content,recipient_ids FROM crew_messages
+    for row in db.execute('''SELECT id,seq,revision,content,
+            coalesce(json_extract(metadata,'$.effective_recipients'),recipient_ids) AS recipient_ids FROM crew_messages
             WHERE crew_id=? AND ((kind='user' AND sender_id='user') OR
             (kind='handoff' AND json_extract(metadata,'$.work.item') IS NOT NULL)) ORDER BY seq''', (crew_id,)):
         if row['id'] in dispatched_roots:

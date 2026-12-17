@@ -847,7 +847,7 @@ async function control(action, card, choice) {
   const token = epoch, id = selected;
   if (!runState || !current(token)) return;
   if (card && (!card.choices?.includes(choice) || (runState.paused && choice !== 'reject'))) return;
-  const key = card ? `approval:${id}:${card.id}` : `stop:${id}`;
+  const key = card ? `approval:${id}:${card.id}` : `${action}:${id}`;
   let op = decisionsInFlight.get(key);
   if (op?.busy) return;
   const intent = card ? choice : action;
@@ -875,7 +875,12 @@ async function control(action, card, choice) {
 function refreshControls() {
   const btn = $('#crewStop');
   if (!btn) return;
-  const busy = !!decisionsInFlight.get(`stop:${selected}`)?.busy;
+  const busy = ['stop', 'resume'].some(action => decisionsInFlight.get(`${action}:${selected}`)?.busy);
+  const resume = $('#crewResume');
+  if (resume) {
+    resume.hidden = !runState?.paused;
+    resume.disabled = busy;
+  }
   btn.hidden = !(busy || runState?.can_stop || runState?.paused || activeIds().length || runState?.active_root_ids?.length);
   btn.disabled = busy;
 }
@@ -1182,7 +1187,7 @@ function renderChat() {
     + `<section id="crewLog" class="crew-log" aria-label="协作记录"><p id="crewLogEmpty" class="crew-muted">还没有协作记录。</p><div id="crewGhosts" class="crew-ghosts" aria-live="polite"></div></section>`
     + `<div class="crew-compose"><div id="crewMention" class="crew-mention" hidden></div>`
     + `<div class="crew-to-bar"><span class="crew-to-label">发给</span><button type="button" id="crewToChip" class="crew-to-chip" data-pick title="更换收件人"></button></div>`
-    + `<div class="crew-input-box"><textarea id="crewInput" rows="2" aria-label="协作消息" placeholder="发给组长，或 @ 一位成员"></textarea><div id="crewFiles" class="crew-files"></div><div class="crew-input-actions"><button type="button" data-mention aria-label="选择收件人">@ <span>成员</span></button><button type="button" data-attach aria-label="添加附件">＋ <span>附件</span></button><input id="crewUpload" type="file" multiple hidden><span class="crew-actions-gap"></span><span id="crewRecipients" class="crew-sr" aria-live="polite"></span><button type="button" id="crewStop" data-run-control hidden title="停止本群所有成员当前的工作">■ 停止</button><button type="button" data-send class="crew-primary">发送</button></div></div></div>`
+    + `<div class="crew-input-box"><textarea id="crewInput" rows="2" aria-label="协作消息" placeholder="发给组长，或 @ 一位成员"></textarea><div id="crewFiles" class="crew-files"></div><div class="crew-input-actions"><button type="button" data-mention aria-label="选择收件人">@ <span>成员</span></button><button type="button" data-attach aria-label="添加附件">＋ <span>附件</span></button><input id="crewUpload" type="file" multiple hidden><span class="crew-actions-gap"></span><span id="crewRecipients" class="crew-sr" aria-live="polite"></span><button type="button" id="crewResume" data-resume-crew hidden>继续</button><button type="button" id="crewStop" data-run-control hidden title="停止本群所有成员当前的工作">■ 停止</button><button type="button" data-send class="crew-primary">发送</button></div></div></div>`
     + `</div><aside id="crewSide" class="crew-side"><button data-side class="crew-side-toggle">返回对话</button><section><h3>成员与汇报关系</h3><div id="crewSideMembers">${sideMembersMarkup()}</div></section><section><h3>产物</h3><div id="crewArtifacts"><small>暂无已关联产物</small></div></section><section><h3>用量</h3><div id="crewUsage"><small>暂无调用记录</small></div></section></aside></div>`;
   $('#crewInput').value = draft().text; $('#crewInput').addEventListener('compositionstart',()=>{composing=true;}); $('#crewInput').addEventListener('compositionend',()=>{composing=false;});
   renderFilters(); renderMenu(); renderStream(); renderComposer(); renderApprovalBar();
@@ -1881,6 +1886,7 @@ function handleAction(e) {
   if ('taskKey' in data) return void openTaskDetail(data.taskKey);
   if ('taskClose' in data) return closeTaskDetail();
   if ('resync' in data) { closeMenus(); void resync(); return; }
+  if ('resumeCrew' in data && runState?.paused) return void control('resume');
   if ('runControl' in data) return void control('stop');
   if ('approval' in data) {
     const card = approvals.get(data.approval);

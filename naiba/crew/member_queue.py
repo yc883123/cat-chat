@@ -31,9 +31,10 @@ def head(db, crew, member):
         LEFT JOIN crew_dispatches d ON d.source_id=q.receipt AND d.member_id=q.member_id AND d.crew_id=q.crew_id
         LEFT JOIN crew_messages m ON m.id=d.source_id
         WHERE q.crew_id=? AND q.member_id=? AND q.status='queued'
-        AND (q.kind='direct' OR ((d.status='running' OR
-            (d.status='queued' AND json_extract(m.recipient_ids,'$[0]')=q.member_id))
-            AND NOT EXISTS (SELECT 1 FROM crew_decision_holds h WHERE h.root_id=q.receipt AND h.member_id=q.member_id)))
+        AND NOT EXISTS (SELECT 1 FROM crew_decision_holds h WHERE h.crew_id=q.crew_id
+            AND h.root_id=q.receipt AND h.member_id=q.member_id)
+        AND (q.kind='direct' OR d.status='running' OR
+            (d.status='queued' AND json_extract(coalesce(json_extract(m.metadata,'$.effective_recipients'),m.recipient_ids),'$[0]')=q.member_id))
         ORDER BY q.seq LIMIT 1""", (crew, member)).fetchone()
 
 

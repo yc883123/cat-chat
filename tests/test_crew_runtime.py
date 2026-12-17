@@ -56,6 +56,32 @@ class RuntimeTests(unittest.TestCase):
     def action(op, target='c'):
         return json.dumps({'crew_action':op,'member_id':target,'content':'修改灯光'})
 
+    def test_stopped_first_review(self):
+        cid = self.create()
+        plan = dict(crew_action='pipeline', stages=['c'], items=['第一稿','第二稿','第三稿'], mode='first')
+        self.outputs = [json.dumps(plan),'样稿','请确认']
+        self.send(cid)
+        self.done(cid)
+        rows = self.store.messages(cid)['messages']
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual(rows[-1]['content'],'请确认')
+        sample = next(row for row in rows if row['content'] == '样稿')
+        status, result = self.http('POST', f'/{cid}/stop', {'request_id': 'stop-first'})
+        self.assertEqual(status, 200, result)
+        self.outputs = [json.dumps(dict(crew_action='continue_batch', batch=rows[0]['id']))] + ['unexpected'] * 4
+        self.app.crews.post_message(cid, dict(request_id='continue-stopped', content='继续该批次', recipient_ids=['a']))
+        self.done(cid)
+        self.assertEqual(len(self.calls), 4)
+        after = self.store.messages(cid)['messages']
+        self.assertIn((sample['id'], '样稿'), [(row['id'], row['content']) for row in after])
+        with self.app.storage._connect() as db:
+            states = db.execute("""SELECT json_extract(m.metadata,'$.work.item'), d.status
+                FROM crew_messages m JOIN crew_dispatches d ON m.id=d.source_id
+                WHERE m.crew_id=? AND json_extract(m.metadata,'$.action')='assign'
+                AND json_extract(m.metadata,'$.work.batch')=? AND d.member_id='c' ORDER BY m.seq""",
+                (cid, rows[0]['id'])).fetchall()
+        self.assertEqual([tuple(row) for row in states], [(1, 'completed'), (2, 'interrupted'), (3, 'interrupted')])
+
     def test_pipeline_first_review(self):
         cid = self.create()
         plan = dict(crew_action='pipeline', stages=['c'], items=['第一稿','第二稿','第三稿'], mode='first')

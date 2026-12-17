@@ -5,3 +5,5 @@
 // ============================================================
 
 import "./15-bind-events.js";
+import { state } from "./01-core.js";
+window.catStartup.ready(() => state.pendingFiles.length > 0);

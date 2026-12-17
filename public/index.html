@@ -2,6 +2,123 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <script id="startupGuard">
+    // 入口及其依赖都可能未执行。恢复按钮不能依赖业务模块。
+    window.catStartup = (() => {
+      const version = '__ASSET_VERSION__';
+      const retryKey = 'catChat:startupRetry:' + location.pathname + ':' + version;
+      let stage = 'HTML 已加载';
+      let started = false, recovering = false, edited = false, timer;
+      let hasFiles = () => false;
+      const errors = [];
+      const dirty = () => edited || document.getElementById('messageInput')?.value || hasFiles()
+        || document.getElementById('pendingFiles')?.childElementCount
+        || Array.from(document.querySelectorAll('input[type=file]')).some(input => input.files?.length);
+      document.addEventListener('input', event => {
+        if (event.isTrusted && event.target.matches('textarea,input,[contenteditable]')) edited = true;
+      }, true);
+      for (const type of ['paste', 'drop']) document.addEventListener(type, event => {
+        if ((event.clipboardData || event.dataTransfer)?.files?.length) edited = true;
+      }, true);
+
+      function record(name, error, url = '') {
+        // 记录脚本路径，去掉访问地址中的查询参数。
+        const path = String(url).split(/[?#]/)[0];
+        const detail = String(error?.stack || error?.message || error || '请求失败')
+          .replace(/\?[^\s)]+/g, '').replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 900);
+        errors.push(`${new Date().toISOString()} ${stage} · ${name} ${path}\n${detail}`);
+        if (errors.length > 6) errors.shift();
+        console.error(errors[errors.length - 1]);
+      }
+      function reload() {
+        if (!dirty() || confirm('重新加载会丢失未发送的内容，仍要继续吗？')) location.reload();
+      }
+      function show(title, retry = reload) {
+        document.getElementById('startupFailure')?.remove();
+        const panel = document.createElement('section');
+        panel.id = 'startupFailure';
+        panel.setAttribute('role', 'alert');
+        panel.style.cssText = 'position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:99999;width:max-content;max-width:90vw;padding:14px;border-radius:10px;background:#302431;color:white;box-shadow:0 2px 16px #0005';
+        const label = document.createElement('strong');
+        label.textContent = title;
+        const again = document.createElement('button');
+        again.textContent = '重新加载';
+        again.onclick = () => { if (retry !== reload) panel.remove(); retry(); };
+        const copy = document.createElement('button');
+        copy.textContent = '复制错误信息';
+        copy.onclick = async () => {
+          const info = `Cat Chat · ${version}\n${errors.join('\n')}`;
+          try { await navigator.clipboard.writeText(info); copy.textContent = '已复制'; }
+          catch (_) {
+            const field = panel.querySelector('textarea') || document.createElement('textarea');
+            field.readOnly = true;
+            field.value = info;
+            panel.append(field);
+            field.select();
+            copy.textContent = document.execCommand?.('copy') ? '已复制' : '请手动复制';
+          }
+        };
+        for (const button of [again, copy]) {
+          button.type = 'button';
+          button.style.cssText = 'margin:4px;padding:6px 10px;background:white;color:#302431;border-radius:6px;cursor:pointer';
+        }
+        panel.append(label, again, copy);
+        (document.body || document.documentElement).append(panel);
+      }
+      function failed(error, url) {
+        record('启动失败', error, url);
+        if (started || recovering) return;
+        recovering = true;
+        clearTimeout(timer);
+        setTimeout(() => {
+          if (started) return;
+          if (!dirty()) {
+            try {
+              const next = new URL(location.href);
+              if (!sessionStorage.getItem(retryKey) && !next.searchParams.has('_r')) {
+                sessionStorage.setItem(retryKey, '1');
+                next.searchParams.set('_r', Date.now());
+                location.replace(next.href);
+                return;
+              }
+            } catch (_) { /* 无法可靠计数就只允许手动重试。 */ }
+          }
+          show('页面加载失败');
+        }, 0);
+      }
+      window.addEventListener('error', event => {
+        if (event.target?.tagName === 'SCRIPT') {
+          // 静态依赖 404 时，浏览器只在入口标签触发 error。
+          const bad = performance.getEntriesByType('resource').find(item => item.responseStatus >= 400 && /\/js\/.*\.js/.test(item.name));
+          failed('脚本加载失败', bad?.name || event.target.src);
+        } else if (event.target === window) {
+          failed(event.error || event.message, event.filename);
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', event => failed(event.reason, '/js/main.js'));
+      return {
+        record, show, reload,
+        begin() {
+          stage = 'main.js 已发起';
+          timer = setTimeout(() => failed('加载超时', '/js/main.js'), 30000);
+        },
+        ready(checkFiles) {
+          started = true;
+          hasFiles = checkFiles;
+          clearTimeout(timer);
+          stage = '模块图执行完毕';
+          try { sessionStorage.removeItem(retryKey); } catch (_) {}
+          const url = new URL(location.href);
+          if (url.searchParams.has('_r')) {
+            url.searchParams.delete('_r');
+            history.replaceState(history.state, '', url.href);
+          }
+        },
+        complete() { stage = 'initialize 完成'; },
+        get stage() { return stage; },
+      };
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f4f5f2">
   <script>
@@ -4545,6 +4662,7 @@
             <div class="agent-prompt-head">
               <span class="agent-prompt-title">系统提示词（预设与规则）</span>
               <div class="agent-prompt-actions">
+                <button type="button" class="control-button ghost" id="restoreAgentPrompt" hidden>恢复默认提示词</button>
                 <button class="control-button ghost" id="agentPromptPresetButton" type="button"
                         aria-haspopup="menu" aria-expanded="false"
                         title="套用、编辑或删除已保存的快捷提示词">套用快捷提示词</button>
@@ -4560,7 +4678,8 @@
         </section>
 
         <section class="agent-tab-panel" data-agent-panel="skills" role="tabpanel" hidden>
-          <p class="agent-tab-hint">该 Agent 启用时自动加载（会话首轮一起冻结）</p>
+          <p class="agent-tab-hint">该 Agent 启用时自动加载（会话首轮一起冻结）
+            <button type="button" class="control-button tiny" id="restoreAgentSkills" hidden>恢复默认 Skill</button></p>
           <div class="skill-list" id="agentSkillList"></div>
         </section>
 
@@ -4577,6 +4696,8 @@
                         title="选一套模板套用（只复制内容，不会把 Agent 绑到模板上）">
                   <option value="">套用工具集模板…</option>
                 </select>
+                <button type="button" class="control-button tiny" id="restoreAgentTools" hidden
+                        title="恢复这个 Agent 的默认工具和单独授权，保存 Agent 后生效">恢复默认工具</button>
                 <button type="button" class="control-button tiny" data-tool-preset-add
                         title="以当前勾选为底稿，另存一套自定义工具集">添加自定义工具集</button>
                 <button type="button" class="control-button tiny" id="deleteAgentToolTemplate"
@@ -4880,20 +5001,7 @@
   <div class="image-context-menu" id="imageContextMenu" hidden role="menu" aria-label="图片操作">
     <button type="button" role="menuitem" data-image-context-action="copy">复制图片</button>
   </div>
+  <script>window.catStartup.begin();</script>
   <script type="module" src="/js/main.js?v=__ASSET_VERSION__"></script>
-  <script>
-    window.addEventListener('error', function(e){
-      var d=document.createElement('div');
-      d.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#c00;color:#fff;font:13px monospace;padding:10px;white-space:pre-wrap;max-height:50vh;overflow:auto';
-      d.textContent='JS ERROR: '+(e.message||e.error)+(e.filename?('\n@ '+e.filename+':'+e.lineno):'');
-      document.body.appendChild(d);
-    });
-    window.addEventListener('unhandledrejection', function(e){
-      var d=document.createElement('div');
-      d.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#a60;color:#fff;font:13px monospace;padding:10px;white-space:pre-wrap;max-height:50vh;overflow:auto';
-      d.textContent='PROMISE REJECT: '+(e.reason && (e.reason.stack||e.reason.message||e.reason));
-      document.body.appendChild(d);
-    });
-  </script>
 </body>
 </html>

@@ -9,7 +9,7 @@ import { authenticate, enableLanAccess, initialize } from "./05-bootstrap.js";
 import { switchPermissionMode } from "./06-tasks-plans.js";
 import { checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
-import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, hideLocalPickers, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
+import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, hideLocalPickers, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, restoreAgentPrompt, restoreAgentSkills, restoreAgentTools, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
 import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
 import { commitSkillSelection, hideSkillPopup, insertSkillRefAtCursor, moveSkillPopupSelection, popupState, positionSkillPopup, renderInputMirror, resizeTextarea, setSkillPopupSelection, skillList, syncComposerMirrorScroll, toggleComposerExpanded, updateSkillPopup } from "./13-skill-refs.js";
@@ -22,7 +22,7 @@ import { changeOnboardingModel, dismissOnboarding, loadOnboardingModels, openOnb
 // 按 import 区的**行号**断言 01-core / 04-messages 的位置，插在前面会把它们推后而报红。
 import { bindAuxChatEvents, restoreAuxChats, restoreDockGroup } from "./21-aux-chat.js";
 // 工作台（Studio）import 同样追加在末尾（_studio_plan_v2.md P4.1）。
-import { bindStudioEvents, closeStudioView, openStudioView, openStudioRuleEditor } from "./22-studio.js";
+import { bindWorkbenchNavigation, openStudioView, closeStudioView } from "./22-navigation.js";
 // 工作台（Studio）import 同样追加在末尾（_studio_plan_v2.md P4.1）。
 // 打标器（工作台第二个功能页）import 同样追加在末尾：
 // 23 只从 22 取 onStudioPageChange，22 不反向 import 23，不存在循环依赖。
@@ -36,10 +36,8 @@ import { bindNovelEvents } from "./25-novel.js";
 import { bindWriterEvents } from "./27-writer.js";
 import { bindSuperAgentEvents, closeSuperAgentView, openSuperAgentView } from "./28-super-agent.js";
 import { bindOnebotSettingsEvents, openOnebotSettings, closeOnebotSettings } from "./30-onebot-settings.js";
-import { bindLocalModelsEvents, openLocalModels } from "./31-local-models.js";
 import { bindChatStatusEvents, closeChatStatusPopover } from "./32-chat-status.js";
 import { bindGenuiObserver } from "./33-genui.js";
-import { bindCrewChat } from "./35-crew-chat.js";
 // 工作台（Studio）import 同样追加在末尾（_studio_plan_v2.md P4.1）。
 // ---- 聊天背景图（外观页） ----
 // 上传走同一个 /api/uploads（落盘 data/uploads/<日期>/，返回绝对路径），但**不进入
@@ -969,7 +967,77 @@ async function runFileAction(button) {
   }
 }
 
+function runStep(name, fn, onFailure) {
+  function failed(error) {
+    window.catStartup.record(name, error);
+    if (onFailure) onFailure(error);
+    else window.catStartup.show(`${name}加载失败`);
+  }
+  try {
+    const result = fn();
+    return result?.then ? result.catch(failed) : result;
+  } catch (error) { failed(error); }
+}
+
+function startHome() {
+  return runStep('首页数据', async () => {
+    if (await initialize() !== false) window.catStartup.complete();
+  }, error => {
+    if (state.memberConversationId) {
+      window.frameElement?.dispatchEvent(new CustomEvent('member-chat-error', {detail:error.message}));
+    } else window.catStartup.show('首页加载失败', startHome);
+  });
+}
+
+let localModels;
+function featureFailure(selector) {
+  return () => {
+    const panel = $(selector);
+    if (!panel) return;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'control-button';
+    retry.textContent = '该功能暂不可用，点击重试';
+    // 初始化可能已绑定部分监听，重载避免同一操作被执行两次。
+    retry.onclick = window.catStartup.reload;
+    panel.replaceChildren(retry);
+  };
+}
+
 export function bindEvents() {
+  runStep('导航', bindNavigation);
+  runStep('对话状态', bindChatState);
+  runStep('右键菜单', bindContextMenus);
+  runStep('模型与访问设置', bindModelSettings);
+  runStep('外观', bindAppearance);
+  runStep('对话与消息', bindConversationEvents);
+  runStep('侧栏和文件', bindSidebarEvents);
+  runStep('工作区和设置', bindSettingsEvents);
+  runStep('OneBot', bindOnebotSettingsEvents);
+}
+
+function bindNavigation() {
+  // 顶层应用入口唯一绑定点：Chat / Studio / 任务总管。
+  $('#openChatMode')?.addEventListener('click', () => {
+    if (state.appView === 'studio') closeStudioView();
+    else if (state.appView === 'super-agent') closeSuperAgentView();
+    else setAppView('chat');
+  });
+  $('#openStudio')?.addEventListener('click', () => {
+    if (state.appView !== 'studio') openStudioView();
+  });
+  $('#openSuperAgent')?.addEventListener('click', () => void openSuperAgentView());
+  $('#openSettings').addEventListener('click', () => {
+    $('#settingsDialog').showModal();
+    loadStorageStats();
+    refreshImageCacheSize();
+    // 内置背景清单：懒加载一次（后端首次访问时幂等生成到 data/backgrounds/）。
+    void loadChatBackgroundPresets();
+  });
+  $$('[data-close]').forEach((button) => button.addEventListener('click', () => $(`#${button.dataset.close}`).close()));
+}
+
+function bindChatState() {
   document.addEventListener('naiba:conversation-changed', (event) => {
     hideAttachMenu();
     if (syncGoalConversation({ created: Boolean(event.detail?.created) })) {
@@ -1038,18 +1106,9 @@ export function bindEvents() {
       hideFilePopup();
     },
   });
-  bindOnebotSettingsEvents();
-  bindLocalModelsEvents();
-  // 顶层应用入口唯一绑定点：Chat / Studio / 任务总管。
-  $('#openChatMode')?.addEventListener('click', () => {
-    if (state.appView === 'studio') closeStudioView();
-    else if (state.appView === 'super-agent') closeSuperAgentView();
-    else setAppView('chat');
-  });
-  $('#openStudio')?.addEventListener('click', () => {
-    if (state.appView !== 'studio') openStudioView();
-  });
-  $('#openSuperAgent')?.addEventListener('click', () => void openSuperAgentView());
+}
+
+function bindContextMenus() {
   document.addEventListener('contextmenu', (event) => {
     hideTextContextMenu();
     const editable = editableElement(event.target);
@@ -1191,12 +1250,15 @@ export function bindEvents() {
   window.addEventListener('blur', hideImageContextMenu);
   window.addEventListener('resize', hideImageContextMenu);
   window.addEventListener('scroll', hideImageContextMenu, true);
+}
+
+function bindModelSettings() {
   $('#authForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
       await authenticate($('#tokenInput').value.trim());
       $('#authDialog').close();
-      await initialize();
+      await startHome();
     } catch (error) {
       $('#authError').textContent = error.message;
     }
@@ -1353,13 +1415,9 @@ export function bindEvents() {
   for (const id of ['#mcpFormCancel', '#mcpFormJsonCancel', '#mcpFormBack']) {
     $(id)?.addEventListener('click', closeMcpForm);
   }
-  $('#openSettings').addEventListener('click', () => {
-    $('#settingsDialog').showModal();
-    loadStorageStats();
-    refreshImageCacheSize();
-    // 内置背景清单：懒加载一次（后端首次访问时幂等生成到 data/backgrounds/）。
-    void loadChatBackgroundPresets();
-  });
+}
+
+function bindAppearance() {
   // 外观面板控件为可选增强：旧版 index.html 没有这些节点时不影响其它事件。
   const appearanceReset = $('#resetAppearance');
   const setAppearanceStatus = (text) => {
@@ -1493,7 +1551,9 @@ export function bindEvents() {
   bindChatBackgroundEditor();
   // 应用图标（侧栏底部齿轮右侧）：弹窗预览 + 选择图片 / 恢复默认，重启生效。
   bindAppIconControls();
-  $$('[data-close]').forEach((button) => button.addEventListener('click', () => $(`#${button.dataset.close}`).close()));
+}
+
+function bindConversationEvents() {
   // 删除后的撤销条：只有一个动作（撤销）。10 秒窗口与进度条时长由 04-messages 负责，
   // 这里只保证点得到——条本身是 body 上的常驻节点，不能每次删除都重新绑监听。
   $('#undoBarAction')?.addEventListener('click', () => { void undoLastDelete(); });
@@ -2208,6 +2268,9 @@ export function bindEvents() {
     const previewImage = event.target.closest('.file-image-wrap img[data-large-url]');
     if (previewImage) openImageLightbox(previewImage.dataset.largeUrl, previewImage);
   });
+}
+
+function bindSidebarEvents() {
   const closeFilePanelButton = $('#closeFilePanel');
   if (closeFilePanelButton) closeFilePanelButton.addEventListener('click', () => closeFilePanel());
   const collapseSidebarButton = $('#collapseSidebar');
@@ -2360,6 +2423,9 @@ export function bindEvents() {
     renderSidebar();
   });
   $('#composerWorkspaceSelect').addEventListener('change', onComposerWorkspaceChange);
+}
+
+function bindSettingsEvents() {
   $('#saveWorkspace').addEventListener('click', saveWorkspaceSettings);
   $('#browseWorkspace')?.addEventListener('click', () => pickWorkspace('workspaceDialogInput'));
   $('#browseWorkspaceSettings')?.addEventListener('click', () => pickWorkspace('workspaceDir'));
@@ -2495,6 +2561,9 @@ export function bindEvents() {
   });
   $('#cancelAgent').addEventListener('click', hideAgentForm);
   $('#saveAgentForm').addEventListener('click', saveAgentForm);
+  $('#restoreAgentPrompt').addEventListener('click', restoreAgentPrompt);
+  $('#restoreAgentSkills').addEventListener('click', restoreAgentSkills);
+  $('#restoreAgentTools').addEventListener('click', restoreAgentTools);
   // 复制为新 Agent：带当前配置进新建表单，保存时才分配新 ID。
   $('#duplicateAgent')?.addEventListener('click', duplicateAgent);
   $('#toggleAllToolGroups')?.addEventListener('click', toggleAllToolGroups);
@@ -2766,6 +2835,7 @@ export function bindEvents() {
   $('#applyDataDir').addEventListener('click', applyAndMigrateDataDir);
   $('#pickDataDir')?.addEventListener('click', pickDataDir);
 }
+
 
 export function setSkillImportStatus(message, kind) {
   const el = $('#skillImportStatus');
@@ -3644,7 +3714,7 @@ export async function backupData() {
 export function switchSettingsTab(name) {
   if (name === 'onebot') void openOnebotSettings();
   else closeOnebotSettings();
-  if (name === 'localmodels') void openLocalModels();
+  if (name === 'localmodels' && localModels) void localModels.openLocalModels();
   $$('.settings-nav button').forEach((button) => button.classList.toggle('active', button.dataset.settingsTab === name));
   $$('[data-settings-panel]').forEach((panel) => { panel.hidden = panel.dataset.settingsPanel !== name; });
   // 标题栏副标题跟随当前分类；切换后内容区回到顶部，避免带着上一页的滚动位置。
@@ -3722,34 +3792,39 @@ function applySettingsSearch(query) {
 }
 
 bindEvents();
-if (state.memberConversationId) {
-  initialize().catch(error => window.frameElement?.dispatchEvent(new CustomEvent('member-chat-error', {detail:error.message})));
-} else initialize();
-// 首屏输入框为空：发送按钮从加载起就是灰暗的不可发送态。
-updateSendButtonState();
-restoreLeftSidebarCollapse();
-restoreTopbarCompact();
-// 桌面顶栏按「主区实际宽度」降级（3.3.2）：视口不变但面板开合会让主区变窄，
-// 媒体查询判不出来，必须观察容器。
-watchTopbarWidth();
-updateFileTabsButton();
-// 辅助对话（计划-辅助对话 §3.5）：事件委托接线 + 页面重载后恢复未关闭的标签。
-bindAuxChatEvents();
-restoreDockGroup();
-void restoreAuxChats();
-// 工作台（_studio_plan_v2.md P4）：事件接线（组合根唯一装配点）。
-bindStudioEvents();
-// 任务总管：独立只读视图，不接管旧任务面板或工作台模块。
-bindSuperAgentEvents();
-bindCrewChat();
-// 打标器（工作台第二个功能页）：事件接线（与 Studio 同一个组合根）。
-bindLabelerEvents();
-// 造梦机（工作台第三个功能页）：事件接线（与 Studio 同一个组合根）。
-bindComfyuiEvents();
-// 拆书匠（工作台第四个功能页）：事件接线（与 Studio 同一个组合根）。
-bindNovelEvents();
-// 织书台（工作台第五个功能页）：事件接线（与 Studio 同一个组合根）。
-bindWriterEvents();
-// GenUI（dsh-ui 互动卡片围栏）：监听消息区并懒加载渲染内核。
-bindGenuiObserver();
-// 工作台（_studio_plan_v2.md P4）：事件接线（组合根唯一装配点）。
+void startHome();
+runStep('发送按钮', updateSendButtonState);
+runStep('侧栏折叠', restoreLeftSidebarCollapse);
+runStep('顶栏', restoreTopbarCompact);
+runStep('顶栏宽度', () => { watchTopbarWidth(); });
+runStep('文件标签', updateFileTabsButton);
+runStep('辅助对话', () => { bindAuxChatEvents(); });
+runStep('面板', restoreDockGroup);
+runStep('恢复辅助对话', restoreAuxChats);
+runStep('工作台导航', bindWorkbenchNavigation);
+runStep('任务总管', () => { bindSuperAgentEvents(); });
+runStep('贴签匠', () => { bindLabelerEvents(); });
+runStep('造梦机', () => { bindComfyuiEvents(); });
+runStep('拆书匠', () => { bindNovelEvents(); });
+runStep('织书台', () => { bindWriterEvents(); });
+runStep('互动卡片', () => { bindGenuiObserver(); });
+
+// 各自加载，首页和导航不等待控制台、协作或提词库。
+runStep('本地模型', async () => {
+  const models = await import('./31-local-models.js');
+  models.bindLocalModelsEvents();
+  localModels = models;
+  if (!$('#localModelsPanel').hidden) await models.openLocalModels();
+}, featureFailure('#localModelsPanel'));
+runStep('协作对话', async () => {
+  const { bindCrewChat } = await import('./35-crew-chat.js');
+  bindCrewChat({ catchUp: true });
+}, error => {
+  $('#taskPage').hidden = true;
+  $('#crewPage').hidden = false;
+  featureFailure('#crewBody')(error);
+});
+runStep('提词库', async () => {
+  const { bindStudioEvents } = await import('./22-studio.js');
+  bindStudioEvents();
+}, featureFailure('#studioPageLibrary'));

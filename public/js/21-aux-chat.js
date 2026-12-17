@@ -10,7 +10,7 @@
 // 顶栏与主对话输入区的变化不再影响它（只在新建那一刻继承一次初始值）。
 // ============================================================
 
-import { $, api, copyText, escapeHtml, state, toast } from "./01-core.js";
+import { readStoredValue, $, api, copyText, escapeHtml, state, toast } from "./01-core.js";
 import { markdown } from "./02-markdown.js";
 import { messageElement } from "./04-messages.js";
 // 点「跟随」标题跳回主对话。08 不 import 21，不构成新的循环依赖。
@@ -58,7 +58,7 @@ export function setDockGroup(group) {
 }
 
 export function restoreDockGroup() {
-  const saved = String(localStorage.getItem(AUX_GROUP_KEY) || 'files');
+  const saved = String(readStoredValue(AUX_GROUP_KEY) || 'files');
   auxChatState.group = saved === 'aux' ? 'aux' : 'files';
   applyDockGroup();
 }

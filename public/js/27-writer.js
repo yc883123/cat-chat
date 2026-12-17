@@ -13,7 +13,7 @@
 import { $, api, applyModelSkinFor, copyText, localFileUrl, onProvidersChanged, randomUuid, state, toast } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { isPywebview, saveLocalFile } from "./03-media.js";
-import { onStudioPageChange, setStudioPage } from "./22-studio.js";
+import { onStudioPageChange, setStudioPage } from "./22-navigation.js";
 import { bindWorkSystemPrompt } from "./22d-work-prompt.js";
 import { hasResultArtifact, resultArtifactText, renderResultArtifact } from "./22e-result-artifact.js";
 import { bindWriterNovelContinuation } from "./27a-writer-continuation.js";

@@ -8,7 +8,7 @@ import { populateModels, renderAgents, renderUpdateStatus, startUpdatePoll as st
 import { loadConversationPromptPresets, loadConversations, openConversation, restoreSidebarWidth, setSidebarScrollToActive, startConversationSync, syncCurrentConversation } from "./08-conversations.js";
 import { loadProviderPresets, migrateLegacyToolTemplates, populateAppearanceSettings, populateRuntimeSettings, populateSearchSettings, populateSkillSizeSetting, populateVisionSettings, renderAgentManager, renderMcp, renderProviders, renderSkills, startMcpPoll } from "./09-settings.js";
 import { loadStarterPrompts } from "./12-chat-input.js";
-import { restoreStudioViewFromPrefs } from "./22-studio.js";
+import { restoreStudioViewFromPrefs } from "./22-navigation.js";
 import { maybeShowOnboarding } from "./19-onboarding.js";
 export async function authenticate(token) {
   const response = await fetch('/api/auth', {
@@ -18,7 +18,7 @@ export async function authenticate(token) {
   });
   if (!response.ok) throw new Error('访问口令不正确');
   state.token = token;
-  localStorage.setItem('naibaChatToken', token);
+  try { localStorage.setItem('naibaChatToken', token); } catch (_) { /* 仅当前页面有效 */ }
 }
 
 export function renderNetworkAccess() {
@@ -99,15 +99,22 @@ export async function initialize() {
   initializeAppearance();
   restoreSidebarWidth();
   setSidebarScrollToActive(true);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    state.bootstrap = await api('/api/bootstrap');
+    state.bootstrap = await api('/api/bootstrap', { signal: controller.signal });
   } catch (error) {
-    if (state.memberConversationId) throw error;
+    if (controller.signal.aborted) throw new Error('首页数据加载超时');
+    if (state.memberConversationId || ![401, 403].includes(error.status)) throw error;
     state.token = '';
-    localStorage.removeItem('naibaChatToken');
-    localStorage.removeItem('lanSkillToken');
+    try {
+      localStorage.removeItem('naibaChatToken');
+      localStorage.removeItem('lanSkillToken');
+    } catch (_) { /* 禁用存储时仍允许重新验证。 */ }
     $('#authDialog').showModal();
-    return;
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
   syncAppearanceFromBootstrap(state.bootstrap);
   // 侧栏「分组与排序」三项偏好：服务端 settings.sidebar 覆盖默认值（loadConversations

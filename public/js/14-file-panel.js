@@ -2,7 +2,7 @@
 // 14-file-panel.js —— 拆分自 public/app.js 第 6329-6657 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, api, escapeHtml, isCoarsePointer, state, toast } from "./01-core.js";
+import { readStoredValue, $, api, escapeHtml, isCoarsePointer, state, toast } from "./01-core.js";
 import { renderSidebar } from "./08-conversations.js";
 import { markdownFilePreview } from "./12-chat-input.js";
 export const filePanelState = { open: false, activeKey: '', tabs: [] };
@@ -36,7 +36,7 @@ export function filePanelWidthPx() {
   // 上限按**窗口比例**收（3.3.2）：原来固定上限 innerWidth*0.5，1200 窗口能开到 600px，
   // 主区被压到 300 出头、顶栏必然挤（用户截图就是面板 380 + 主区 548）。
   // 现在 28% 封顶、280-420 之间取，用户拖过的宽度仍然优先（记忆值是第一顺位）。
-  const saved = parseFloat(localStorage.getItem('naibaChatFilePanelW') || '');
+  const saved = parseFloat(readStoredValue('naibaChatFilePanelW') || '');
   const max = Math.max(300, Math.min(420, Math.floor(window.innerWidth * 0.28)));
   return Math.max(280, Math.min(max, Number.isFinite(saved) ? saved : Math.round(window.innerWidth * 0.28)));
 }
@@ -435,7 +435,7 @@ export function setLeftSidebarCollapsed(collapsed) {
 export function restoreLeftSidebarCollapse() {
   const shell = $('#appShell');
   if (!shell) return;
-  const collapsed = sidebarDesktop() && localStorage.getItem('naibaChatSidebarCollapsed') === '1';
+  const collapsed = sidebarDesktop() && readStoredValue('naibaChatSidebarCollapsed') === '1';
   shell.classList.toggle('sidebar-collapsed', Boolean(collapsed));
 }
 

@@ -16,7 +16,7 @@
 
 import { $, api, applyModelSkinFor, onProvidersChanged, state, toast } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
-import { onStudioPageChange, setStudioPage } from "./22-studio.js";
+import { onStudioPageChange, setStudioPage } from "./22-navigation.js";
 import { createContentSkillPicker } from "./22c-content-skills.js";
 import { bindWorkSystemPrompt } from "./22d-work-prompt.js";
 import { hasResultArtifact, resultArtifactReady, resultArtifactText, renderResultArtifact } from "./22e-result-artifact.js";

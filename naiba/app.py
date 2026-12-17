@@ -26,7 +26,7 @@ import naiba.net as net_io
 from naiba.capability import CapabilityRuntime
 from naiba.config import (
     ConfigStore, VALID_MODEL_KINDS, _infer_kind_for_request_format,
-    built_in_agent_ids, onebot_public, validate_skills_dir,
+    built_in_agent_ids, built_in_agents, onebot_public, validate_skills_dir,
 )
 from naiba.core.cards import parse_sillytavern_card
 from naiba.core.migration import (
@@ -949,6 +949,13 @@ class NaibaChatApp:
             "mcp_servers": self.mcp.states(),
             "agents": self.config.public_agents(),
             "default_agent_id": self.config.default_agent_id(),
+            "agent_defaults": {
+                agent["id"]: {
+                    "system_prompt": agent["system_prompt"], "skill_ids": agent["skill_ids"],
+                    "tool_scope": agent["tool_scope"], "tool_opt_ins": agent.get("tool_opt_ins", []),
+                }
+                for agent in built_in_agents()
+            },
             "tool_sets": self.config.get_tool_sets(),
             "workspaces": self.config.data.get("workspaces", []),
             # 缓存字节数分目录透出（uploads / generated 各删各的）：`image_cache_bytes`

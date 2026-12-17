@@ -49,7 +49,7 @@ class NamingGateTests(unittest.TestCase):
         self.assertIn('id="studioPageWriter"', self.index)
         self.assertIn('data-studio-page-view="writer"', self.index)
         self.assertIn('const STUDIO_PAGES = ["library", "labeler", "comfyui", "novel", "writer"];',
-                      self.studio_js, "22-studio 要登记第五页")
+                      (ROOT / "public/js/22-navigation.js").read_text(encoding="utf-8"), "工作台导航要登记第五页")
         from naiba.config import STUDIO_PAGE_VIEWS
         self.assertIn("writer", STUDIO_PAGE_VIEWS, "后端 STUDIO_PAGE_VIEWS 含 writer")
 
@@ -135,7 +135,7 @@ class WriterPageStructureTests(unittest.TestCase):
         js = (ROOT / "public" / "js" / "27-writer.js").read_text(encoding="utf-8")
         self.assertIn("export function bindWriterEvents()", js)
         self.assertIn('from "./01-core.js"', js)
-        self.assertIn('from "./22-studio.js"', js)
+        self.assertIn('from "./22-navigation.js"', js)
         self.assertNotIn('from "./25-novel.js"', js, "27 不 import 25（无依赖链）")
 
     def test_writer_js_only_polls_server_pipeline(self):

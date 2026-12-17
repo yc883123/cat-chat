@@ -9,7 +9,7 @@
 import { $, $$, api, applyModelSkinFor, onProvidersChanged, state, toast, triggerDownload } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { fileUrl, isPywebview } from "./03-media.js";
-import { currentStudioPage, onStudioPageChange } from "./22-studio.js";
+import { currentStudioPage, onStudioPageChange } from "./22-navigation.js";
 import { bindWorkbenchDetails, watchWorkbenchSize, workbenchWidth } from "./22a-workbench-ui.js";
 
 // ---- 与服务端一致的批量上限（前端只做提前提示，服务端仍逐项校验） ----

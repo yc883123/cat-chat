@@ -50,6 +50,7 @@
  ],
  [
   "test_crew_chat_frontend",
+  "test_frontend_startup_resilience",
   "test_crew_handoffs",
   "test_crew_management",
   "test_http_disconnect",

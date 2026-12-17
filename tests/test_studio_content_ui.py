@@ -7,7 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r"""
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-const studioSource=fs.readFileSync('public/js/22-studio.js','utf8').replace(/^import .*;\r?$/gm,'').replace(/\bexport /g,'');
+const studioSource=['22-navigation','22-studio'].map(name=>fs.readFileSync(`public/js/${name}.js`,'utf8')
+  .replace(/^(?:import |export \{).*;\r?$/gm,'').replace(/\bexport /g,'')).join('\n');
 const sharedSource=fs.readFileSync('public/js/22c-content-skills.js','utf8').replace(/^import .*;\r?$/gm,'').replace(/\bexport /g,'');
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -77,7 +78,8 @@ function fixture(store=storage()) {
     };
   `,Object.assign(context,{recordRender:task=>renders.push(task),recordPane:pane=>panes.push(pane)}));
   const p=context.p;
-  Object.assign(p.studio,{open:true,generationInitialized:true,modelName:'m1',providerKey:'p1',promptSource:'template'});
+  vm.runInContext('attachLibrary({leave:leaveLibrary,open:activateLibrary,refresh:refreshStudio});navigation.open=true;',context);
+  Object.assign(p.studio,{generationInitialized:true,modelName:'m1',providerKey:'p1',promptSource:'template'});
   $('#studioProviderSelect').append(Object.assign(element('option'),{value:'p1'}),Object.assign(element('option'),{value:'p2'}));
   $('#studioProviderSelect').value='p1';
   $('#studioModelSelect').append(Object.assign(element('option'),{value:'m1'}));

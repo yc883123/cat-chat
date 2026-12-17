@@ -1913,7 +1913,7 @@ function handleAction(e) {
   else return;
   renderComposer();
 }
-export function bindCrewChat() {
+export function bindCrewChat({ catchUp = false } = {}) {
   displayTab(CREW_ONLY ? 'crew' : 'tasks');
   // 协作对话是唯一没有标准侧栏入口的视图：页签行就是它的视图顶栏，侧栏入口挂在这里。
   $('#crewExpandSidebar').addEventListener('click',()=>setLeftSidebarCollapsed(false));
@@ -1977,4 +1977,6 @@ export function bindCrewChat() {
     globalThis.matchMedia?.('(max-width:700px)')?.addEventListener?.('change',()=>{ if (crew && mode === 'chat') { renderFilters(); renderMenu(); renderMemberPanel(); } });
   } catch (_) { /* 老内核没有 MediaQueryList 事件，忽略 */ }
   watchManageWidth();
+  // 模块下载期间可能已进入任务总管。
+  if (catchUp && active()) void enter();
 }

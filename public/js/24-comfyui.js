@@ -8,7 +8,7 @@
 import { $, api, localFileUrl, onProvidersChanged, state, toast } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { attachmentThumbUrl, collectMediaPreviewItems, isPywebview, mediaKind, saveLocalFile } from "./03-media.js";
-import { currentStudioPage, isStudioOpen, onStudioPageChange, setStudioPage } from "./22-studio.js";
+import { currentStudioPage, isStudioOpen, onStudioPageChange, setStudioPage } from "./22-navigation.js";
 import { bindWorkbenchDetails, watchWorkbenchSize } from "./22a-workbench-ui.js";
 import { BATCH_H3_BASE_TEMPLATE, BATCH_H3_REFERENCE_TEMPLATE, buildBatchConvertRequest } from "./24a-comfyui-convert.js";
 import { createHistoryViewport } from "./24b-comfyui-history.js";

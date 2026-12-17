@@ -5,7 +5,7 @@
 import { $, api, copyText, escapeHtml, localFileUrl, onProvidersChanged, setAppView, state, toast } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { closeSidebar, openSidebar, setLeftSidebarCollapsed, sidebarDesktop } from "./14-file-panel.js";
-import { closeStudioView, openStudioView, setStudioPage } from "./22-studio.js";
+import { closeStudioView, openStudioView, setStudioPage } from "./22-navigation.js";
 import { openConversation } from "./08-conversations.js";
 
 const viewState = {

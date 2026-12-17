@@ -1,5 +1,5 @@
 // 主对话 GOAL：服务端状态独立于单轮 Run，视图只读取当前会话的目标。
-import { $, api, escapeHtml, randomUuid, state, toast } from './01-core.js';
+import { readStoredJson, $, api, escapeHtml, randomUuid, state, toast } from './01-core.js';
 
 const STATUS = {
   queued: '排队中', running: '执行中', waiting_tool: '等待任务', pausing: '暂停中', paused: '已暂停',
@@ -39,7 +39,7 @@ const DISMISSED_STORAGE_KEY = 'naibaGoalDismissedIds';
 const dismissedGoalIds = (() => {
   try {
     if (typeof localStorage === 'undefined') return new Set();
-    const raw = JSON.parse(localStorage.getItem(DISMISSED_STORAGE_KEY) || '[]');
+    const raw = readStoredJson(DISMISSED_STORAGE_KEY, []);
     return new Set(Array.isArray(raw) ? raw.map(String).filter(Boolean).slice(-200) : []);
   } catch (_) {
     return new Set();

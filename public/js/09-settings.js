@@ -2,7 +2,7 @@
 // 09-settings.js —— 拆分自 public/app.js 第 3115-4672 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
+import { readStoredJson, $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
 import { applyConversationAgent, invalidateModelCatalogs, loadModelCatalog, newConversationDefault, populateComposerModels, populateModels, renderAgents, syncComposerModelPicker, updateUnloadModelButton } from "./07-models-agents.js";
 import { closeAgentPromptPresetPanel, currentAgentFixedSkillIds, renderAgentPromptPresetList } from "./08-conversations.js";
 import { skillList } from "./13-skill-refs.js";
@@ -3698,6 +3698,7 @@ export function duplicateAgent() {
   showAgentForm(agent);
   pendingDuplicateAvatar = String(agent.avatar || '').trim();
   $('#agentFormId').value = '';
+  showAgentRestoreButtons(false);
   $('#agentName').value = `${agent.name || 'Agent'} 副本`;
   $('#agentDialogTitle').textContent = '复制为新 Agent';
   $('#agentDialogSubtitle').textContent = '保存后自动分配 ID（不会改动原 Agent）';
@@ -3738,10 +3739,12 @@ export function showAgentForm(agent = null) {
   // 每次打开表单都清掉「复制待带走的头像」：取消复制后不能把上一个 Agent 的头像带给下一个新建。
   pendingDuplicateAvatar = '';
   $('#agentFormId').value = agent?.id || '';
+  showAgentRestoreButtons(Boolean(currentAgentDefaults()));
   $('#agentName').value = agent?.name || '';
   $('#agentSystemPromptEdit').value = agent?.system_prompt || '';
   state.agentFormSkillIds = agent?.skill_ids ? [...agent.skill_ids] : [];
   state.agentFormIsNew = !agent;
+  state.agentFormScopedOptIns = [];
   state.agentFormToolScope = agent?.tool_scope ? [...agent.tool_scope] : [];
   // 单独授权：与 tool_scope 分开存放。旧数据没有这个键就是「一项都没授权」。
   state.agentFormToolOptIns = Array.isArray(agent?.tool_opt_ins) ? [...agent.tool_opt_ins] : [];
@@ -4258,13 +4261,7 @@ export function loadToolTemplates() {
 export async function migrateLegacyToolTemplates() {
   if (toolTemplatesMigrated) return;
   toolTemplatesMigrated = true;
-  let legacy = [];
-  try {
-    const raw = JSON.parse(localStorage.getItem(TOOL_TEMPLATE_STORE) || '[]');
-    legacy = Array.isArray(raw) ? raw : [];
-  } catch (_error) {
-    legacy = [];
-  }
+  const legacy = readStoredJson(TOOL_TEMPLATE_STORE, []);
   if (!legacy.length) return;
   if (loadToolTemplates().length) {
     try { localStorage.removeItem(TOOL_TEMPLATE_STORE); } catch (_error) { /* 忽略 */ }
@@ -4465,16 +4462,67 @@ export function invalidateToolCatalog() {
   toolCatalogPromise = null;
 }
 
+function currentAgentDefaults() {
+  const id = $('#agentFormId').value;
+  if (!id || !state.bootstrap?.agents?.some((a) => a.id === id && a.built_in)) return null;
+  return state.bootstrap.agent_defaults?.[id];
+}
+
+function showAgentRestoreButtons(visible) {
+  for (const selector of ['#restoreAgentPrompt', '#restoreAgentSkills', '#restoreAgentTools']) {
+    $(selector).hidden = !visible;
+  }
+}
+
+export function restoreAgentPrompt() {
+  const defaults = currentAgentDefaults();
+  if (typeof defaults?.system_prompt !== 'string') return;
+  closeAgentPromptPresetPanel();
+  $('#agentSystemPromptEdit').value = defaults.system_prompt;
+  toast('已恢复默认提示词，点「保存 Agent」后生效');
+}
+
+export function restoreAgentSkills() {
+  const defaults = currentAgentDefaults();
+  if (!Array.isArray(defaults?.skill_ids)) return;
+  state.agentFormSkillIds = [...defaults.skill_ids];
+  renderAgentSkillPicker();
+  toast(defaults.skill_ids.length ? '已恢复默认 Skill，点「保存 Agent」后生效' : '该 Agent 默认不绑定 Skill，点「保存 Agent」后生效');
+}
+
+export function restoreAgentTools() {
+  const defaults = currentAgentDefaults();
+  if (!defaults?.tool_scope?.length) return;
+  if (!state.toolCatalog?.tools?.length) return toast('工具列表尚未加载，请稍后再试');
+  state.agentFormToolScope = [...defaults.tool_scope];
+  state.agentFormToolOptIns = [...defaults.tool_opt_ins];
+  state.agentFormUnknownTools = [];
+  state.agentFormUnrestricted = false;
+  state.agentFormScopeTouched = true;
+  state.agentToolFilter = '';
+  $('#agentToolFilter').value = '';
+  populateAgentTools();
+  toast('已恢复默认工具和单独授权，点「保存 Agent」后新对话生效');
+}
+
 export async function renderAgentToolPicker() {
   const list = $('#agentToolScope');
   if (!list) return;
   // 打开工具集面板时强制取新：MCP 工具是运行时按需连接的，用启动时的旧目录会「看不见 MCP 工具」。
+  const scope = state.agentFormToolScope;
   await ensureToolCatalog({ maxAgeMs: 0 });
+  if (scope === state.agentFormToolScope) populateAgentTools();
+}
+
+function populateAgentTools() {
   const catalog = state.toolCatalog?.tools || [];
   // 「单独授权」工具（opt_in）**不参与**普通勾选：全选、不限、预设展开都不该打开它。
   // 目录里仍然列出它们（在专用区块里渲染），但这里先把它们从 tool_scope 里摘出去。
   const optInNames = new Set(catalog.filter((tool) => tool.opt_in).map((tool) => tool.name));
   const scopeCatalog = catalog.filter((tool) => !optInNames.has(tool.name));
+  // 造梦机等只含单独授权的范围，普通工具应当全部不选。保存时保留原范围，避免空数组变成不限。
+  const explicitScope = state.agentFormToolScope.length > 0;
+  state.agentFormScopedOptIns = state.agentFormToolScope.filter((name) => optInNames.has(name));
   if (state.agentFormToolScope.length) {
     state.agentFormToolScope = state.agentFormToolScope.filter((name) => !optInNames.has(name));
   }
@@ -4495,7 +4543,7 @@ export async function renderAgentToolPicker() {
     state.agentFormToolScope = state.agentFormToolScope.filter((name) => knownNames.has(name));
   }
   // 仍未选择时：新 Agent 用后端默认选中集（=标准模式）；旧 Agent（空 tool_scope=不限制）按全选展示。
-  if (!state.agentFormToolScope.length) {
+  if (!explicitScope) {
     state.agentFormToolScope = state.agentFormIsNew
       ? scopeCatalog.filter((tool) => tool.default_selected).map((tool) => tool.name)
       : scopeCatalog.map((tool) => tool.name);
@@ -4888,7 +4936,8 @@ export async function saveAgentForm() {
     skill_ids: state.agentFormSkillIds,
     tool_scope: keepUnrestricted
       ? []
-      : [...new Set([...state.agentFormToolScope, ...state.agentFormUnknownTools])],
+      : [...new Set([...state.agentFormToolScope, ...state.agentFormUnknownTools,
+          ...(state.agentFormScopedOptIns || []).filter((name) => state.agentFormToolOptIns.includes(name))])],
     // 单独授权：独立通道，永远按实际勾选保存（"未限制"语义不覆盖它——
     // 不限制指的是普通工具，不是"连整段视频逐帧落盘也一并放开"）。
     tool_opt_ins: [...new Set(state.agentFormToolOptIns || [])],

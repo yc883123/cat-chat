@@ -428,15 +428,15 @@ class StudioEntryTests(unittest.TestCase):
         index = self._index()
         studio = index[index.index('<section class="studio-view"'):index.index('<section class="composer-wrap"')]
         self.assertIn('id="studioExpandSidebar"', studio, "工作台顶栏必须有桌面侧栏展开入口")
-        js = (ROOT / "public/js/22-studio.js").read_text(encoding="utf-8")
+        js = (ROOT / "public/js/22-navigation.js").read_text(encoding="utf-8")
         self.assertIn('$("#studioExpandSidebar")?.addEventListener', js, "展开入口必须接线")
         self.assertIn("setLeftSidebarCollapsed(false)", js, "展开入口必须真正取消侧栏折叠")
 
     def test_studio_button_is_not_a_toggle(self) -> None:
         """再点「工作台」不退出；返回对话只由「对话」按钮负责。"""
-        studio = (ROOT / "public/js/22-studio.js").read_text(encoding="utf-8")
+        studio = (ROOT / "public/js/22-navigation.js").read_text(encoding="utf-8")
         self.assertIn('export function openStudioView()', studio)
-        self.assertIn("if (studio.open) return;", studio, "重复进入不得反向退出")
+        self.assertIn("if (navigation.open) return;", studio, "重复进入不得反向退出")
         bind = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
         self.assertIn("$('#openChatMode')?.addEventListener", bind, "「对话」按钮必须由组合根统一接线")
 

@@ -2,7 +2,7 @@
 // 08-conversations.js —— 拆分自 public/app.js 第 2330-3114 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { $, api, escapeHtml, saveSidebarPrefs, state, toast } from "./01-core.js";
+import { readStoredValue, $, api, escapeHtml, saveSidebarPrefs, state, toast } from "./01-core.js";
 import { renderMessages, renderMemberQueue, revealMessage } from "./04-messages.js";
 import { activeTaskStatuses, loadTasks, renderPermissionModeSwitch, taskDisplayTitle, taskKindLabel, taskStatusLabel } from "./06-tasks-plans.js";
 import { applyConversationAgent, applyConversationModel, closeAgentAbilityPopover, conversationModelGeneration, mergeConversationModelSelection, pendingConversationModelSave, resolveNewConversationModel } from "./07-models-agents.js";
@@ -260,7 +260,7 @@ export function sidebarClampWidth(w) {
 }
 
 export function restoreSidebarWidth() {
-  const saved = parseFloat(localStorage.getItem('naibaChatSidebarW') || '');
+  const saved = parseFloat(readStoredValue('naibaChatSidebarW') || '');
   const base = (saved && !isNaN(saved)) ? saved : 272;
   document.documentElement.style.setProperty('--sidebar-w', sidebarClampWidth(base) + 'px');
 }

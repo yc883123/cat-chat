@@ -6,19 +6,38 @@ import { resizeTextarea } from "./13-skill-refs.js";
 import { resolveModelSkin } from "./26-model-skin.js";
 export const urlToken = new URLSearchParams(location.search).get('token') || '';
 if (urlToken) {
-  localStorage.setItem('naibaChatToken', urlToken);
-  history.replaceState(null, '', location.pathname);
+  try {
+    localStorage.setItem('naibaChatToken', urlToken);
+    history.replaceState(null, '', location.pathname);
+  } catch (_) { /* 禁用存储时仍用本次访问地址里的凭据。 */ }
 }
 
-export const storedSkillIds = JSON.parse(localStorage.getItem('naibaChatSkillIds') || localStorage.getItem('lanSkillIds') || '[]');
-export const storedSkillMode = localStorage.getItem('naibaChatSkillMode');
-export const legacyAutoSkills = localStorage.getItem('naibaChatAutoSkills') ?? localStorage.getItem('lanAutoSkills');
+export function readStoredValue(key) {
+  try { return localStorage.getItem(key); }
+  catch (_) { console.warn('无法读取本地设置：', key); return null; }
+}
+
+export function readStoredJson(key, fallback) {
+  const text = readStoredValue(key);
+  if (text === null) return fallback;
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === 'object' && Array.isArray(value) === Array.isArray(fallback)) return value;
+  } catch (_) { /* 只记录键名，避免日志带出配置内容。 */ }
+  console.warn('本地设置格式错误，使用默认值：', key);
+  return fallback;
+}
+
+const skillKey = readStoredValue('naibaChatSkillIds') === null ? 'lanSkillIds' : 'naibaChatSkillIds';
+export const storedSkillIds = readStoredJson(skillKey, []).filter(id => typeof id === 'string');
+export const storedSkillMode = readStoredValue('naibaChatSkillMode');
+export const legacyAutoSkills = readStoredValue('naibaChatAutoSkills') ?? readStoredValue('lanAutoSkills');
 export const initialSkillMode = ['auto', 'pinned', 'exclusive'].includes(storedSkillMode)
   ? storedSkillMode
   : (legacyAutoSkills === 'false' && storedSkillIds.length ? 'pinned' : 'auto');
 
 export const state = {
-  token: urlToken || localStorage.getItem('naibaChatToken') || localStorage.getItem('lanSkillToken') || '',
+  token: urlToken || readStoredValue('naibaChatToken') || readStoredValue('lanSkillToken') || '',
   bootstrap: null,
   memberConversationId: window.frameElement?.dataset?.memberConversation || '',
   // 顶层应用视图：任务总管是独立只读入口，不混入旧 Chat/Job 任务状态。
@@ -418,7 +437,7 @@ function resolveMsgFontFamily(appearance) {
 
 function readStoredAppearance() {
   try {
-    const raw = JSON.parse(localStorage.getItem(APPEARANCE_KEY) || '{}');
+    const raw = readStoredJson(APPEARANCE_KEY, {});
     return {
       theme: THEMES.has(raw.theme) ? raw.theme : 'system',
       skin: SKINS.has(raw.skin) ? raw.skin : 'violet',
@@ -776,7 +795,7 @@ const chatBackgroundGeometry = { imageAspect: 0, boxAspect: 0 };
 
 function readStoredChatBackground() {
   try {
-    const raw = JSON.parse(localStorage.getItem(CHAT_BACKGROUND_KEY) || '{}');
+    const raw = readStoredJson(CHAT_BACKGROUND_KEY, {});
     return {
       image: typeof raw.image === 'string' ? raw.image : '',
       opacity: clampChatBackgroundOpacity(raw.opacity),
@@ -1254,7 +1273,10 @@ export async function api(path, options = {}) {
     throw error;
   }
   setServerStatus(true);
-  const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().catch(error => {
+    if (response.ok && path === '/api/bootstrap') throw error;
+    return {};
+  });
   if (!response.ok) {
     const error = new Error(payload.error || `HTTP ${response.status}`);
     error.status = response.status;

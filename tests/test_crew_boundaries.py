@@ -54,6 +54,109 @@ class BoundaryTests(unittest.TestCase):
     def test_ready_group(self):
         self.ready_work(False)
 
+    def test_progress_between_reads(self):
+        self.progress_between_reads(False)
+
+    def test_direct_progress_history(self):
+        self.progress_between_reads(True)
+
+    def progress_between_reads(self, direct):
+        crew = self.create_team()
+        cid = self.bind(crew)
+        workspace = self.app.config.resolve_workspace_dir()
+        workspace.mkdir(parents=True, exist_ok=True)
+        replies = []
+        for name in ('first', 'second'):
+            path = workspace / (name + '.txt')
+            path.write_text('result-' + name + '-719', encoding='utf8')
+            replies.append(json.dumps(dict(type='tool', tool='read_file', arguments={'path': str(path)})))
+        self.script['director'] = replies + ['finished']
+        entered, release, captured = (threading.Event() for _ in range(3))
+        complete = self.app.models.complete
+        spec = self.app.tool_registry.get('read_file')
+        execute = spec.execute
+        reads, wire = [], []
+
+        def record(args, active, context):
+            reads.append(Path(args['path']).stem)
+            return execute(args, active, context)
+
+        def model(profile, messages, options, *args, **kwargs):
+            if options.get('crew_decision'):
+                wire.extend(messages)
+                captured.set()
+                return json.dumps(dict(action='progress', reply='report'))
+            if reads == ['first']:
+                entered.set()
+                self.assertTrue(release.wait(12))
+            return complete(profile, messages, options, *args, **kwargs)
+
+        with patch.object(spec, 'execute', record), patch.object(self.app.models, 'complete', model):
+            try:
+                self.api(f'/{crew}/messages', dict(request_id='read-both', content='Read first then second', recipient_ids=['director']))
+                self.assertTrue(entered.wait(5))
+                if direct:
+                    self.app.runs.submit_chat(dict(conversation_id=cid, request_id='ask', message='progress?',
+                                                   member_receipt_only=True))
+                else:
+                    self.api(f'/{crew}/messages', dict(request_id='ask', content='progress?', recipient_ids=['director']))
+                self.assertTrue(captured.wait(5))
+                self.assertEqual(reads, ['first'])
+            finally:
+                release.set()
+            self.fixture.wait_for_reply(self, crew, 'finished')
+        self.assertEqual(reads, ['first', 'second'])
+        if direct:
+            self.app.runs.submit_chat(dict(conversation_id=cid, request_id='ask', message='progress?',
+                                           member_receipt_only=True))
+            with self.app.storage._connect() as db:
+                history = db.execute("""SELECT role,content FROM messages WHERE conversation_id=?
+                    AND content IN ('progress?', 'report') ORDER BY rowid""", (cid,)).fetchall()
+            self.assertEqual([tuple(row) for row in history], [('user', 'progress?'), ('assistant', 'report')])
+        payload = json.dumps(wire, ensure_ascii=False)
+        self.assertIn('result-first-719', payload)
+        self.assertNotIn('result-second-719', payload)
+
+    def test_progress_wire_records(self):
+        from naiba.crew.decisions import CREW_DECISION
+        crew = self.create_team()
+        entered, release, captured = (threading.Event() for _ in range(3))
+        complete = self.app.models.complete
+        self.script.update(director=['delivered-582', json.dumps(dict(action='progress', reply='report')), 'finished'])
+
+        def block(profile, messages, options, *args, **kwargs):
+            if options.get(CREW_DECISION):
+                result = complete(profile, messages, options, *args, **kwargs)
+                captured.set()
+                return result
+            if 'draft-active-719' in str(messages):
+                entered.set()
+                self.assertTrue(release.wait(12))
+            return complete(profile, messages, options, *args, **kwargs)
+
+        def send(key):
+            self.api(f'/{crew}/messages', dict(request_id=key, content=key, recipient_ids=['director']))
+
+        with patch.object(self.app.models, 'complete', block):
+            send('first-draft')
+            self.fixture.wait_for_reply(self, crew, 'delivered-582')
+            try:
+                send('draft-active-719')
+                self.assertTrue(entered.wait(5))
+                send('progress-query')
+                self.assertTrue(captured.wait(5))
+                self.assertEqual(len(self.requests), 2)
+                payload = json.dumps(self.requests[1][1]['messages'], ensure_ascii=False)
+                self.assertIn('progress-query', payload)
+            finally:
+                release.set()
+            self.fixture.wait_for_reply(self, crew, 'finished')
+            self.assertIn('draft-active-719', payload)
+            self.assertIn('delivered-582', payload)
+
+    def test_summary_usage_totals(self):
+        self.exercise('menu', 'direct', False, 'summary', check_usage=True)
+
     def test_ready_direct(self):
         self.ready_work(True)
 
@@ -100,7 +203,7 @@ class BoundaryTests(unittest.TestCase):
     def test_resume_direct(self):
         self.exercise('direct','menu',False,'pause',resume=True)
 
-    def exercise(self, origin, route, together, decision, resume=False):
+    def exercise(self, origin, route, together, decision, resume=False, check_usage=False):
         crew = self.create_team()
         cid = self.bind(crew)
         if origin == 'ordinary':
@@ -135,11 +238,15 @@ class BoundaryTests(unittest.TestCase):
 
         def model(profile, messages, options, *args, **kwargs):
             if options.get('crew_summary'):
+                if check_usage:
+                    self.app.models.last_usage = {'input_tokens': 17, 'output_tokens': 5}
                 summaries.append(json.dumps(messages, ensure_ascii=False))
                 summarized.set()
                 return '已总结第一份'
             if options.get('crew_decision'):
                 self.assertEqual(options['tools'], [])
+                if check_usage:
+                    self.app.models.last_usage = {'input_tokens': 11, 'output_tokens': 3}
                 deciding.set()
                 self.assertTrue(decide.wait(10))
                 return json.dumps({'action': 'resume' if '继续第二份' in messages[-1]['content'] else decision, 'reply': 'decision reply'})
@@ -193,6 +300,19 @@ class BoundaryTests(unittest.TestCase):
                 self.assertTrue(second.wait(4))
                 self.assertEqual(calls,['1','2'])
                 self.assertIn('MARKER_1',json.dumps(self.requests[1][1]['messages']))
+
+        if check_usage:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                usage = self.app.crews.runtime.ledger.summary(crew)['usage']
+                if usage['calls'] >= 3 and usage['input_tokens'] is not None:
+                    break
+                time.sleep(.02)
+            self.assertEqual(usage['calls'], 3)
+            self.assertEqual(usage['judge_calls'], 1)
+            self.assertEqual(usage['summary_calls'], 1)
+            self.assertEqual(usage['input_tokens'], 31 + 11 + 17)
+            self.assertEqual(usage['output_tokens'], 9 + 3 + 5)
 
 
 for case in product(('menu', 'direct'), ('typed', 'menu', 'direct'), (True, False), ('pause', 'progress', 'summary')):

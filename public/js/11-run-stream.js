@@ -653,7 +653,12 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
         state.pendingFiles = state.pendingFiles.filter(file => !sent.has(file));
         renderPendingFiles(); resizeTextarea(); renderInputMirror(); notifyComposerChanged(input);
         renderMemberQueue(receipt.member_queue || []);
-        toast(receipt.member_queue_id ? '已收到，当前步结束后优先处理' : '成员已开始回复');
+        if (receipt.status === 'pending') {
+          toast('正在判断');
+          void refreshMemberDecision(selectionConversation, selectionOpenGeneration, receipt.member_queue_id);
+        } else {
+          toast(receipt.member_queue_id ? '已收到，当前步结束后优先处理' : '成员已开始回复');
+        }
       } catch (error) { toast(error.message); }
       finally { memberSending = false; }
       return;
@@ -948,3 +953,24 @@ export const SKILL_INSTALL_PRESET =
   + '7. 若用户给的来源不是有效的 Skill（无合法 SKILL.md 或不是上述类型），不要强行安装，向用户说明并请其提供正确的来源。\n\n'
   + SKILL_SCRIPT_RULES;
 
+
+async function refreshMemberDecision(conversationId, generation, decisionId) {
+  const current = () => isConversationOpenCurrent(generation, conversationId);
+  const prefix = `decision:${decisionId}:`;
+  for (let attempt = 0; attempt < 48 && current(); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, attempt < 4 ? 500 : 2000));
+    if (!current()) return;
+    try {
+      const payload = await api(`/api/conversations/${encodeURIComponent(conversationId)}`);
+      if (!current()) return;
+      const messages = payload.conversation?.messages || payload.messages || [];
+      if (messages.some(m => m.role === 'assistant' && m.metadata?.crew_decision_key?.startsWith(prefix))) {
+        await openConversation(conversationId, {expectedGeneration:generation});
+        return;
+      }
+    } catch (error) {
+      if (current()) console.warn('成员答复刷新失败', error);
+      return;
+    }
+  }
+}

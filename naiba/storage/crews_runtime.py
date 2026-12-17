@@ -611,6 +611,12 @@ class DispatchLedger:
             return value if type(value) is int and value > 0 else None  # adapter uses 0 for unknown
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            # A yielded member run may have saved its usage before returning control to the crew.
+            if not usage:
+                saved = db.execute("""SELECT json_extract(payload,'$.usage') FROM run_events
+                    WHERE run_id=? AND event_type='usage' ORDER BY sequence DESC LIMIT 1""", (rid,)).fetchone()
+                if saved and saved[0]:
+                    usage = json.loads(saved[0]) or {}
             db.execute('UPDATE crew_model_calls SET input_tokens=?,output_tokens=? WHERE run_id=?',
                        (tokens('input_tokens'),tokens('output_tokens'),rid))
             db.execute('''UPDATE crew_call_snapshots SET status=?,output=?,error=? WHERE run_id=? AND status='running' ''',
@@ -673,11 +679,18 @@ class DispatchLedger:
                                 (crew_id,)).fetchone()[0]
             last = db.execute('''SELECT r.status FROM crew_root_status r JOIN crew_messages m ON m.id=r.root_id
                 WHERE r.crew_id=? ORDER BY m.seq DESC LIMIT 1''', (crew_id,)).fetchone()
-            usage = db.execute('''SELECT count(*) AS calls,
+            usage = db.execute("""WITH calls_by_kind AS (
+                SELECT 'execution' AS kind,c.input_tokens,c.output_tokens FROM crew_model_calls c
+                WHERE c.sent=1 AND c.root_id IN (SELECT root_id FROM crew_root_status WHERE crew_id=?)
+                UNION ALL
+                SELECT json_extract(j.value,'$.kind'),json_extract(j.value,'$.input_tokens'),
+                       json_extract(j.value,'$.output_tokens')
+                FROM crew_decisions d,json_each(d.body,'$.usage_calls') j WHERE d.crew_id=?)
+                SELECT count(*) AS calls, count(CASE WHEN kind='judge' THEN 1 END) AS judge_calls,
+                count(CASE WHEN kind='summary' THEN 1 END) AS summary_calls,
                 CASE WHEN count(input_tokens)=count(*) THEN sum(input_tokens) END AS input_tokens,
                 CASE WHEN count(output_tokens)=count(*) THEN sum(output_tokens) END AS output_tokens
-                FROM crew_model_calls c WHERE c.sent=1 AND c.root_id IN
-                (SELECT root_id FROM crew_root_status WHERE crew_id=?)''', (crew_id,)).fetchone()
+                FROM calls_by_kind""", (crew_id, crew_id)).fetchone()
             paused_row = db.execute('SELECT paused FROM crew_pauses WHERE crew_id=?',(crew_id,)).fetchone()
             paused = bool(paused_row and paused_row[0])
             can_stop = bool(active or queued or db.execute("""SELECT 1 FROM crew_decisions

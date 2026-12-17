@@ -3036,7 +3036,7 @@ class ChatStorage:
         role: str,
         content: str,
         metadata: dict[str, Any] | None = None,
-        *, crew_public_reply=None,
+        *, crew_public_reply=None, connection=None,
     ) -> dict[str, Any]:
         now = int(time.time() * 1000)
         message_id = uuid.uuid4().hex
@@ -3045,7 +3045,8 @@ class ChatStorage:
         # 调用方接口不变——返回值里照旧带完整 `metadata["trace"]`。
         trace_hash = _split_trace_payload(payload)
         metadata_json = json.dumps(payload, ensure_ascii=False)
-        with self._connect() as db:
+        from contextlib import nullcontext
+        with (self._connect() if connection is None else nullcontext(connection)) as db:
             if trace_hash:
                 db.execute(
                     "INSERT OR IGNORE INTO message_traces(trace_hash, data) VALUES (?, ?)",

@@ -1136,7 +1136,11 @@ function mixedState(runtime) {
 function usageMarkup(usage) {
   const compact = value => value >= 10000 ? `${Math.round(value / 1000)}k` : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
   const cells = [];
-  if (usage.calls > 0) cells.push(`<div><b>${usage.calls}</b><small>调用次数</small></div>`);
+  if (usage.calls > 0) {
+    const judge = Number(usage.judge_calls) || 0, summary = Number(usage.summary_calls) || 0;
+    const breakdown = judge || summary ? `（执行 ${usage.calls - judge - summary}、判断 ${judge}、总结 ${summary}）` : '';
+    cells.push(`<div><b>${usage.calls}</b><small>调用次数${breakdown}</small></div>`);
+  }
   if (Number.isFinite(usage.input_tokens)) cells.push(`<div><b>${compact(usage.input_tokens)}</b><small>输入 token</small></div>`);
   if (Number.isFinite(usage.output_tokens)) cells.push(`<div><b>${compact(usage.output_tokens)}</b><small>输出 token</small></div>`);
   return cells.length ? `<div class="crew-usage">${cells.join('')}</div>` : '<small>暂无调用记录</small>';

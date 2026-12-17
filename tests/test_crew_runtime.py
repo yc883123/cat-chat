@@ -297,7 +297,7 @@ class RuntimeTests(unittest.TestCase):
                                            read_skill_content=lambda _:'skill-only-for-c')
         cid = self.create()
         root = self.send(cid)['message']
-        self.assertEqual(self.done(cid)['usage'],{'calls':5,'input_tokens':35,'output_tokens':10})
+        self.assertEqual(self.done(cid)['usage'],{'calls':5,'input_tokens':35,'output_tokens':10, 'judge_calls': 0, 'summary_calls': 0})
         rows = self.store.messages(cid)['messages'][1:]
         self.assertEqual([m['metadata'].get('action') for m in rows], ['assign','deliver','return','deliver','accept',None])
         self.assertEqual(rows[-1]['source_message_id'],rows[-3]['id'])

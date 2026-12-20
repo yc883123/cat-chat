@@ -157,6 +157,7 @@ class GoalStoreExtensionsTests(unittest.TestCase):
             db.execute("CREATE TABLE conversations(id TEXT PRIMARY KEY)")
             migrate_goals(db)
             migrate_goal_extensions(db)
+            storage_module.MIGRATIONS[49](db)
         self.create()
 
     def create(self, goal_id="goal", **extra):
@@ -193,6 +194,20 @@ class GoalStoreExtensionsTests(unittest.TestCase):
         self.assertEqual(self.create("mixed-default", criteria=[{"path": "done.txt"}],
                                      manual_items=[{"label": "manual"}], stop_code="source_changed")["completion_policy"], "mixed")
         self.assertEqual(self.store.get("mixed-default")["stop_code"], "source_changed")
+
+    def test_terminal_goal_dismissal_persists_without_changing_execution_state(self):
+        row = self.store.get("goal")
+        with self.assertRaises(GoalConflict):
+            self.store.dismiss("goal")
+        self.store.transition(row, "cancelled", "cancelled")
+        before = self.store.get("goal")
+        dismissed = self.store.dismiss("goal")
+        again = self.store.dismiss("goal")
+        self.assertGreater(dismissed["dismissed_at"], 0)
+        self.assertEqual(again["dismissed_at"], dismissed["dismissed_at"])
+        for key in ("status", "version", "run_id", "generation", "checkpoint", "evidence",
+                    "model_requests", "tool_actions"):
+            self.assertEqual(dismissed[key], before[key], key)
 
     def test_reserve_enforces_database_limit_and_optional_maximum_only_tightens(self):
         self.claim()

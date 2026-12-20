@@ -648,6 +648,9 @@ class GoalMigrationTests(unittest.TestCase):
                                  "chat_goals_one_active", "chat_goals_queue", "chat_goal_budget_receipts",
                                  "chat_goals_wait_binding"})
         self.assertEqual(self._old_rows(), self.previous)
+        with closing(sqlite3.connect(self.path)) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(chat_goals)")}
+        self.assertIn("dismissed_at", columns)
         self.assertTrue(self.storage.check_integrity()["ok"])
 
     def test_v32_upgrade_creates_goal_schema_without_changing_history(self):

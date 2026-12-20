@@ -516,6 +516,7 @@ class GoalService:
             return None
         result = {key: row[key] for key in ("id", "conversation_id", "message", "status", "version", "reason",
             "generation", "run_id", "created_at", "deadline_at", "model_requests", "tool_actions", "evidence")}
+        result["dismissed_at"] = int(row.get("dismissed_at") or 0)
         result.update({
             "limits": dict(row.get("limits") or GOAL_DEFAULT_LIMITS),
             "execution_policy": str(row.get("execution_policy") or "bounded"),
@@ -531,6 +532,9 @@ class GoalService:
                         for item in (row.get("sources") or []) if isinstance(item, dict)],
         })
         return result
+
+    def dismiss(self, goal_id: str) -> dict[str, Any]:
+        return self.public(self.store.dismiss(goal_id))
 
     def rounds(self, goal_id: str, page_size: int = 20, cursor: str = "") -> dict[str, Any]:
         return self.store.rounds(goal_id, page_size, cursor)

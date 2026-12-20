@@ -240,6 +240,20 @@ class GoalStore:
     def __init__(self, storage: Any):
         self.storage = storage
 
+    def dismiss(self, goal_id: str) -> dict[str, Any]:
+        """Hide a terminal goal on every client without changing execution state."""
+        with self.storage._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM chat_goals WHERE id=?", (goal_id,)).fetchone()
+            if row is None:
+                raise LookupError("目标不存在")
+            if row["status"] not in GOAL_TERMINAL:
+                raise GoalConflict("目标尚未结束，不能关闭显示")
+            if not int(row["dismissed_at"] or 0):
+                db.execute("UPDATE chat_goals SET dismissed_at=? WHERE id=? AND status IN ('completed','cancelled')",
+                           (goal_now(), goal_id))
+            return self._decode(db.execute("SELECT * FROM chat_goals WHERE id=?", (goal_id,)).fetchone())
+
     def get(self, goal_id: str) -> dict[str, Any] | None:
         with self.storage._connect() as db:
             return self._decode(db.execute("SELECT * FROM chat_goals WHERE id=?", (goal_id,)).fetchone())
@@ -275,6 +289,7 @@ class GoalStore:
             result.setdefault(key, [])
         result.setdefault("stop_code", "")
         result.setdefault("wait_binding", {})
+        result.setdefault("dismissed_at", 0)
         result.setdefault("execution_policy", "bounded")
         return result
 

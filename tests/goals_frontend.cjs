@@ -524,10 +524,47 @@ test('continuous goal hides extend form and denominators; terminal goal supports
   assert(html.includes('关闭显示'));
   assert.equal(h.context.goalStatusInfo('A').spinning, false);
   const postsBefore = h.calls.filter(c => c.method === 'POST').length;
+  h.postQueue.push({ goal: goal('A', 'cancelled', 4, { execution_policy: 'continuous', deadline_at: 0, dismissed_at: 1795200001000 }) });
   assert.equal(await h.context.changeGoal('dismiss'), true);
-  assert.equal(h.calls.filter(c => c.method === 'POST').length, postsBefore);
+  assert.equal(h.calls.filter(c => c.method === 'POST').length, postsBefore + 1);
+  assert.equal(h.calls.at(-1).url, '/api/goals/goal-A/dismiss');
   assert.equal(h.elements['#goalCard'].hidden, true);
   assert.equal(h.context.goalStatusInfo('A').visible, false);
+});
+
+test('status read failure never presents the cached GOAL as confirmed complete', async () => {
+  const h = harness(); h.defaultGoal = goal('A', 'completed', 4);
+  await h.navigate('A');
+  h.getQueue.push(Object.assign(new Error('offline'), { status: 503 }));
+  await h.context.refreshGoal();
+  const info = h.context.goalStatusInfo('A');
+  assert.equal(info.visible, true);
+  assert.equal(info.pillText, 'GOAL 状态读取失败');
+  assert.equal(info.pillTone, 'error');
+});
+
+test('terminal GOAL dismissal is confirmed by the server and restored for another client', async () => {
+  const h = harness(); h.defaultGoal = goal('A', 'completed', 4);
+  await h.navigate('A');
+  h.postQueue.push({ goal: goal('A', 'completed', 4, { dismissed_at: 1795200001000 }) });
+  assert.equal(await h.context.changeGoal('dismiss'), true);
+  const call = h.calls.find(item => item.url === '/api/goals/goal-A/dismiss');
+  assert.equal(call.method, 'POST');
+  assert.equal(h.context.goalStatusInfo('A').visible, false);
+
+  const otherClient = harness();
+  otherClient.defaultGoal = goal('A', 'completed', 4, { dismissed_at: 1795200001000 });
+  await otherClient.navigate('A');
+  assert.equal(otherClient.context.goalStatusInfo('A').visible, false);
+});
+
+test('terminal GOAL dismissal failure leaves status visible for retry', async () => {
+  const h = harness(); h.defaultGoal = goal('A', 'completed', 4);
+  await h.navigate('A');
+  h.postQueue.push(Object.assign(new Error('offline'), { status: 503 }));
+  assert.equal(await h.context.changeGoal('dismiss'), false);
+  assert.equal(h.context.goalStatusInfo('A').visible, true);
+  assert(h.notices.some(text => text.includes('关闭目标显示失败')));
 });
 
 test('blocked goal allows resume and configuration drift offers rebaseline resume', async () => {

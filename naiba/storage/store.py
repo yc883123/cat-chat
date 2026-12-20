@@ -47,7 +47,7 @@ _METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # 当前数据库 schema 版本（user_version）。每次新增迁移 +1。
-CURRENT_SCHEMA_VERSION = 48
+CURRENT_SCHEMA_VERSION = 49
 
 # 自该版本起存在"数据改写型"迁移（v14 起），执行前自动备份整库。
 FIRST_DATA_WRITING_MIGRATION = 14
@@ -1140,6 +1140,13 @@ def _migrate_to_v36(db: sqlite3.Connection) -> None:
     migrate_goal_continuous(db)
 
 
+def _migrate_to_v49(db: sqlite3.Connection) -> None:
+    """v49: persist dismissal of terminal GOAL status across clients."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(chat_goals)")}
+    if "dismissed_at" not in columns:
+        db.execute("ALTER TABLE chat_goals ADD COLUMN dismissed_at INTEGER NOT NULL DEFAULT 0")
+
+
 # 目标版本 -> 迁移函数。新增版本时在此追加并提升 CURRENT_SCHEMA_VERSION。
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_to_v1,
@@ -1190,6 +1197,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     46: migrate_decisions,
     47: migrate_presets,
     48: migrate_projection_versions,
+    49: _migrate_to_v49,
 }
 
 

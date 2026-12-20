@@ -52,7 +52,8 @@ function persistDismissedGoals() {
   } catch (_) {}
 }
 const isTerminalGoal = (goal) => Boolean(goal && ['cancelled', 'completed'].includes(goal.status));
-const isDismissedGoal = (goal) => Boolean(isTerminalGoal(goal) && goal?.id && dismissedGoalIds.has(String(goal.id)));
+const isDismissedGoal = (goal) => Boolean(isTerminalGoal(goal) && goal?.id
+  && (Number(goal.dismissed_at) > 0 || dismissedGoalIds.has(String(goal.id))));
 function actionsForGoal(goal) {
   if (!goal) return [];
   const base = ACTIONS[goal.status] || [];
@@ -185,14 +186,29 @@ export async function submitGoalInput(payload) {
   return accepted;
 }
 
-export function dismissGoal(goalId = currentGoal()?.id) {
+export async function dismissGoal(goalId = currentGoal()?.id) {
+  const id = conversationId();
   const gid = String(goalId || '');
   const goal = currentGoal();
-  if (!gid || (goal && String(goal.id) === gid && !isTerminalGoal(goal))) return false;
-  dismissedGoalIds.add(gid);
-  persistDismissedGoals();
-  paint();
-  return true;
+  if (!gid || !goal || String(goal.id) !== gid || !isTerminalGoal(goal) || writes.has(id)) return false;
+  beginGoalWrite(id);
+  try {
+    const result = await api(`/api/goals/${encodeURIComponent(gid)}/dismiss`, {
+      method: 'POST', body: {}, signal: AbortSignal.timeout(20000),
+    });
+    if (!isCurrentView(id)) return false;
+    if (!result.goal || !storeGoal(id, result.goal) || !result.goal.dismissed_at) {
+      throw new Error('服务端未确认关闭状态');
+    }
+    dismissedGoalIds.add(gid);
+    persistDismissedGoals();
+    return true;
+  } catch (error) {
+    if (isCurrentView(id)) toast(`关闭目标显示失败：${error.message}`);
+    return false;
+  } finally {
+    finishGoalWrite(id);
+  }
 }
 
 export function goalStatusInfo(id = conversationId()) {
@@ -204,15 +220,13 @@ export function goalStatusInfo(id = conversationId()) {
   let pillTone = 'neutral';
   let pillText = '';
   let spinning = false;
-  if (error && (!goal || dismissed)) {
-    pillText = 'GOAL 状态异常';
+  if (error) {
+    pillText = 'GOAL 状态读取失败';
     pillTone = 'error';
   } else if (goal && !dismissed) {
     const label = STATUS[goal.status] || '状态未知';
     pillText = `GOAL ${label}`;
-    if (error) {
-      pillTone = 'error';
-    } else if (goal.status === 'running' || goal.status === 'queued') {
+    if (goal.status === 'running' || goal.status === 'queued') {
       pillTone = 'running';
       spinning = true;
     } else if (goal.status === 'waiting_tool' || goal.status === 'pausing' || goal.status === 'cancelling') {
@@ -458,6 +472,9 @@ function storeGoal(id, goal) {
       || !Number.isSafeInteger(goal.version)) return false;
   const previous = snapshots.get(id);
   if (previous?.id === goal.id && goal.version < previous.version) return false;
+  if (previous?.id === goal.id && Number(previous.dismissed_at) > 0 && !Number(goal.dismissed_at)) {
+    goal = { ...goal, dismissed_at: previous.dismissed_at };
+  }
   snapshots.set(id, goal);
   return true;
 }

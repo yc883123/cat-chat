@@ -4552,7 +4552,8 @@
       </div>
       <p class="model-picker-subtitle" id="modelOverrideSubtitle">只对当前模型生效；留空或选「跟随供应商默认」则沿用供应商默认设置。</p>
       <div class="model-override-body">
-        <label class="model-override-field">模型名称
+        <label class="model-override-field">模型 ID
+          <strong id="modelOverrideDisplayName" hidden></strong>
           <input id="modelOverrideModel" type="text" list="modelOverrideModelList" placeholder="选择或输入模型 ID，例如 deepseek-v4.1-flash" autocomplete="off" spellcheck="false" required>
           <datalist id="modelOverrideModelList"></datalist>
           <small class="hint" id="modelOverrideProviderHint"></small>

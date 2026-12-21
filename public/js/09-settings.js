@@ -6124,6 +6124,14 @@ function collectModelOverrideFormValue() {
   return { modelName, override };
 }
 
+function updateModelOverrideDisplayName(modelName) {
+  const display = $('#modelOverrideDisplayName');
+  if (!display) return;
+  const label = modelOverrideSession?.modelLabels?.get(String(modelName || '').trim()) || '';
+  display.textContent = label;
+  display.hidden = !label || label === modelName;
+}
+
 function populateModelOverrideDatalist(candidates = []) {
   const list = $('#modelOverrideModelList');
   if (!list) return;
@@ -6140,6 +6148,7 @@ function openModelOverrideDialog({
   provider = null,
   modelName = '',
   candidates = [],
+  modelLabels = new Map(),
   existingOverrides = {},
   lockModelName = false,
 } = {}) {
@@ -6151,12 +6160,14 @@ function openModelOverrideDialog({
     mode,
     provider,
     originalModelName: cleanModel,
+    modelLabels,
     existingOverrides: cloneModelOverrides(existingOverrides),
     lockModelName,
   };
   populateModelOverrideDatalist([...candidates, ...Object.keys(existingOverrides || {}), cleanModel]);
   const modelInput = $('#modelOverrideModel');
   modelInput.value = cleanModel;
+  updateModelOverrideDisplayName(cleanModel);
   modelInput.readOnly = Boolean(lockModelName);
   const providerName = String(provider?.name || $('#providerName')?.value || '当前供应商').trim();
   const hint = $('#modelOverrideProviderHint');
@@ -6184,6 +6195,7 @@ export function openProviderModelOverrideEditor(modelName = '') {
     provider: { name: $('#providerName')?.value?.trim() || '当前供应商' },
     modelName: initialModel,
     candidates: [currentSelected, ...catalogIds],
+    modelLabels: new Map(modelSelectCatalog(select).map((item) => [item.id, item.label])),
     existingOverrides: providerModelOverridesDraft,
     lockModelName: Boolean(modelName),
   });
@@ -6204,6 +6216,7 @@ export function openComposerModelOverrideEditor(modelKey, modelName) {
     provider,
     modelName,
     candidates,
+    modelLabels: new Map((state.providerModelCatalogs[modelKey] || []).map((item) => [item.id, item.name || item.id])),
     existingOverrides: provider.model_overrides || {},
     lockModelName: true,
   });
@@ -6299,6 +6312,7 @@ export function bindModelOverrideDialog() {
     if (!modelOverrideSession) return;
     const name = String($('#modelOverrideModel')?.value || '').trim();
     const existing = modelOverrideSession.existingOverrides[name];
+    updateModelOverrideDisplayName(name);
     if (existing) fillModelOverrideFields(existing, name);
     else updateModelOverrideCapabilityHints(name);
   });

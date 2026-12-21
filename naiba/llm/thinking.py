@@ -358,18 +358,56 @@ def resolve_thinking(
         deepseek=is_deepseek_profile(data),
     )
     resolved = _apply_card(base, data.get("thinking"))
-    # 扩展档位必须由具体模型覆盖显式声明，并且只用于 Codex Responses。
-    # 同名模型经其它 request_format 或未声明能力的中继仍保留旧词表。
     extra = data.get("reasoning_efforts")
-    if fmt == "codex_responses" and isinstance(extra, (list, tuple, set)):
-        efforts = dict(resolved.get("efforts") or {})
-        for key in EXPANDED_THINKING_EFFORT_KEYS:
-            if key in extra:
-                efforts[key] = key
-        resolved["efforts"] = efforts
-        if extra:
-            resolved["source"] = "model"
+    declared = set(extra) if isinstance(extra, (list, tuple, set)) else set()
+    efforts = dict(resolved.get("efforts") or {})
+    for key in EXPANDED_THINKING_EFFORT_KEYS:
+        if key not in declared:
+            if efforts.get(key) is not None:
+                efforts.pop(key, None)
+            continue
+        patch = expanded_effort_value(data, resolved, key)
+        if patch is not None:
+            efforts[key] = patch
+            if resolved.get("source") != "card":
+                resolved["source"] = "model"
+        elif efforts.get(key) is not None:
+            efforts.pop(key, None)
+    resolved["efforts"] = efforts
     return resolved
+
+
+def expanded_effort_value(profile: dict[str, Any], preset: dict[str, Any], key: str) -> Any:
+    """用户确认模型能力后，按后端支持范围生成扩展档位的值。"""
+    fmt = normalize_request_format(profile.get("request_format"))
+    if _card_declares_dialect(profile):
+        if fmt in {"gemini", "claude"}:
+            return None
+        return (preset.get("efforts") or {}).get(key)
+    if fmt == "claude":
+        rule = _claude_rule(profile.get("model"))
+        return key if rule and rule.get("mode") in {"effort", "adaptive_effort"} else None
+    if fmt == "gemini":
+        rule = _gemini_rule(profile.get("model"))
+        return key if rule and key in rule.get("levels", ()) else None
+    if fmt in {"ollama", "lm_studio"}:
+        return key
+    if fmt not in {"openai_chat", "codex_responses"}:
+        return None
+    identity = preset.get("id")
+    if identity in {"kimi_k2", "deepseek_legacy"}:
+        return None
+    if identity == "kimi_k3":
+        return "max" if key == "max" else None
+    if identity in {"deepseek", "deepseek_codex"}:
+        value = "high" if key == "xhigh" else "max"
+        return {"thinking": {"type": "enabled"}, "reasoning_effort": value} if identity == "deepseek" else value
+    return key if preset.get("format") in {THINKING_FORMAT_OPENAI, THINKING_FORMAT_RESPONSES} else None
+
+
+def supports_expanded_effort(profile: dict[str, Any], effort: Any) -> bool:
+    key = normalize_effort(effort)
+    return key in EXPANDED_THINKING_EFFORT_KEYS and (resolve_thinking(profile).get("efforts") or {}).get(key) is not None
 
 
 def conversation_reasoning_effort(settings: dict, profile: dict) -> str:
@@ -504,6 +542,7 @@ _GEMINI_LEVEL_PREFERENCE: dict[str, tuple[str, ...]] = {
     "low": ("low", "minimal", "medium", "high"),
     "medium": ("medium", "high", "low", "minimal"),
     "high": ("high", "medium", "low", "minimal"),
+    "xhigh": ("xhigh",),
 }
 
 # thinkingBudget 与 maxOutputTokens 共用同一份输出额度（官方：max_output_tokens
@@ -552,8 +591,9 @@ _GEMINI_THINKING_RULES: tuple[dict[str, Any], ...] = (
         "mode": "levels",
         "levels": ("minimal", "low", "medium", "high"),
     },
-    # 其余 Gemini 3 / 4：low/medium/high（4 系另支持 xhigh，本轮界面没有该档）。
-    {"patterns": ("gemini-3", "gemini-4"), "mode": "levels", "levels": ("low", "medium", "high")},
+    # Gemini 4 的 xhigh 仍需具体模型勾选；3 系保留原有三档。
+    {"patterns": ("gemini-4",), "mode": "levels", "levels": ("low", "medium", "high", "xhigh")},
+    {"patterns": ("gemini-3",), "mode": "levels", "levels": ("low", "medium", "high")},
 )
 
 # Claude Messages API：
@@ -658,7 +698,7 @@ def gemini_thinking_config(
         return {"thinkingBudget": budget}
     if mode == "levels":
         levels = tuple(rule.get("levels") or ())
-        for candidate in _GEMINI_LEVEL_PREFERENCE[key]:
+        for candidate in _GEMINI_LEVEL_PREFERENCE.get(key, ()):
             if candidate in levels:
                 return {"thinkingLevel": candidate}
     return {}
@@ -700,6 +740,8 @@ def claude_thinking_fields(
         if limit <= _CLAUDE_MIN_THINKING_BUDGET:
             return {}
         ratios = {"low": 0.25, "medium": 0.5, "high": 0.75}
+        if key not in ratios:
+            return {}
         budget = int(limit * ratios[key])
         budget = min(max(_CLAUDE_MIN_THINKING_BUDGET, budget), limit - 1)
         return {"thinking": {"type": "enabled", "budget_tokens": budget}}
@@ -746,6 +788,9 @@ def apply_thinking(
     data = profile if isinstance(profile, dict) else {}
     fmt = normalize_request_format(data.get("request_format"))
     merged = dict(payload)
+    key = normalize_effort(effort)
+    if key in EXPANDED_THINKING_EFFORT_KEYS and not supports_expanded_effort(data, key):
+        raise ThinkingConfigError("当前模型未声明支持该思考强度，或接口尚不支持该档位")
     if fmt in {"gemini", "claude"}:
         native = native_thinking_patch(
             data, effort, max_tokens=max_tokens, tool_continuation=tool_continuation
@@ -802,6 +847,9 @@ def lower_effort_for_profile(
         previous = THINKING_EFFORT_KEYS[index - 1]
         if previous == "off":
             return ""
+        if previous in EXPANDED_THINKING_EFFORT_KEYS and not supports_expanded_effort(data, previous):
+            index -= 1
+            continue
         previous_wire = wire(previous)
         if not previous_wire:
             return ""
@@ -830,7 +878,7 @@ def thinking_active(
     """
     data = profile if isinstance(profile, dict) else {}
     key = normalize_effort(effort)
-    if key in {"low", "medium", "high"}:
+    if key in {"low", "medium", "high"} or supports_expanded_effort(data, key):
         return True
     if key != "auto":
         return False

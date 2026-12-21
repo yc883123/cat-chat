@@ -1313,8 +1313,8 @@ class NaibaChatApp:
         if reasoning_effort is not None and str(reasoning_effort).lower() in {"xhigh", "max"}:
             try:
                 profile = apply_model_override(self.config.profile(model_key), str(model_name or ""))
-                from naiba.llm.thinking import resolve_thinking
-                supported = str(reasoning_effort).lower() in (resolve_thinking(profile).get("efforts") or {})
+                from naiba.llm.thinking import supports_expanded_effort
+                supported = supports_expanded_effort(profile, reasoning_effort)
             except (LookupError, ValueError):
                 supported = False
             if not supported:
@@ -1481,8 +1481,8 @@ class NaibaChatApp:
             try:
                 profile = self.config.profile(str(current.get("model_key") or ""))
                 profile = apply_model_override(profile, str(current.get("model_name") or ""))
-                from naiba.llm.thinking import resolve_thinking
-                supported = str(reasoning_effort).lower() in (resolve_thinking(profile).get("efforts") or {})
+                from naiba.llm.thinking import supports_expanded_effort
+                supported = supports_expanded_effort(profile, reasoning_effort)
             except (LookupError, ValueError):
                 supported = False
             if not supported:

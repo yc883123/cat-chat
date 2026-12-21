@@ -1336,7 +1336,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         stream_enabled = bool(options.get("stream", False))
         reasoning_effort = str(profile.get("reasoning_effort") or "auto").strip().lower()
         reasoning_enabled = bool(
-            options.get("reasoning_enabled", reasoning_effort in {"low", "medium", "high"})
+            options.get("reasoning_enabled", reasoning_effort in {"low", "medium", "high", "xhigh", "max"})
         )
         # 思考预设（卡片 thinking > 模型名 > request_format 默认）：思考强度的 wire 落点、
         # 该端点接受的输出上限、以及「现在这一次是否确认会思考」的判据全从这里来。
@@ -1547,6 +1547,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     payload["temperature"] = temperature
                 if max_tokens is not None:
                     payload["max_tokens"] = max_tokens
+                if reasoning_effort in {"xhigh", "max"}:
+                    payload = ModelRuntime._apply_thinking(
+                        payload, {**profile, "request_format": "openai_chat"}, reasoning_effort
+                    )
             else:
                 endpoint = ModelRuntime._local_endpoint(base_url, "/api/v1/chat")
                 system_prompt, lm_input = ModelRuntime._lm_studio_messages(messages)

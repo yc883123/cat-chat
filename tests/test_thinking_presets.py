@@ -148,7 +148,7 @@ class UndeclaredEffortTests(unittest.TestCase):
         with self.assertRaises(T.ThinkingConfigError):
             T.thinking_payload(undeclared, "xhigh")
         other_format = T.resolve_thinking({**profile, "request_format": "openai_chat"})
-        self.assertNotIn("xhigh", other_format["efforts"])
+        self.assertEqual(T.thinking_payload(other_format, "xhigh"), {"reasoning_effort": "xhigh"})
 
     def test_model_capability_query_returns_legacy_or_declared_options(self) -> None:
         from http import HTTPStatus
@@ -542,6 +542,91 @@ class NativeLoweringTests(unittest.TestCase):
             ),
             "",
         )
+
+
+class ExpandedOnlineEffortTests(unittest.TestCase):
+    def test_double_gate_and_payload(self):
+        cases = [
+            ({"request_format": "openai_chat", "model": "custom-model"}, "xhigh", {"reasoning_effort": "xhigh"}),
+            ({"request_format": "codex_responses", "model": "custom-model"}, "max", {"reasoning": {"effort": "max"}}),
+            (DEEPSEEK_CHAT, "max", {"thinking": {"type": "enabled"}, "reasoning_effort": "max"}),
+            (DEEPSEEK_CHAT, "xhigh", {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}),
+            (DEEPSEEK_CODEX, "xhigh", {"reasoning": {"effort": "high"}}),
+            (KIMI_K3, "max", {"reasoning_effort": "max"}),
+            ({"request_format": "claude", "model": "claude-opus-5-5"}, "max", {"output_config": {"effort": "max"}}),
+            ({"request_format": "gemini", "model": "gemini-4-pro"}, "xhigh", {"generationConfig": {"thinkingConfig": {"thinkingLevel": "xhigh"}}}),
+        ]
+        for profile, key, expected in cases:
+            with self.subTest(profile=profile, key=key):
+                self.assertFalse(T.supports_expanded_effort(profile, key))
+                with self.assertRaises(T.ThinkingConfigError):
+                    T.apply_thinking({}, profile, key)
+                declared = {**profile, "reasoning_efforts": [key]}
+                self.assertTrue(T.supports_expanded_effort(declared, key))
+                self.assertEqual(T.apply_thinking({}, declared, key), expected)
+                self.assertTrue(T.thinking_active(declared, key))
+
+    def test_backend_rejections(self):
+        profiles = [KIMI_K2, {**DEEPSEEK_CHAT, "model": "deepseek-chat"},
+                    {"request_format": "claude", "model": "claude-sonnet-4-5"},
+                    {"request_format": "gemini", "model": "gemini-2.5-pro"}]
+        for profile in profiles:
+            for key in ("xhigh", "max"):
+                declared = {**profile, "reasoning_efforts": [key]}
+                self.assertFalse(T.supports_expanded_effort(declared, key))
+                with self.assertRaises(T.ThinkingConfigError):
+                    T.apply_thinking({}, declared, key)
+        self.assertFalse(T.supports_expanded_effort({"request_format": "gemini", "model": "gemini-4-pro", "reasoning_efforts": ["max"]}, "max"))
+
+    def test_native_lowering_skips_unselected_expansion(self):
+        profile = {"request_format": "claude", "model": "claude-opus-5-5", "reasoning_efforts": ["max"]}
+        self.assertEqual(T.lower_effort_for_profile(profile, "max"), "high")
+
+
+class ExpandedCapabilityApiTests(unittest.TestCase):
+    def test_query_matches_runtime_gate_for_each_protocol(self):
+        from naiba.app import NaibaChatApp
+        profiles = [
+            ({"request_format": "openai_chat", "model": "custom"}, ["xhigh", "max"]),
+            ({"request_format": "codex_responses", "model": "custom"}, ["xhigh", "max"]),
+            ({"request_format": "claude", "model": "claude-opus-5-5"}, ["xhigh", "max"]),
+            ({"request_format": "gemini", "model": "gemini-4-pro"}, ["xhigh"]),
+            ({"request_format": "gemini", "model": "gemini-2.5-pro"}, []),
+            ({"request_format": "openai_chat", "kind": "local", "model": "custom"}, ["xhigh", "max"]),
+        ]
+        for profile, supported in profiles:
+            for declared in ([], ["xhigh"], ["max"], ["xhigh", "max"]):
+                with self.subTest(profile=profile, declared=declared):
+                    class Config:
+                        def profile(self, key):
+                            return {**profile, "model_overrides": {profile["model"]: {"reasoning_efforts": declared}}}
+                    app = object.__new__(NaibaChatApp)
+                    app.config = Config()
+                    result, status = app.api_reasoning_efforts("online:test", profile["model"])
+                    self.assertEqual(status, 200)
+                    self.assertEqual([x for x in result["options"] if x in ("xhigh", "max")], [x for x in declared if x in supported])
+
+
+class ExpandedLocalEffortTests(unittest.TestCase):
+    def test_local_formats_require_explicit_model_declaration(self):
+        for fmt, field in (("ollama", "think"), ("lm_studio", "reasoning"),
+                           ("llama_cpp", "reasoning_effort"), ("unsloth", "reasoning_effort"),
+                           ("openai_chat", "reasoning_effort")):
+            for key in ("xhigh", "max"):
+                with self.subTest(fmt=fmt, key=key):
+                    profile = {"request_format": fmt, "kind": "local", "model": "custom-local", "model_key": "local:test"}
+                    self.assertFalse(T.supports_expanded_effort(profile, key))
+                    with self.assertRaises(T.ThinkingConfigError):
+                        T.apply_thinking({}, profile, key)
+                    profile["reasoning_efforts"] = [key]
+                    self.assertTrue(T.supports_expanded_effort(profile, key))
+                    self.assertEqual(T.apply_thinking({}, profile, key), {field: key})
+                    self.assertEqual(T.lower_effort_for_profile(profile, key), "high")
+
+    def test_local_custom_mapping_preserved(self):
+        profile = {"request_format": "ollama", "kind": "local", "reasoning_efforts": ["max"],
+                   "thinking": {"format": "ollama", "efforts": {"high": "high", "max": True}}}
+        self.assertEqual(T.apply_thinking({}, profile, "max"), {"think": True})
 
 
 if __name__ == "__main__":

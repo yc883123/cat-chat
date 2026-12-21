@@ -25,7 +25,7 @@ from typing import Any, Iterable
 import naiba.net as net_io
 from naiba.capability import CapabilityRuntime
 from naiba.config import (
-    ConfigStore, VALID_MODEL_KINDS, _infer_kind_for_request_format,
+    ConfigStore, VALID_MODEL_KINDS, _infer_kind_for_request_format, apply_model_override,
     built_in_agent_ids, built_in_agents, onebot_public, validate_skills_dir,
 )
 from naiba.core.cards import parse_sillytavern_card
@@ -1300,7 +1300,7 @@ class NaibaChatApp:
             return {"error": "web_search_enabled 必须是布尔值"}, HTTPStatus.BAD_REQUEST
         if not isinstance(deep_reasoning_enabled, bool):
             return {"error": "deep_reasoning_enabled 必须是布尔值"}, HTTPStatus.BAD_REQUEST
-        if reasoning_effort is not None and str(reasoning_effort).lower() not in {"off", "low", "medium", "high", "auto"}:
+        if reasoning_effort is not None and str(reasoning_effort).lower() not in {"off", "low", "medium", "high", "xhigh", "max", "auto"}:
             return {"error": "reasoning_effort 无效"}, HTTPStatus.BAD_REQUEST
         if workspace_dir is not None and not isinstance(workspace_dir, str):
             return {"error": "workspace_dir 必须是文本"}, HTTPStatus.BAD_REQUEST
@@ -1310,6 +1310,15 @@ class NaibaChatApp:
             return {"error": "model_name 必须是文本"}, HTTPStatus.BAD_REQUEST
         if len(model_name.strip()) > 256:
             return {"error": "模型名称不能超过 256 个字符"}, HTTPStatus.BAD_REQUEST
+        if reasoning_effort is not None and str(reasoning_effort).lower() in {"xhigh", "max"}:
+            try:
+                profile = apply_model_override(self.config.profile(model_key), str(model_name or ""))
+                from naiba.llm.thinking import resolve_thinking
+                supported = str(reasoning_effort).lower() in (resolve_thinking(profile).get("efforts") or {})
+            except (LookupError, ValueError):
+                supported = False
+            if not supported:
+                return {"error": "当前模型未声明支持该思考强度"}, HTTPStatus.BAD_REQUEST
         workspace_group = str(workspace_group or "").strip()
         try:
             if workspace_group:
@@ -1467,7 +1476,18 @@ class NaibaChatApp:
         workspace_group = body.get("workspace_group")
         if deep_reasoning_enabled is not None and not isinstance(deep_reasoning_enabled, bool):
             return {"error": "deep_reasoning_enabled 必须是布尔值"}, HTTPStatus.BAD_REQUEST
-        if reasoning_effort is not None and str(reasoning_effort).lower() not in {"off", "low", "medium", "high", "auto"}:
+        if reasoning_effort is not None and str(reasoning_effort).lower() in {"xhigh", "max"}:
+            current = self.storage.get_conversation(conversation_id, include_messages=False) or {}
+            try:
+                profile = self.config.profile(str(current.get("model_key") or ""))
+                profile = apply_model_override(profile, str(current.get("model_name") or ""))
+                from naiba.llm.thinking import resolve_thinking
+                supported = str(reasoning_effort).lower() in (resolve_thinking(profile).get("efforts") or {})
+            except (LookupError, ValueError):
+                supported = False
+            if not supported:
+                return {"error": "当前模型未声明支持该思考强度"}, HTTPStatus.BAD_REQUEST
+        if reasoning_effort is not None and str(reasoning_effort).lower() not in {"off", "low", "medium", "high", "xhigh", "max", "auto"}:
             return {"error": "reasoning_effort 无效"}, HTTPStatus.BAD_REQUEST
         if workspace_dir is not None and not isinstance(workspace_dir, str):
             return {"error": "workspace_dir 必须是文本"}, HTTPStatus.BAD_REQUEST
@@ -2237,6 +2257,41 @@ class NaibaChatApp:
         except (ValueError, TypeError) as exc:
             return {"error": str(exc)}, HTTPStatus.BAD_REQUEST
         return result, HTTPStatus.OK
+
+    def api_reasoning_efforts(self, model_key: str, model_name: str = "") -> tuple[dict[str, Any], int]:
+        """Return the selectable reasoning options resolved for one exact model profile."""
+        from naiba.llm.thinking import resolve_thinking
+
+        key = str(model_key or "").strip()
+        name = str(model_name or "").strip()
+        if not key:
+            return {"options": ["auto", "off", "low", "medium", "high"], "source": "legacy"}, HTTPStatus.OK
+        try:
+            profile = self.config.profile(key)
+            if name:
+                profile = apply_model_override(profile, name)
+            else:
+                default_name = str(profile.get("model") or "").strip()
+                if default_name:
+                    profile = apply_model_override(profile, default_name)
+                    name = default_name
+        except (LookupError, ValueError) as exc:
+            return {"error": str(exc)}, HTTPStatus.NOT_FOUND
+        preset = resolve_thinking(profile)
+        declared = preset.get("efforts") or {}
+        options = ["auto", "off"]
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            value = declared.get(effort)
+            if effort in {"low", "medium", "high"} and effort in declared:
+                options.append(effort)
+            elif effort in {"xhigh", "max"} and value is not None:
+                options.append(effort)
+        return {
+            "options": options,
+            "source": str(preset.get("source") or "none"),
+            "preset": str(preset.get("id") or "unknown"),
+            "model": str(profile.get("model") or name),
+        }, HTTPStatus.OK
 
     def api_update_provider_model_override(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """只改一张供应商卡片下单个模型的独立参数（上下文、最大输出、温度、思考等级、视觉能力）。"""

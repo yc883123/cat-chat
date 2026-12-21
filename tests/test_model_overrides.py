@@ -154,6 +154,15 @@ class ModelOverrideConfigAndResolutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cfg.set_provider_model_override("relay-1", "online", "m1", {"reasoning_effort": "ultra"})
             with self.assertRaises(ValueError):
+                cfg.set_provider_model_override("relay-1", "online", "m1", {"reasoning_efforts": ["ultra"]})
+            with self.assertRaises(ValueError):
+                cfg.set_provider_model_override("relay-1", "online", "m1", {"reasoning_effort": "xhigh"})
+            parsed = cfg.set_provider_model_override(
+                "relay-1", "online", "m1", {"reasoning_efforts": ["xhigh", "max"], "reasoning_effort": "max"}
+            )
+            self.assertEqual(parsed["override"]["reasoning_efforts"], ["xhigh", "max"])
+            self.assertEqual(parsed["override"]["reasoning_effort"], "max")
+            with self.assertRaises(ValueError):
                 cfg.set_provider_model_override("relay-1", "online", "m1", {"supports_images": "maybe"})
             with self.assertRaises(LookupError):
                 cfg.set_provider_model_override("no-such-id", "online", "m1", {"context_window": 8192})
@@ -188,11 +197,12 @@ class ModelOverrideConfigAndResolutionTests(unittest.TestCase):
             "context_window": 64000,
             "reasoning_effort": "auto",
             "supports_images_explicit": None,
-            "model_overrides": {"m1": {"context_window": 131072, "reasoning_effort": "high"}},
+            "model_overrides": {"m1": {"context_window": 131072, "reasoning_effort": "high", "reasoning_efforts": ["xhigh"]}},
         }
         out = apply_model_override(base, "m1")
         self.assertEqual(out["context_window"], 131072)
         self.assertEqual(out["reasoning_effort"], "high")
+        self.assertEqual(out["reasoning_efforts"], ["xhigh"])
         self.assertEqual(base["context_window"], 64000)
         self.assertEqual(base["reasoning_effort"], "auto")
 

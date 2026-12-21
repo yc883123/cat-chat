@@ -59,8 +59,9 @@ THINKING_FORMATS = frozenset({
     THINKING_FORMAT_NONE,
 })
 
-# 界面四档（``auto`` 不是档位：它表示「不发字段、由模型自决」）。
-THINKING_EFFORT_KEYS: tuple[str, ...] = ("off", "low", "medium", "high")
+# 界面强度档（``auto`` 不是档位：它表示「不发字段、由模型自决」）。
+THINKING_EFFORT_KEYS: tuple[str, ...] = ("off", "low", "medium", "high", "xhigh", "max")
+EXPANDED_THINKING_EFFORT_KEYS: tuple[str, ...] = ("xhigh", "max")
 
 # 所有可能出现在请求体里的思考字段名（降档时统一先剥再补）。
 THINKING_WIRE_KEYS: tuple[str, ...] = ("reasoning_effort", "reasoning", "think", "thinking")
@@ -356,7 +357,19 @@ def resolve_thinking(
         model=data.get("model"),
         deepseek=is_deepseek_profile(data),
     )
-    return _apply_card(base, data.get("thinking"))
+    resolved = _apply_card(base, data.get("thinking"))
+    # 扩展档位必须由具体模型覆盖显式声明，并且只用于 Codex Responses。
+    # 同名模型经其它 request_format 或未声明能力的中继仍保留旧词表。
+    extra = data.get("reasoning_efforts")
+    if fmt == "codex_responses" and isinstance(extra, (list, tuple, set)):
+        efforts = dict(resolved.get("efforts") or {})
+        for key in EXPANDED_THINKING_EFFORT_KEYS:
+            if key in extra:
+                efforts[key] = key
+        resolved["efforts"] = efforts
+        if extra:
+            resolved["source"] = "model"
+    return resolved
 
 
 def conversation_reasoning_effort(settings: dict, profile: dict) -> str:

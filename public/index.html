@@ -2656,33 +2656,23 @@
                 <span class="reasoning-label" id="reasoningLabel"><span class="reasoning-prefix">思考</span> <b class="reasoning-value" id="reasoningValue">自动</b></span>
                 <svg class="reasoning-pill-caret" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6"></path></svg>
               </button>
-              <div class="reasoning-menu" id="reasoningMenu" role="menu" aria-label="思考强度" hidden>
-                <div class="reasoning-menu-head">思考强度</div>
-                <button type="button" data-reasoning-effort="auto" role="menuitemradio">
-                  <span class="reasoning-opt-icon is-auto" aria-hidden="true"></span>
-                  <span class="reasoning-opt-copy"><b>跟随 API（自动）</b><small>按模型默认策略</small></span>
-                  <span class="reasoning-opt-check" aria-hidden="true">✓</span>
-                </button>
-                <button type="button" data-reasoning-effort="off" role="menuitemradio">
-                  <span class="reasoning-opt-icon is-off" aria-hidden="true"></span>
-                  <span class="reasoning-opt-copy"><b>关闭</b><small>不启用深度思考</small></span>
-                  <span class="reasoning-opt-check" aria-hidden="true">✓</span>
-                </button>
-                <button type="button" data-reasoning-effort="low" role="menuitemradio">
-                  <span class="reasoning-opt-icon is-bars is-low" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="reasoning-opt-copy"><b>低</b><small>轻量快速推理</small></span>
-                  <span class="reasoning-opt-check" aria-hidden="true">✓</span>
-                </button>
-                <button type="button" data-reasoning-effort="medium" role="menuitemradio">
-                  <span class="reasoning-opt-icon is-bars is-medium" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="reasoning-opt-copy"><b>中</b><small>速度与深度平衡</small></span>
-                  <span class="reasoning-opt-check" aria-hidden="true">✓</span>
-                </button>
-                <button type="button" data-reasoning-effort="high" role="menuitemradio">
-                  <span class="reasoning-opt-icon is-bars is-high" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="reasoning-opt-copy"><b>高</b><small>复杂问题深度思考</small></span>
-                  <span class="reasoning-opt-check" aria-hidden="true">✓</span>
-                </button>
+              <div class="reasoning-menu" id="reasoningMenu" role="group" aria-label="思考强度" hidden>
+                <div class="reasoning-menu-head"><span>思考强度</span><b id="reasoningMenuCurrent">自动</b></div>
+                <small class="reasoning-unsupported" id="reasoningUnsupported" hidden>此模型暂不支持已保存的档位</small>
+                <div class="reasoning-range-wrap" id="reasoningRangeWrap" hidden>
+                  <div class="reasoning-range-track" id="reasoningRangeTrack">
+                    <span class="reasoning-range-fill" id="reasoningRangeFill"></span>
+                    <span class="reasoning-range-dots" id="reasoningRangeDots" aria-hidden="true"></span>
+                    <span class="reasoning-range-thumb" id="reasoningRangeThumb" aria-hidden="true"></span>
+                    <input id="reasoningRange" type="range" min="0" max="2" value="0" step="1" aria-label="思考强度档位">
+                  </div>
+                  <div class="reasoning-range-labels" id="reasoningRangeLabels" role="radiogroup" aria-label="思考强度档位"></div>
+                  <small class="reasoning-range-description" id="reasoningRangeDescription"></small>
+                </div>
+                <div class="reasoning-menu-modes" id="reasoningMenuModes" role="radiogroup" aria-label="思考方式">
+                  <button type="button" data-reasoning-effort="auto" role="radio" aria-checked="false">自动</button>
+                  <button type="button" data-reasoning-effort="off" role="radio" aria-checked="false">关闭思考</button>
+                </div>
               </div>
             </div>
             <!-- 造梦机助手会话专属：对话侧直达「对话参数」配置弹窗（设计文档 §5.4；仅 agent_id=dreamer 显示）。
@@ -4589,7 +4579,14 @@
               <option value="low">低</option>
               <option value="medium">中</option>
               <option value="high">高</option>
+              <option value="xhigh">极高（xhigh）</option>
+              <option value="max">最高（max）</option>
             </select>
+            <small class="hint">扩展档位必须由当前模型与接口的已核实能力支持。</small>
+            <div class="model-override-reasoning-capabilities" role="group" aria-label="该模型支持的扩展思考强度">
+              <label><input id="modelOverrideSupportsXhigh" type="checkbox"> 极高（xhigh）</label>
+              <label><input id="modelOverrideSupportsMax" type="checkbox"> 最高（max）</label>
+            </div>
           </label>
         </div>
         <label class="model-override-field">视觉输入能力

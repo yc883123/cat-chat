@@ -3690,8 +3690,20 @@ class ConfigStore:
             effort = str(raw_effort).strip().lower()
             if effort not in {"inherit", ""}:
                 if effort not in VALID_REASONING_EFFORTS:
-                    raise ValueError("思维强度必须是 inherit / auto / off / low / medium / high 之一")
+                    raise ValueError("思维强度必须是 inherit / auto / off / low / medium / high / xhigh / max 之一")
                 cleaned["reasoning_effort"] = effort
+        raw_efforts = raw.get("reasoning_efforts")
+        if raw_efforts not in (None, ""):
+            if not isinstance(raw_efforts, list):
+                raise ValueError("reasoning_efforts 必须是档位数组")
+            extras = list(dict.fromkeys(str(item).strip().lower() for item in raw_efforts))
+            if any(item not in EXPANDED_REASONING_EFFORTS for item in extras):
+                raise ValueError("单模型扩展档位只能包含 xhigh / max")
+            if extras:
+                cleaned["reasoning_efforts"] = extras
+        effort = str(raw_effort or "").strip().lower()
+        if effort in EXPANDED_REASONING_EFFORTS and effort not in (cleaned.get("reasoning_efforts") or []):
+            raise ValueError(f"单模型思考等级为 {effort} 时，必须同时声明该模型支持 {effort}")
         if "supports_images" in raw:
             raw_img = raw.get("supports_images")
             if raw_img in (None, "", "inherit"):
@@ -4840,7 +4852,8 @@ class ConfigStore:
 
 
 
-VALID_REASONING_EFFORTS = {"auto", "off", "low", "medium", "high"}
+VALID_REASONING_EFFORTS = {"auto", "off", "low", "medium", "high", "xhigh", "max"}
+EXPANDED_REASONING_EFFORTS = {"xhigh", "max"}
 
 
 def apply_model_override(profile: dict[str, Any], model_name: str = "") -> dict[str, Any]:
@@ -4889,6 +4902,11 @@ def apply_model_override(profile: dict[str, Any], model_name: str = "") -> dict[
         effort = str(entry.get("reasoning_effort") or "").strip().lower()
         if effort in VALID_REASONING_EFFORTS:
             resolved["reasoning_effort"] = effort
+        declared_efforts = entry.get("reasoning_efforts")
+        if isinstance(declared_efforts, list):
+            resolved["reasoning_efforts"] = [
+                item for item in declared_efforts if item in EXPANDED_REASONING_EFFORTS
+            ]
         if "supports_images" in entry:
             raw_img = entry.get("supports_images")
             if isinstance(raw_img, bool):

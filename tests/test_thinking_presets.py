@@ -130,13 +130,42 @@ class UndeclaredEffortTests(unittest.TestCase):
         with self.assertRaises(T.ThinkingConfigError):
             T.resolve_thinking({**GPT, "thinking": {"max_output_ceiling": -1}})
 
-    def test_builtin_presets_declare_all_four_efforts(self) -> None:
-        """内置预设必须四档齐全，否则用户一调档就报错（内置表不允许有洞）。"""
+    def test_builtin_presets_keep_base_efforts_complete_and_expansions_explicit(self) -> None:
+        """基础预设保持旧档位完整，xhigh/max 只能由精确模型声明加入。"""
+        base = {"off", "low", "medium", "high"}
         for preset in T.THINKING_PRESETS:
-            self.assertEqual(
-                set(preset["efforts"]), set(T.THINKING_EFFORT_KEYS),
-                f"预设 {preset['id']} 的档位不全",
-            )
+            self.assertTrue(base.issubset(set(preset["efforts"])), f"预设 {preset['id']} 的基础档位不全")
+            for extra in ("xhigh", "max"):
+                if extra in preset["efforts"]:
+                    self.assertIsNone(preset["efforts"][extra], f"预设 {preset['id']} 不应默认启用 {extra}")
+
+    def test_codex_responses_expansion_requires_exact_model_declaration(self) -> None:
+        profile = {**GPT, "request_format": "codex_responses", "reasoning_efforts": ["xhigh", "max"]}
+        preset = T.resolve_thinking(profile)
+        self.assertEqual(T.thinking_payload(preset, "xhigh"), {"reasoning": {"effort": "xhigh"}})
+        self.assertEqual(T.thinking_payload(preset, "max"), {"reasoning": {"effort": "max"}})
+        undeclared = T.resolve_thinking({**GPT, "request_format": "codex_responses"})
+        with self.assertRaises(T.ThinkingConfigError):
+            T.thinking_payload(undeclared, "xhigh")
+        other_format = T.resolve_thinking({**profile, "request_format": "openai_chat"})
+        self.assertNotIn("xhigh", other_format["efforts"])
+
+    def test_model_capability_query_returns_legacy_or_declared_options(self) -> None:
+        from http import HTTPStatus
+        from naiba.app import NaibaChatApp
+
+        class Config:
+            def profile(self, key):
+                return {"model_key": key, "request_format": "codex_responses", "model": "codex-preview",
+                        "model_overrides": {"codex-preview": {"reasoning_efforts": ["xhigh", "max"]}}}
+
+        app = object.__new__(NaibaChatApp)
+        app.config = Config()
+        payload, status = app.api_reasoning_efforts("online:codex", "codex-preview")
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(payload["options"], ["auto", "off", "low", "medium", "high", "xhigh", "max"])
+        payload, status = app.api_reasoning_efforts("", "")
+        self.assertEqual(payload["options"], ["auto", "off", "low", "medium", "high"])
 
 
 class EffortMappingTests(unittest.TestCase):

@@ -11,7 +11,7 @@ import { checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComp
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
 import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, hideLocalPickers, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, restoreAgentPrompt, restoreAgentSkills, restoreAgentTools, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
-import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton } from "./12-chat-input.js";
+import { cancelCurrentRun, closeQuickMessagePanel, closeReasoningMenu, handleQuickMessagePanelClick, handleReasoningMenuKey, handlePasteImage, clipboardPasteDriver, openStarterPromptDialog, positionQuickMessagePanel, positionReasoningMenu, quickPanelState, refreshChoicePanelLock, reloadPage, restoreStarterPresets, saveStarterPrompt, sendMessage, setReasoningEffort, startSkillEdit, startSkillInstall, toggleDeepReasoning, toggleQuickMessagePanel, togglePermissionModeMenu, positionPermissionModeMenu, closePermissionModeMenu, permissionMenuState, updateDeepReasoningButton, refreshCurrentReasoningOptions } from "./12-chat-input.js";
 import { commitSkillSelection, hideSkillPopup, insertSkillRefAtCursor, moveSkillPopupSelection, popupState, positionSkillPopup, renderInputMirror, resizeTextarea, setSkillPopupSelection, skillList, syncComposerMirrorScroll, toggleComposerExpanded, updateSkillPopup } from "./13-skill-refs.js";
 import { activateFileTab, activeFileTab, applyFilePanelOpenClass, cancelFileEdit, closeFilePanel, closeSidebar, convFileRawUrl, filePanelState, filePanelUsable, fileVersionToken, loadFileTab, openFilePanel, openSidebar, removeFileTab, reopenFilePanel, restoreLeftSidebarCollapse, saveFileTab, setLeftSidebarCollapsed, sidebarDesktop, startFileEdit, updateFileTabsButton } from "./14-file-panel.js";
 import { handleFilePopupClick, handleFilePopupKey, hideFilePopup, positionFilePopup, updateFilePopup } from "./16-file-refs.js";
@@ -1897,10 +1897,32 @@ function bindConversationEvents() {
     const path = decodeURIComponent(new URL(source, location.href).searchParams.get('path') || '');
     if (path) event.dataTransfer.setData('application/x-naiba-file-path', path);
   });
+  document.addEventListener('cat-chat:model-overrides-updated', () => { void refreshCurrentReasoningOptions({ force: true }); });
+  $('#composerModelSelect')?.addEventListener('change', () => { void refreshCurrentReasoningOptions(); });
+  $('#modelSelect')?.addEventListener('change', () => { void refreshCurrentReasoningOptions(); });
   $('#deepReasoningButton').addEventListener('click', toggleDeepReasoning);
   $('#reasoningMenu')?.addEventListener('keydown', handleReasoningMenuKey);
   $('#reasoningMenu')?.addEventListener('click', async (event) => {
     const effort = event.target.closest?.('[data-reasoning-effort]')?.dataset.reasoningEffort;
+    if (effort) await setReasoningEffort(effort);
+  });
+  $('#reasoningRange')?.addEventListener('input', (event) => {
+    const options = [...$('#reasoningRangeLabels').querySelectorAll('[data-reasoning-effort]')];
+    const index = Number(event.target.value);
+    const item = options[index];
+    if (!item) return;
+    const effort = item.dataset.reasoningEffort;
+    $('#reasoningMenu')?.style.setProperty('--reasoning-progress', String(options.length > 1 ? index / (options.length - 1) : 0));
+    const current = document.querySelector('#reasoningMenuCurrent');
+    if (current) current.textContent = item.textContent;
+    const description = document.querySelector('#reasoningRangeDescription');
+    const help = { low: '轻量推理，优先响应速度', medium: '兼顾响应速度与思考深度', high: '复杂问题深度思考', xhigh: '投入更多思考处理复杂问题', max: '使用模型支持的最高思考强度' };
+    if (description) description.textContent = help[effort] || '';
+    options.forEach((button, i) => button.setAttribute('aria-checked', String(i === index)));
+  });
+  $('#reasoningRange')?.addEventListener('change', async (event) => {
+    const options = [...$('#reasoningRangeLabels').querySelectorAll('[data-reasoning-effort]')];
+    const effort = options[Number(event.target.value)]?.dataset.reasoningEffort;
     if (effort) await setReasoningEffort(effort);
   });
   // 点空白处收起强度列表（与快捷消息面板同款交互）

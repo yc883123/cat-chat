@@ -5937,6 +5937,8 @@ const MODEL_OVERRIDE_EFFORT_LABELS = {
   low: '低',
   medium: '中',
   high: '高',
+  xhigh: '极高',
+  max: '最高',
 };
 
 let providerModelOverridesDraft = {};
@@ -6064,6 +6066,9 @@ function fillModelOverrideFields(override = {}, modelName = '') {
   $('#modelOverrideMaxOutputTokens').value = mot ? String(mot) : '';
   $('#modelOverrideTemperature').value = (temp !== undefined && temp !== null && temp !== '') ? String(temp) : '';
   $('#modelOverrideReasoningEffort').value = override?.reasoning_effort || 'inherit';
+  const expandedEfforts = Array.isArray(override?.reasoning_efforts) ? override.reasoning_efforts : [];
+  $('#modelOverrideSupportsXhigh').checked = expandedEfforts.includes('xhigh');
+  $('#modelOverrideSupportsMax').checked = expandedEfforts.includes('max');
   if (override?.supports_images === true) $('#modelOverrideSupportsImages').value = 'true';
   else if (override?.supports_images === false) $('#modelOverrideSupportsImages').value = 'false';
   else if (override?.supports_images === 'auto') $('#modelOverrideSupportsImages').value = 'auto';
@@ -6102,7 +6107,16 @@ function collectModelOverrideFormValue() {
     override.temperature = temp;
   }
   const effort = String($('#modelOverrideReasoningEffort')?.value || 'inherit');
-  if (effort !== 'inherit') override.reasoning_effort = effort;
+  const expandedEfforts = [];
+  if ($('#modelOverrideSupportsXhigh')?.checked) expandedEfforts.push('xhigh');
+  if ($('#modelOverrideSupportsMax')?.checked) expandedEfforts.push('max');
+  if (expandedEfforts.length) override.reasoning_efforts = expandedEfforts;
+  if (effort !== 'inherit') {
+    if (['xhigh', 'max'].includes(effort) && !expandedEfforts.includes(effort)) {
+      throw new Error(`选择「${MODEL_OVERRIDE_EFFORT_LABELS[effort]}」前，请先声明该模型支持此档`);
+    }
+    override.reasoning_effort = effort;
+  }
   const img = String($('#modelOverrideSupportsImages')?.value || 'inherit');
   if (img === 'true') override.supports_images = true;
   else if (img === 'false') override.supports_images = false;

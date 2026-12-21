@@ -18,6 +18,10 @@ from typing import Any, Callable, Literal, NotRequired, Protocol, TypedDict, run
 
 import threading  # noqa: F401  (供 run_context 键类型引用；协议成员注解用)
 
+# Per-model capability declarations and the read-only reasoning menu response.
+REASONING_EFFORTS_FIELD = "reasoning_efforts"
+REASONING_CAPABILITY_FIELDS = frozenset({"options", "source", "preset", "model"})
+
 # Crew sessions retain full messages independently of finite SuperAgent threads.
 CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False, "cross_group": False}
 # collaboration_presets stores only id/name, ordered CREW_MEMBER_FIELDS and rules.

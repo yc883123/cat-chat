@@ -380,7 +380,76 @@ export const REASONING_LABELS = {
   low: '低',
   medium: '中',
   high: '高',
+  xhigh: '极高',
+  max: '最高',
 };
+
+const REASONING_DESCRIPTIONS = {
+  low: '轻量推理，优先响应速度',
+  medium: '兼顾响应速度与思考深度',
+  high: '复杂问题深度思考',
+  xhigh: '投入更多思考处理复杂问题',
+  max: '使用模型支持的最高思考强度',
+};
+let reasoningOptions = ['auto', 'off', 'low', 'medium', 'high'];
+let reasoningOptionsKey = '';
+let reasoningOptionsGeneration = 0;
+let reasoningOptionsFailedKey = '';
+
+function renderReasoningMenu() {
+  const menu = $('#reasoningMenu');
+  const labels = $('#reasoningRangeLabels');
+  const dots = $('#reasoningRangeDots');
+  const rangeWrap = $('#reasoningRangeWrap');
+  if (!menu || !labels || !dots || !rangeWrap) return;
+  const efforts = reasoningOptions.filter((effort) => ['low', 'medium', 'high', 'xhigh', 'max'].includes(effort));
+  rangeWrap.hidden = !efforts.length;
+  labels.replaceChildren(...efforts.map((effort, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.reasoningEffort = effort;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(state.reasoningEffort === effort));
+    button.textContent = REASONING_LABELS[effort];
+    button.setAttribute('aria-label', `思考强度：${REASONING_LABELS[effort]}`);
+    button.dataset.reasoningIndex = String(index);
+    return button;
+  }));
+  dots.replaceChildren(...efforts.map(() => {
+    const dot = document.createElement('span');
+    dot.className = 'reasoning-range-dot';
+    return dot;
+  }));
+  const range = $('#reasoningRange');
+  if (range) range.max = String(Math.max(0, efforts.length - 1));
+  updateDeepReasoningButton();
+}
+
+async function refreshReasoningOptions(provider, modelName, { force = false } = {}) {
+  const modelKey = String(provider?.model_key || '');
+  const model = String(modelName || '');
+  const key = `${modelKey}\u0000${model}`;
+  if (!force && (!modelKey || (key === reasoningOptionsKey && reasoningOptionsFailedKey !== key))) return;
+  const generation = ++reasoningOptionsGeneration;
+  reasoningOptionsKey = key;
+  reasoningOptionsFailedKey = '';
+  reasoningOptions = ['auto', 'off', 'low', 'medium', 'high'];
+  renderReasoningMenu();
+  try {
+    const result = await api(`/api/reasoning-efforts?model_key=${encodeURIComponent(modelKey)}&model_name=${encodeURIComponent(model)}`);
+    if (generation !== reasoningOptionsGeneration || key !== reasoningOptionsKey
+      || selectedProvider()?.model_key !== modelKey
+      || ($('#composerModelSelect')?.value || '') !== model) return;
+    reasoningOptions = Array.isArray(result.options) ? result.options : ['auto', 'off', 'low', 'medium', 'high'];
+    reasoningOptionsFailedKey = '';
+    renderReasoningMenu();
+  } catch (_error) {
+    if (generation !== reasoningOptionsGeneration) return;
+    reasoningOptionsFailedKey = key;
+    reasoningOptions = ['auto', 'off', 'low', 'medium', 'high'];
+    renderReasoningMenu();
+  }
+}
 
 export function updateDeepReasoningButton() {
   const btn = $('#deepReasoningButton');
@@ -408,12 +477,36 @@ export function updateDeepReasoningButton() {
   } else if (labelEl) {
     labelEl.textContent = `思考 ${shownLabel}`;
   }
-  // 菜单高亮当前等级（点开就能看到"现在用的是哪一档"）
-  document.querySelectorAll('#reasoningMenu [data-reasoning-effort]').forEach((item) => {
-    const isCurrent = item.dataset.reasoningEffort === effort;
-    item.classList.toggle('is-active', isCurrent);
-    item.setAttribute('aria-checked', String(isCurrent));
-  });
+  const menu = $('#reasoningMenu');
+  if (menu) {
+    const rangeEfforts = reasoningOptions.filter((key) => ['low', 'medium', 'high', 'xhigh', 'max'].includes(key));
+    const current = $('#reasoningMenuCurrent');
+    if (current) current.textContent = REASONING_LABELS[effort] || REASONING_LABELS.auto;
+    const unsupported = $('#reasoningUnsupported');
+    if (unsupported) unsupported.hidden = reasoningOptions.includes(effort);
+    const index = rangeEfforts.indexOf(effort);
+    const range = $('#reasoningRange');
+    if (range) {
+      range.max = String(Math.max(0, rangeEfforts.length - 1));
+      range.value = String(Math.max(0, index));
+      range.setAttribute('aria-valuetext', REASONING_LABELS[rangeEfforts[index]] || '');
+      range.disabled = !rangeEfforts.length || Boolean(state.chatRunId || state.abortController);
+    }
+    const progress = rangeEfforts.length > 1 && index >= 0 ? index / (rangeEfforts.length - 1) : 0;
+    menu.style.setProperty('--reasoning-progress', String(progress));
+    const description = $('#reasoningRangeDescription');
+    if (description) description.textContent = REASONING_DESCRIPTIONS[effort] || '';
+    document.querySelectorAll('#reasoningMenu [data-reasoning-effort]').forEach((item) => {
+      const isCurrent = item.dataset.reasoningEffort === effort;
+      item.setAttribute('aria-checked', String(isCurrent));
+      if (item.dataset.reasoningIndex !== undefined) item.setAttribute('aria-pressed', String(isCurrent));
+    });
+  }
+  refreshReasoningOptions(selectedProvider(), $('#composerModelSelect')?.value || '');
+}
+
+export async function refreshCurrentReasoningOptions({ force = false } = {}) {
+  await refreshReasoningOptions(selectedProvider(), $('#composerModelSelect')?.value || '', { force });
 }
 
 // 点击思考按钮只做一件事：弹开/收起强度列表（不再顺带切换等级——用户实测反馈）。
@@ -432,9 +525,9 @@ export function toggleDeepReasoning() {
   document.dispatchEvent(new CustomEvent('naiba:close-chat-status'));
   updateDeepReasoningButton();
   positionReasoningMenu();
-  const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
-  for (const item of items) item.tabIndex = -1;
-  (items.find(item => item.getAttribute('aria-checked') === 'true') || items[0])?.focus();
+  renderReasoningMenu();
+  const items = [...menu.querySelectorAll('[role="radio"]')];
+  (items.find(item => item.getAttribute('aria-checked') === 'true') || $('#reasoningRange') || items[0])?.focus();
 }
 
 export function handleReasoningMenuKey(event) {
@@ -450,14 +543,16 @@ export function handleReasoningMenuKey(event) {
     closeReasoningMenu({ restoreFocus: true });
     return;
   }
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault();
-  const items = [...menu.querySelectorAll('[role="menuitemradio"]')];
-  if (!items.length) return;
+  if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const items = [...menu.querySelectorAll('[role="radio"]')];
   const current = items.indexOf(document.activeElement);
+  if (current < 0) return;
+  event.preventDefault();
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-    : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    : (current + (['ArrowDown', 'ArrowRight'].includes(event.key) ? 1 : -1) + items.length) % items.length;
   items[next].focus();
+  const effort = items[next].dataset.reasoningEffort;
+  if (effort) void setReasoningEffort(effort);
 }
 
 // 强度列表的定位（fixed + 按底部思考胶囊左对齐，夹在视口内；优先向上展开，贴顶则下翻）。
@@ -539,7 +634,7 @@ export function closePermissionModeMenu() {
 
 // 选择一档思考强度（菜单项点击）。思考强度是**会话级**设置：没有会话时先建会话再保存。
 export async function setReasoningEffort(effort) {
-  if (!REASONING_LABELS[effort]) return;
+  if (!REASONING_LABELS[effort] || !reasoningOptions.includes(effort)) return;
   if (state.chatRunId || state.abortController) return;
   if (!state.conversationId && !await createConversation()) return;
   if (!state.conversationId) return;

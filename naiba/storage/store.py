@@ -2833,8 +2833,8 @@ class ChatStorage:
                 values["reasoning_effort"] = "medium" if bool(deep_reasoning_enabled) else "off"
         if reasoning_effort is not None:
             effort = str(reasoning_effort or "off").strip().lower()
-            if effort not in {"off", "low", "medium", "high", "auto"}:
-                raise ValueError("reasoning_effort 必须是 off / low / medium / high / auto")
+            if effort not in {"off", "low", "medium", "high", "xhigh", "max", "auto"}:
+                raise ValueError("reasoning_effort 必须是 off / low / medium / high / xhigh / max / auto")
             values["reasoning_effort"] = effort
             values["deep_reasoning_enabled"] = 0 if effort == "off" else 1
         if workspace_dir is not None:

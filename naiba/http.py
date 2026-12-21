@@ -608,6 +608,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                 {"api_key": api_key} if api_key is not None else {"error": "供应商不存在"},
                 HTTPStatus.OK if api_key is not None else HTTPStatus.NOT_FOUND,
             )
+        elif path == "/api/reasoning-efforts":
+            query = urllib.parse.parse_qs(parsed.query)
+            self._json(*self.app.api_reasoning_efforts(
+                str(query.get("model_key", [""])[0]),
+                str(query.get("model_name", [""])[0]),
+            ))
         elif path == "/api/model-profiles":
             query = urllib.parse.parse_qs(parsed.query)
             kind = query.get("kind", [None])[0]

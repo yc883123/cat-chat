@@ -75,8 +75,11 @@ class GenuiAndSelectPolishTests(unittest.TestCase):
         html = _read("public", "index.html")
         css = _read("public", "styles.css")
         self.assertIn('class="reasoning-menu-head"', html)
-        for effort in ("auto", "off", "low", "medium", "high"):
+        for effort in ("auto", "off"):
             self.assertIn(f'data-reasoning-effort="{effort}"', html)
+        self.assertIn('id="reasoningRangeLabels"', html)
+        self.assertIn('id="reasoningRange"', html)
+        self.assertIn('id="reasoningMenuCurrent"', html)
         self.assertIn("mask-image: radial-gradient(farthest-side, transparent", css)
         # 思考强度胶囊位于 .composer-meta-left 内、紧跟审批模式，不再放在 .composer 输入栏里
         composer_form = html[html.index('<form class="composer"'):html.index('</form>')]

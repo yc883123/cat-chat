@@ -43,7 +43,7 @@ class CrewService:
             member = {key: _text(row.get(key, CREW_MEMBER_POLICY_DEFAULTS.get(key)), key, 512) for key in CREW_MEMBER_FIELDS}
             if member['permission_mode'] not in ('confirm', 'auto', 'full'):
                 raise ValueError('成员权限档位无效')
-            if member['reasoning_effort'] not in ('auto', *THINKING_EFFORT_KEYS):
+            if member['reasoning_effort'] not in ('auto', 'off', 'low', 'medium', 'high'):
                 raise ValueError('成员思考强度无效')
             mid = member['agent_id']
             if mid in by_id or mid in {'user', 'system'}:

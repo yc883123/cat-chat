@@ -391,6 +391,9 @@ verify/claude-cache-diagnostic/*
 !verify/record_golden.py
 !verify/regenerate_smoke.cjs
 !verify/regenerate_smoke.py
+!verify/conversation_sync_offline_test.cjs
+!verify/conversation_sync_smoke.py
+!verify/conversation_sync_smoke.cjs
 !verify/release_watch.py
 !verify/ring_usage_smoke.cjs
 !verify/ring_usage_smoke.py

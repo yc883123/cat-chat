@@ -149,14 +149,15 @@ export async function initialize() {
   renderProviders();
   renderMcp();
   renderUpdateStatus(state.bootstrap.update || {});
-  await loadConversationPromptPresets();
+  // 会话同步独立启动，快捷提示词、开场白和任务列表的加载不能挡住轮询。
+  startConversationSync();
+  void loadConversationPromptPresets().catch(error => console.debug('[naiba] 快捷提示词加载失败:', error.message));
   if (state.memberConversationId) {
     if (!await openConversation(state.memberConversationId)) throw new Error('成员对话未打开');
     window.frameElement?.addEventListener('member-inbox-refresh', () => { void syncCurrentConversation(); });
     window.frameElement?.dispatchEvent(new Event('member-chat-ready'));
     await loadTasks();
     startTaskSync();
-    startConversationSync();
     return;
   }
   await loadConversations();
@@ -166,7 +167,6 @@ export async function initialize() {
   await loadStarterPrompts();
   await loadTasks();
   startTaskSync();
-  startConversationSync();
   startMcpPoll();
   // 供应商模板（「只填 API Key」的接入名单）与首启引导：设置弹层与向导共用同一份名单，
   // 拿不到名单时退化成全手填路径，不弹空窗、不阻塞启动。

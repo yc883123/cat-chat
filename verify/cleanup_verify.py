@@ -168,6 +168,7 @@ KEEP = {
     "run_freeze_smoke.py",
     # 「重新生成 / 编辑」冒烟（§六 已登记；Python 自编排 + Node 检查）
     "regenerate_smoke.py", "regenerate_smoke.cjs",
+    "conversation_sync_offline_test.cjs", "conversation_sync_smoke.py", "conversation_sync_smoke.cjs",
     # 第一批三项（全文搜索 / 分支导航 / 删除单条消息）联动冒烟（§六 已登记）
     "batch1_smoke.py", "batch1_smoke.cjs",
     # 第一批三项的冻结版实跑自检（§六 已登记）

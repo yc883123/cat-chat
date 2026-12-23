@@ -306,6 +306,8 @@ async function messagesOf(conversationId) {
     await page.click(`${rowSel(q2Id)} #pendingFiles [data-remove-file]`);
     check('编辑态可删除原消息附件',
       (await page.locator(`${rowSel(q2Id)} #pendingFiles .pending-item`).count()) === 0);
+    // 回填的 @ 引用会打开文件候选，先按 Escape 关闭再操作气泡按钮。
+    await page.press('#messageInput', 'Escape');
     await page.click(`${rowSel(q2Id)} [data-edit-cancel]`);
     await page.waitForTimeout(250);
     check('取消编辑后底部 composer 恢复',

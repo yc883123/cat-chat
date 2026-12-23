@@ -1504,7 +1504,6 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
   renderComposerWorkspace();
   // 辅助对话靠这条广播跟随当前主对话（21 监听；08 不 import 21，避免循环依赖）。
   // 放在会话数据入 state 之后：辅助面板要按 id 查父会话标题。
-  state.conversationSnapshot = conversationSnapshot(conversation);
   state.conversationTodos ||= {};
   state.conversationTodos[id] = Array.isArray(conversation.todos) ? conversation.todos : [];
   console.log('[naiba] openConversation', id.slice(0, 8), '服务器返回消息数=', (conversation.messages || []).length);
@@ -1530,6 +1529,7 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
   state.deepReasoningEnabled = Boolean(Number(conversation.deep_reasoning_enabled || 0));
   state.reasoningEffort = conversation.reasoning_effort || (state.deepReasoningEnabled ? 'medium' : 'auto');
   updateDeepReasoningButton();
+  state.conversationSnapshot = conversationSnapshot(conversation);
   document.dispatchEvent(new CustomEvent('naiba:conversation-changed', { detail: { id } }));
   if (recoverRun) await resumeConversationRun(id, { openGeneration: generation });
   if (!isConversationOpenCurrent(generation, id)) return false;
@@ -1549,15 +1549,29 @@ export function conversationSnapshot(conversation) {
   return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey, JSON.stringify(conversation?.member_queue || []), JSON.stringify(waits)].join('|');
 }
 
+const CONVERSATION_SYNC_TIMEOUT_MS = 15000;
+
 export async function syncCurrentConversation() {
   if (state.syncInFlight || !state.conversationId || (state.abortController && !state.memberConversationId)) return;
   if (document.visibilityState === 'hidden' || window.frameElement?.hidden) return;
   state.syncInFlight = true;
   const id = state.conversationId;
   const generation = conversationOpenGeneration();
+  const controller = new AbortController();
+  let timer;
   try {
     const inboxOnly = Boolean(state.memberConversationId && state.abortController);
-    const conversation = await api(`/api/conversations/${id}${inboxOnly ? '?member_queue_only=1' : ''}`);
+    // 包含响应体读取；即使底层未及时响应 abort，也要让本轮释放锁并继续轮询。
+    const timeout = new Promise((_, reject) => {
+      timer = window.setTimeout(() => {
+        controller.abort();
+        reject(new Error('对话同步超时'));
+      }, CONVERSATION_SYNC_TIMEOUT_MS);
+    });
+    const conversation = await Promise.race([
+      api(`/api/conversations/${id}${inboxOnly ? '?member_queue_only=1' : ''}`, { signal: controller.signal }),
+      timeout,
+    ]);
     if (!isConversationOpenCurrent(generation, id)) return;
     if (inboxOnly) { renderMemberQueue(conversation.member_queue || []); return; }
     if (state.abortController) return;
@@ -1565,7 +1579,6 @@ export async function syncCurrentConversation() {
     if (snapshot === state.conversationSnapshot) return;
     const index = state.conversations.findIndex((item) => item.id === id);
     if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...conversation };
-    state.conversationSnapshot = snapshot;
     state.conversationTodos ||= {};
     state.conversationTodos[id] = Array.isArray(conversation.todos) ? conversation.todos : [];
     renderSidebar();
@@ -1576,9 +1589,11 @@ export async function syncCurrentConversation() {
     state.deepReasoningEnabled = Boolean(Number(conversation.deep_reasoning_enabled || 0));
     updateDeepReasoningButton();
     document.dispatchEvent(new CustomEvent('naiba:todos-changed', { detail: { id } }));
+    state.conversationSnapshot = snapshot;
   } catch (error) {
     console.debug('[naiba] 对话同步失败:', error.message);
   } finally {
+    window.clearTimeout(timer);
     state.syncInFlight = false;
   }
 }

@@ -161,6 +161,7 @@ KEEP = {
     # 媒体附卡改动（计划 2026-10-21）的真实供应商预热对照探针（只读）：隔离实例 + 固定语料，
     # 用正式版供应商自身用量台账结算 base（HEAD 归档）vs new 的命中率中位数
     "probe_media_cache.py",
+    "http_web_content_cache_probe.py",
     # 可转发的 Windows 缓存诊断包（独立目录，含离线假服务验收）。
     "claude-cache-diagnostic",
     # 「运行中并发改会话」冒烟：真实服务 + 可暂停假后端，钉住 run 的"冻结快照自足"契约

@@ -956,12 +956,29 @@ def _tool_http_request(ctx: ToolContext, args: dict[str, Any], active_skills: li
         else:
             encoded = str(data).encode("utf-8")
     request = urllib.request.Request(url, data=encoded, headers=headers, method=method)
+    def read_response(response, status):
+        from naiba.core.web_content import extract_html, is_html
+
+        if method != "GET":
+            return f"HTTP {status}\n{response.read(max_bytes).decode('utf-8', errors='replace')}"
+        raw = response.read(max_bytes + 1)
+        truncated = len(raw) > max_bytes
+        raw = raw[:max_bytes]
+        content_type = response.headers.get("Content-Type", "")
+        if is_html(raw, content_type):
+            return extract_html(
+                raw, content_type=content_type, status=status, request_url=url,
+                final_url=response.geturl() or url, max_bytes=max_bytes,
+                truncated=truncated, content_encoding=response.headers.get("Content-Encoding", ""),
+            )
+        return f"HTTP {status}\n{raw.decode('utf-8', errors='replace')}"
+
     try:
         with net_io.open(request, timeout=min(int(args.get("timeout", 60)), 180)) as response:
-            body = response.read(max_bytes).decode("utf-8", errors="replace")
-            return f"HTTP {response.status}\n{body}"
+            return read_response(response, response.status)
     except urllib.error.HTTPError as exc:
-        return f"HTTP {exc.code}\n{exc.read(max_bytes).decode('utf-8', errors='replace')}"
+        with exc:
+            return read_response(exc, exc.code)
 
 
 def _tool_register_mcp(ctx: ToolContext, args: dict[str, Any], active_skills: list[dict[str, Any]] | None = None) -> str:

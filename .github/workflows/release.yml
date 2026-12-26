@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.6.3-beta
-  RELEASE_TAG: v5.6.3-beta
+  RELEASE_VERSION: 5.6.4-beta
+  RELEASE_TAG: v5.6.4-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.6.3-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.6.4-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.6.3-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.6.4-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.6.3 Beta release
+      - name: Publish 5.6.4 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.6.3 Beta
+          name: Cat Chat 5.6.4 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,8 +251,8 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.6.3 Beta 会话自动同步恢复
+            Cat Chat 5.6.4 Beta 会话自动同步恢复
             - 会话自动同步独立启动，避免快捷提示词、开场白或任务列表加载阻塞后持续不更新。
             - 同步请求及响应体读取超过 15 秒后释放等待并继续轮询，渲染失败后下一轮可重试相同消息。
             - 保留本机流式回复、编辑内容和草稿保护，不改变跨设备会话选择与页面布局。
-            Cat Chat 5.6.3 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.6.4 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

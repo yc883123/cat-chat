@@ -332,6 +332,80 @@ class LlmProtocolTests(unittest.TestCase):
         self.assertEqual(P._online_usage("ollama", {"prompt_eval_count": 8, "eval_count": 4}),
                          {"input_tokens": 8, "output_tokens": 4, "total_tokens": 12, "cached_tokens": 0})
 
+    def test_gemini_usage_prefers_nested_billing_cache_count(self):
+        usage = {
+            "usageMetadata": {
+                "promptTokenCount": 18018,
+                "candidatesTokenCount": 120,
+                "cachedContentTokenCount": 0,
+                "billing_usage": {
+                    "openai_usage": {
+                        "prompt_tokens_details": {"cached_tokens": 18002},
+                    },
+                },
+            },
+        }
+        self.assertEqual(P._online_usage("gemini", usage), {
+            "input_tokens": 18018,
+            "output_tokens": 120,
+            "total_tokens": 18138,
+            "cached_tokens": 18002,
+        })
+
+    def test_gemini_usage_nested_zero_is_authoritative(self):
+        usage = {
+            "usageMetadata": {
+                "promptTokenCount": 100,
+                "cachedContentTokenCount": 80,
+                "billing_usage": {
+                    "openai_usage": {
+                        "prompt_tokens_details": {"cached_tokens": 0},
+                    },
+                },
+            },
+        }
+        self.assertEqual(P._online_usage("gemini", usage)["cached_tokens"], 0)
+
+    def test_gemini_usage_invalid_billing_cache_falls_back(self):
+        for billing_usage in (
+            None, [], {}, {"openai_usage": None},
+            {"openai_usage": {"prompt_tokens_details": []}},
+            {"openai_usage": {"prompt_tokens_details": {}}},
+            {"openai_usage": {"prompt_tokens_details": {"cached_tokens": None}}},
+            {"openai_usage": {"prompt_tokens_details": {"cached_tokens": "invalid"}}},
+        ):
+            with self.subTest(billing_usage=billing_usage):
+                usage = {"usageMetadata": {
+                    "promptTokenCount": 100,
+                    "cachedContentTokenCount": 80,
+                    "billing_usage": billing_usage,
+                }}
+                self.assertEqual(P._online_usage("gemini", usage)["cached_tokens"], 80)
+
+    def test_gemini_stream_usage_reads_final_billing_cache(self):
+        chunks = [
+            {"candidates": [{"content": {"parts": [{"text": "hello"}]}}]},
+            {"usageMetadata": {
+                "promptTokenCount": 17997, "cachedContentTokenCount": 0,
+                "billing_usage": {"openai_usage": {
+                    "prompt_tokens_details": {"cached_tokens": 17981},
+                }},
+            }},
+            {"candidates": [{"finishReason": "STOP"}]},
+        ]
+        self.assertEqual(P._online_usage("gemini", chunks)["cached_tokens"], 17981)
+
+    def test_billing_cache_override_is_gemini_only(self):
+        usage = {"usage": {
+            "prompt_tokens": 100, "cached_tokens": 80,
+            "billing_usage": {"openai_usage": {
+                "prompt_tokens_details": {"cached_tokens": 0},
+            }},
+        }}
+        for request_format in ("openai_chat", "codex_responses", "lm_studio"):
+            with self.subTest(request_format=request_format):
+                self.assertEqual(P._online_usage(request_format, usage)["cached_tokens"], 80)
+
     def test_stream_delta_formats(self):
         self.assertEqual(P._stream_delta("openai_chat", {"choices": [{"delta": {"content": "a"}}]}),
                          ("a", ""))

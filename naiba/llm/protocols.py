@@ -772,6 +772,17 @@ class ProtocolMixins:
             # DeepSeek reports the context-cache prefix hit via its own field.
             "prompt_cache_hit_tokens",
         )
+        if request_format == "gemini":
+            # Some Gemini-compatible relays put OpenAI usage inside billing_usage.
+            # Prefer its explicit cached-token value, including zero, when valid.
+            billing_usage = usage.get("billing_usage")
+            openai_usage = billing_usage.get("openai_usage") if isinstance(billing_usage, dict) else None
+            prompt_details = openai_usage.get("prompt_tokens_details") if isinstance(openai_usage, dict) else None
+            if isinstance(prompt_details, dict):
+                try:
+                    cached_tokens = max(0, int(prompt_details["cached_tokens"]))
+                except (KeyError, TypeError, ValueError):
+                    pass
         if request_format == "claude":
             # Anthropic separately reports uncached, cache-created and cache-read input tokens.
             input_tokens += cached_tokens + number("cache_creation_input_tokens")

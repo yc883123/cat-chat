@@ -104,6 +104,7 @@ let currentBookId = BOOK_ID; // 最近一次被读取的作品 id（注入任务
 function currentPipeline() {
   if (pipelineState === 'running') return runningPipeline();
   if (pipelineState === 'failed') return failedPipeline();
+  if (pipelineState === 'cancelled') return { ...failedPipeline(), status: 'cancelled', error: '用户取消' };
   return null;
 }
 
@@ -266,11 +267,9 @@ async function runViewport(browser, vp) {
   });
   await page.route('**/api/writer/books/wb-*/pipeline/cancel', (route) => {
     recorded.cancels += 1;
-    pipelineState = 'failed';
-    const pipeline = failedPipeline();
-    pipeline.status = 'cancelled';
-    pipeline.error = '用户取消';
-    return route.fulfill(json({ pipeline }));
+    // 取消后页面会重新读取作品；两次响应必须描述同一个终态。
+    pipelineState = 'cancelled';
+    return route.fulfill(json({ pipeline: currentPipeline() }));
   });
   await page.route('**/api/writer/books/wb-*/pipeline/retry', (route) => {
     pipelineState = 'running';
@@ -392,7 +391,8 @@ async function runViewport(browser, vp) {
     }
     check('织书台页面可见', await page.isVisible('#studioPageWriter'));
     check('页面标题是「织书台」', (await page.textContent('#studioPageWriter h2')).trim() === '织书台');
-    check('未打开作品时显示占位与空目录', await page.isVisible('#writerEditorPlaceholder'));
+    check('未打开作品时可直接输入创意，不显示旧三栏占位', await page.isVisible('#writerWriting [name=idea]')
+      && !(await page.isVisible('#writerEditorPlaceholder')));
 
     // 2) 桌面和手机均从页头「⋯」菜单新建作品（走注入的 POST）。
     await page.click('#writerMoreBtn');
@@ -654,12 +654,15 @@ async function runViewport(browser, vp) {
           vw: window.innerWidth,
           actionsOverflow: actions.scrollWidth - actions.clientWidth,
           newBookInMenu: Boolean(document.querySelector('#writerMoreMenu #writerNewBookBtn')),
-          note: getComputedStyle(document.querySelector('.writer-stagebar-note')).display,
+          noteVisible: Boolean(document.querySelector('.writer-stagebar-note')?.getClientRects().length),
+          booksVisible: Boolean(pageEl.querySelector('[data-writing-books]')?.getClientRects().length),
+          newVisible: Boolean(pageEl.querySelector('[data-writing-new]')?.getClientRects().length),
         };
       });
       check('手机：整页宽度等于视口（无横向裁切）', mobileLayout.pageW <= mobileLayout.vw, JSON.stringify(mobileLayout));
       check('手机：页头按钮不横向溢出', mobileLayout.actionsOverflow <= 0, `overflow=${mobileLayout.actionsOverflow}`);
-      check('手机：新建作品位于页头菜单，阶段说明收起', mobileLayout.newBookInMenu && mobileLayout.note === 'none');
+      check('手机：我的作品与新写一部常驻，保留原菜单，阶段说明收起',
+        mobileLayout.newBookInMenu && mobileLayout.booksVisible && mobileLayout.newVisible && !mobileLayout.noteVisible);
       await page.click('#writerMoreBtn');
       check('手机：页头菜单中的「新建作品」可见', await page.isVisible('#writerNewBookBtn'));
       await page.keyboard.press('Escape');

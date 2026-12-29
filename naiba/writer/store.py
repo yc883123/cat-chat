@@ -42,6 +42,7 @@ from typing import Any
 
 from naiba.core.fsutil import atomic_write_bytes, atomic_write_json
 from naiba.core.contracts import (
+    WRITING_KIND_KEY, WRITING_CREATE_KEY, WRITER_REPORT_AVAILABLE_KEY,
     WRITER_PIPELINE_NEEDS_USER, WRITER_PIPELINE_STOPPING,
     WriterChapterBaseline, WriterExportResult, WriterPreviousChapter,
     WORK_GLOBAL_SYSTEM_PROMPT_KEY, WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY,
@@ -819,6 +820,8 @@ class WriterStore:
             "created_at": int(manifest.get("created_at") or 0),
             "updated_at": int(manifest.get("updated_at") or 0),
         }
+        if manifest.get(WRITING_KIND_KEY):
+            payload[WRITING_KIND_KEY] = manifest[WRITING_KIND_KEY]
         if isinstance(manifest.get("continuation"), dict):
             payload["continuation"] = json.loads(json.dumps(manifest["continuation"]))
         return payload
@@ -843,7 +846,8 @@ class WriterStore:
     # ---- 作品 CRUD ----
 
     def create_book(self, *, title: str, setup: Any = None,
-                    kind: str = "manual") -> dict[str, Any]:
+                    kind: str = "manual", writing: dict[str, Any] | None = None,
+                    creation_key: str = "") -> dict[str, Any]:
         """新建原创作品：先写临时目录，全部成功后原子提交为正式目录。
 
         `setup` 给了就同时落一份设定版本（kind 形如 manual/imported/template）。
@@ -879,6 +883,10 @@ class WriterStore:
                 "created_at": now,
                 "updated_at": now,
             }
+            if writing is not None:
+                manifest[WRITING_KIND_KEY] = "prose"
+                manifest[WRITING_CREATE_KEY] = creation_key
+                self._write_json(staging_dir / "writing.json", writing)
             setup_content = normalize_setup(setup) if setup else None
             if setup_content is not None:
                 self._write_setup_locked(staging_dir, manifest, setup_content, kind=kind, task_id="")
@@ -945,7 +953,8 @@ class WriterStore:
         setup = self.load_setup(book_id, manifest=manifest)
         outline = self.load_outline(book_id, manifest=manifest)
         return {
-            "book": self._public_manifest(manifest),
+            "book": {**self._public_manifest(manifest),
+                     WRITER_REPORT_AVAILABLE_KEY: (book_dir / "continuity-report.json").is_file()},
             "setup": setup,
             "setup_current": {
                 "id": str(manifest.get("current_setup_version_id") or ""),

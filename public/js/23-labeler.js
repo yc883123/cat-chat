@@ -7,6 +7,8 @@
 // ============================================================
 
 import { $, $$, api, applyModelSkinFor, onProvidersChanged, state, toast, triggerDownload } from "./01-core.js";
+import { bindWorkEffort, workEffort, effortText } from "./22i-work-effort.js";
+import { bindReverse } from "./23a-labeler-reverse.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { fileUrl, isPywebview } from "./03-media.js";
 import { currentStudioPage, onStudioPageChange } from "./22-navigation.js";
@@ -402,15 +404,17 @@ function setLabelerPane(pane) {
 // 预设打标 / 自定义打标 两页签
 // ============================================================
 
+let reversePage;
 function currentLabelerPage() {
-  return $("#studioPageLabeler")?.dataset.labelerPage === "custom" ? "custom" : "preset";
+  return $("#studioPageLabeler")?.dataset.labelerPage || "preset";
 }
 
 function setLabelerPage(page) {
-  const next = page === "custom" ? "custom" : "preset";
+  const next = ["custom", "reverse"].includes(page) ? page : "preset";
   labeler.page = next;
   const page2 = $("#studioPageLabeler");
   if (page2) page2.dataset.labelerPage = next;
+  reversePage?.activate(next === "reverse");
   $$("#labelerPanes .labeler-page-btn").forEach((btn) => {
     const active = btn.dataset.labelerPageTab === next;
     btn.classList.toggle("active", active);
@@ -526,6 +530,7 @@ function collectWorkerRefs() {
     .map((worker) => ({
       model_key: String(worker.providerKey || ""),
       model_name: String(worker.modelName || ""),
+      reasoning_effort: worker.effort || "auto",
     }))
     .filter((worker) => worker.model_key && worker.model_name);
 }
@@ -534,6 +539,7 @@ function collectSupervisorRef() {
   return {
     model_key: String(labeler.supervisor.providerKey || ""),
     model_name: String(labeler.supervisor.modelName || ""),
+    reasoning_effort: labeler.supervisor.effort || "auto",
   };
 }
 
@@ -608,6 +614,10 @@ async function renderWorkerSlots() {
     remove.textContent = "删除";
     remove.disabled = labeler.workers.length <= 1;
     row.append(label, providerLabelNode, modelLabelNode, remove);
+    bindWorkEffort("labeler-worker", providerSelect, modelSelect, {
+      label: `打标员 ${index + 1}`, read: () => worker.effort,
+      save: value => { worker.effort = value; scheduleConcurrencySave(); },
+    });
     return row;
   });
   wrap.replaceChildren(...rows);
@@ -717,13 +727,14 @@ function applySavedConcurrency(saved) {
   const restored = workers.slice(0, MAX_WORKERS).map((worker) => ({
     providerKey: String(worker?.model_key || ""),
     modelName: String(worker?.model_name || ""),
+    effort: worker?.reasoning_effort || "auto",
   }));
   if (restored.length) labeler.workers = restored;
   const supervisor = row.supervisor && typeof row.supervisor === "object" ? row.supervisor : {};
   const supervisorKey = String(supervisor.model_key || "");
   const supervisorModel = String(supervisor.model_name || "");
   if (supervisorKey || supervisorModel) {
-    labeler.supervisor = { providerKey: supervisorKey, modelName: supervisorModel };
+    labeler.supervisor = { providerKey: supervisorKey, modelName: supervisorModel, effort: supervisor.reasoning_effort || "auto" };
   }
   const toggle = $("#labelerConcurrencyEnabled");
   if (toggle) toggle.checked = Boolean(row.enabled);
@@ -736,10 +747,12 @@ function concurrencySnapshot() {
     workers: labeler.workers.map((worker) => ({
       model_key: String(worker.providerKey || ""),
       model_name: String(worker.modelName || ""),
+      reasoning_effort: worker.effort || "auto",
     })),
     supervisor: {
       model_key: String(labeler.supervisor.providerKey || ""),
       model_name: String(labeler.supervisor.modelName || ""),
+      reasoning_effort: labeler.supervisor.effort || "auto",
     },
   };
 }
@@ -1103,6 +1116,7 @@ function collectConfig() {
     preset: $("#labelerPreset")?.value || labeler.presetId || "",
     model_key: String(providerSelect?.value || ""),
     model_name: String(modelSelect?.value || ""),
+    reasoning_effort: workEffort("labeler", providerSelect?.value, modelSelect?.value),
     confidence_threshold: Number($("#labelerConfidence")?.value || 0.35),
     max_tags: Number($("#labelerMaxTags")?.value || 24),
     custom_prompt: String($("#labelerCustomPrompt")?.value || "").trim(),
@@ -1133,6 +1147,7 @@ function collectConfig() {
     if ($("#labelerConcurrencyEnabled")?.checked) {
       const workers = collectWorkerRefs();
       const supervisor = collectSupervisorRef();
+      delete config.reasoning_effort;
       config.concurrency_enabled = true;
       config.workers = workers;
       config.supervisor = supervisor;
@@ -1616,6 +1631,7 @@ function renderBatches() {
 function batchMetaText(task) {
   const progress = task?.progress || {};
   const bits = [`${Number(progress.done || 0)}/${Number(progress.total || 0)} 完成`];
+  if (effortText(task)) bits.push(effortText(task));
   if (Number(progress.failed || 0)) bits.push(`失败 ${progress.failed}`);
   if (Number(progress.uncertain || 0)) bits.push(`不确定 ${progress.uncertain}`);
   // 批次历史显示用户能看懂的生成模式名，不暴露 face_lora 这类内部 ID；
@@ -1783,6 +1799,7 @@ function renderTask(task) {
   if (note) {
     const bits = [];
     if (task.detail) bits.push(String(task.detail));
+    if (effortText(task)) bits.push(effortText(task));
     if (cancelled) bits.push(`已取消 ${cancelled} 张`);
     if (task.usage && Object.keys(task.usage).length) {
       const tokens = Number(task.usage.total_tokens || 0);
@@ -2461,6 +2478,12 @@ async function openExportFolder() {
 // ============================================================
 
 export function bindLabelerEvents() {
+  reversePage = bindReverse({ collectDropFiles, imageExts: IMAGE_EXTS });
+  bindWorkEffort("labeler", $("#labelerProviderSelect"), $("#labelerModelSelect"));
+  bindWorkEffort("labeler-supervisor", $("#labelerSupervisorProvider"), $("#labelerSupervisorModel"), {
+    label: "监督员", read: () => labeler.supervisor.effort,
+    save: value => { labeler.supervisor.effort = value; scheduleConcurrencySave(); },
+  });
   onProvidersChanged(() => {
     if (!labeler.initialized) return;
     // 只刷新模型控件：不能重读 settings 覆盖尚未保存的槽位或并发额度。
@@ -2588,6 +2611,7 @@ export function bindLabelerEvents() {
       const index = Number(providerSelect.dataset.workerProvider);
       const worker = labeler.workers[index];
       if (!worker) return;
+      worker.effort = "auto";
       worker.providerKey = providerSelect.value;
       worker.modelName = "";
       void renderWorkerSlots();
@@ -2599,6 +2623,7 @@ export function bindLabelerEvents() {
       const index = Number(modelSelect.dataset.workerModel);
       const worker = labeler.workers[index];
       if (!worker) return;
+      worker.effort = "auto";
       worker.modelName = modelSelect.value;
       updateConcurrencySummary();
       updateCostNote();
@@ -2617,12 +2642,14 @@ export function bindLabelerEvents() {
     scheduleConcurrencySave();
   });
   $("#labelerSupervisorProvider")?.addEventListener("change", () => {
+    labeler.supervisor.effort = "auto";
     labeler.supervisor.providerKey = String($("#labelerSupervisorProvider")?.value || "");
     labeler.supervisor.modelName = "";
     void renderSupervisorSelects();
     scheduleConcurrencySave();
   });
   $("#labelerSupervisorModel")?.addEventListener("change", () => {
+    labeler.supervisor.effort = "auto";
     labeler.supervisor.modelName = String($("#labelerSupervisorModel")?.value || "");
     updateConcurrencySummary();
     scheduleConcurrencySave();
@@ -2652,6 +2679,7 @@ export function bindLabelerEvents() {
     const pageBtn = event.target.closest("[data-labeler-page-tab]");
     if (pageBtn) {
       setLabelerPage(pageBtn.dataset.labelerPageTab);
+      if (pageBtn.dataset.labelerPageTab === "reverse") return;
       // 两页签的内容只住在「设置」档（手机三档）里：点页签同时切到设置档，
       // 否则在批次/结果档上点页签只有高亮变化、页面不切换（2026-11-10 反馈）。
       setLabelerPane("config");

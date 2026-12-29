@@ -9,6 +9,7 @@
 import { $, api, applyModelSkinFor, copyText, localFileUrl, onProvidersChanged, randomUuid, state, toast } from "./01-core.js";
 import { openStudioView, closeStudioView, attachLibrary, currentStudioPage, isStudioOpen, studioPrefs, applyStudioPrefs, saveStudioPrefs } from "./22-navigation.js";
 export { currentStudioPage, isStudioOpen, onStudioPageChange, setStudioPage, openStudioView, closeStudioView, restoreStudioViewFromPrefs, refreshWorkbench } from "./22-navigation.js";
+import { bindWorkEffort, workEffort, effortText, refreshWorkEfforts } from "./22i-work-effort.js";
 import { loadModelCatalog, populateComposerModels } from "./07-models-agents.js";
 import { beginConversationNavigation, isConversationOpenCurrent, loadConversations, openConversation } from "./08-conversations.js";
 import { closeSidebar, sidebarDesktop } from "./14-file-panel.js";
@@ -1468,6 +1469,7 @@ async function analyzeStudioImages() {
         // 优先用参数里当前选中的模型识别；识别不了由后端回落到设置里的视觉 API。
         model_key: requestContext.modelKey,
         model_name: requestContext.modelName,
+        reasoning_effort: workEffort("library", requestContext.modelKey, requestContext.modelName),
       },
     });
     const current = studioVisionContext();
@@ -1496,6 +1498,8 @@ async function analyzeStudioImages() {
     const requestedModel = requestContext.modelName || requestContext.modelKey;
     const sources = [];
     if (requestedModel) sources.push(`发起模型 ${requestedModel}${analyzed > fallback ? `：${analyzed - fallback} 张` : ""}`);
+    const used = [...new Set((result.images || []).flatMap(row => row.used_reasoning_efforts || []))];
+    if (used.length) sources.push(effortText({ used_reasoning_efforts: used }));
     if (fallback) sources.push(`视觉 API：${fallback} 张`);
     studio.visionSummary = {
       imageKey,
@@ -1553,6 +1557,7 @@ async function submitGenerate() {
     vars: skillMode ? {} : vars,
     model_key: $("#studioProviderSelect")?.value || "",
     model_name: $("#studioModelSelect")?.value || "",
+    reasoning_effort: workEffort("library", $("#studioProviderSelect")?.value, $("#studioModelSelect")?.value),
   };
   if (studio.images.length) {
     // 结构化图片引用（有序）：服务端再校验一次路径/格式/大小，runner 按同一顺序发多模态消息。
@@ -1625,7 +1630,8 @@ async function submitFollowup() {
   const viewToken = studio.viewToken;
   const images = studio.followupImages.map((image) => ({ ...image }));
   let request;
-  try { request = prepareContentFollowup(sourceTask.id, text, images); }
+  try { request = prepareContentFollowup(sourceTask.id, text, images,
+    workEffort("library", sourceTask.input?.model_key, sourceTask.input?.model_name)); }
   catch (error) { toast(`追问请求保存失败，尚未发送：${error.message}`); return; }
   studio.refreshToken += 1;
   stopStudioPolling();
@@ -1910,6 +1916,7 @@ function syncFollowupVisibility() {
 
 function renderResultPanel(task) {
   studio.lastResult = task;
+  refreshWorkEfforts();
   renderContentThread($("#studioThreadContext"), task);
   const input = task.input || {};
   syncFollowupVisibility();
@@ -1962,6 +1969,7 @@ function renderResultPanel(task) {
   if (meta) {
     const usage = task.usage || {};
     const tokens = [];
+    if (effortText(task)) tokens.push(effortText(task));
     if (usage.input_tokens) tokens.push(`输入 ${usage.input_tokens}`);
     if (usage.output_tokens) tokens.push(`输出 ${usage.output_tokens}`);
     if (usage.cost) tokens.push(`费用 ${usage.cost}`);
@@ -2679,6 +2687,11 @@ export function initStudio() {
 }
 
 export function bindStudioEvents() {
+  bindWorkEffort("library", $("#studioProviderSelect"), $("#studioModelSelect"));
+  bindWorkEffort("library", null, null, {
+    anchor: $("#studioFollowupImages"),
+    getRef: () => ({ provider: studio.lastResult?.input?.model_key, model: studio.lastResult?.input?.model_name }),
+  });
   initStudio();
   onProvidersChanged(() => {
     if (!studio.generationInitialized) return;

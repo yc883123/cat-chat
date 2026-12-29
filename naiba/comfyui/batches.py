@@ -35,7 +35,7 @@ from naiba.comfyui import client
 from naiba.comfyui.jobs import ComfyUITaskError, _running_step
 from naiba.comfyui.history import HistoryIndex, history_page, history_record_missing
 from naiba.comfyui.store import ComfyUIStore, _store_lock, now_ms
-from naiba.core.contracts import COMFYUI_BATCH_CONVERT_KEY
+from naiba.core.contracts import COMFYUI_BATCH_CONVERT_KEY, WORK_EFFORT_KEY, WORK_EFFORT_CHOICES
 
 # Default response size for legacy callers; older batch files remain available.
 MAX_BATCHES = 50
@@ -367,6 +367,10 @@ class ComfyUIBatchManager:
             if not isinstance(value, str) or len(value) > (100000 if key == "system_prompt" else 1000):
                 raise ComfyUIBatchError("转换设置格式或长度无效")
             convert[key] = value
+        if WORK_EFFORT_KEY in raw_convert:
+            if raw_convert[WORK_EFFORT_KEY] not in WORK_EFFORT_CHOICES:
+                raise ComfyUIBatchError("请选择有效的转换思考强度")
+            convert[WORK_EFFORT_KEY] = raw_convert[WORK_EFFORT_KEY]
         schemes = body.get("schemes")
         if not isinstance(schemes, list) or not schemes:
             raise ComfyUIBatchError("批次至少要有一个方案")

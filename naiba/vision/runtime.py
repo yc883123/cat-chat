@@ -484,10 +484,10 @@ class VisionRouter:
             options["connection_test"] = True
         if cancel_event is not None:
             options["cancel_event"] = cancel_event
-        # Image reverse-inference is a perception pass. Do not inherit the
-        # brain/provider's reasoning setting: thinking tokens add latency and
-        # can leave some vision endpoints with no usable final description.
-        vision_profile = {**profile, "reasoning_effort": "off"}
+        # Existing vision routes stay off. Studio can explicitly opt the selected
+        # model in; its choice must not flow to the fallback vision provider.
+        from naiba.core.contracts import WORK_EFFORT_KEY, WORK_VISION_EFFORT_KEY
+        vision_profile = {**profile, WORK_EFFORT_KEY: profile.get(WORK_VISION_EFFORT_KEY, "off")}
         # Do not unload a local vision backend after a request. Unloading here
         # is invisible to the user and can interrupt the next local turn or
         # force an expensive reload. Explicit unload remains available in the

@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from naiba.core.contracts import WORK_EFFORT_KEY, WORK_EFFORT_CHOICES, WORK_USED_EFFORTS_KEY
 from naiba.core.paths import normalized_path_key
 from naiba.labeler import (
     LABELER_ACTIVE_STATUSES,
@@ -44,6 +45,7 @@ def _clean_model_ref(raw: Any) -> dict[str, str]:
     return {
         "model_key": str(raw.get("model_key") or "").strip(),
         "model_name": str(raw.get("model_name") or "").strip(),
+        **({WORK_EFFORT_KEY: raw[WORK_EFFORT_KEY]} if raw.get(WORK_EFFORT_KEY) in WORK_EFFORT_CHOICES else {}),
     }
 
 
@@ -261,6 +263,19 @@ class LabelerStore:
         if not isinstance(payload, dict):
             return None
         return self._sanitize(payload)
+
+    def record_efforts(self, task_id: str, role: str, levels: list[str]) -> None:
+        if not levels:
+            return
+        with self._lock:
+            task = self.get_task(task_id)
+            if task is None:
+                return
+            used = task.setdefault(WORK_USED_EFFORTS_KEY, {}).setdefault(role, [])
+            extra = [key for key in levels if key not in used]
+            if extra:
+                used.extend(extra)
+                self._write_json(self._record_path(task_id), task)
 
     def update_task(self, task_id: str, **fields: Any) -> dict[str, Any] | None:
         allowed = {

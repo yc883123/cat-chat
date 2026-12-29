@@ -15,7 +15,9 @@ import threading
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from naiba.core.contracts import WORK_EFFORT_KEY
 from naiba.core.exceptions import TaskCancelled
+from naiba.llm.work_effort import checked_choice
 
 # 未知额度时的保守默认：多数在线供应商允许 ≥3 个并发请求。
 DEFAULT_PROVIDER_CONCURRENCY = 3
@@ -48,9 +50,11 @@ def validate_concurrency_config(raw: Any) -> dict[str, Any]:
     def clean_ref(row: Any, label: str) -> dict[str, str]:
         if not isinstance(row, dict):
             raise ValueError(f"{label}必须是对象")
-        if set(row) - {"model_key", "model_name"}:
+        if set(row) - {"model_key", "model_name", WORK_EFFORT_KEY}:
             raise ValueError(f"{label}含未知字段")
         values: dict[str, str] = {}
+        if WORK_EFFORT_KEY in row:
+            values[WORK_EFFORT_KEY] = checked_choice(row[WORK_EFFORT_KEY])
         for field in ("model_key", "model_name"):
             value = row.get(field, "")
             if not isinstance(value, str):

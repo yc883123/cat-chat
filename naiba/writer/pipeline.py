@@ -48,9 +48,10 @@ from naiba.core.contracts import (
     WRITER_COMPLETED_GENERATIONS_KEY,
     WRITER_RESULT_RESUME_KEY,
     WRITER_OUTPUT_MODE_KEY,
-    STUDIO_RESULT_ISSUE_KEY,
+    STUDIO_RESULT_ISSUE_KEY, WORK_EFFORT_KEY,
     WriterPendingUser,
 )
+from naiba.llm.work_effort import freeze_effort
 from naiba.writer import prompts
 from naiba.writer.store import (
     SETUP_TEXT_MAX_CHARS,
@@ -186,7 +187,7 @@ class WriterPipelineManager:
                        part_no: int = 0, part_title: str = "", target_chars: int = 0,
                        want_count: int = 0, from_no: int = 0,
                        part_plan: Any = None,
-                       output_mode: str = "json",
+                       output_mode: str = "json", reasoning_effort: str | None = None,
                        base_revision: Any = None, chapter_revision: Any = None) -> dict[str, Any]:
         """创建并启动一条流水线：快照固化全部输入，重试不因页面当前选择变化而换料。"""
         if kind not in PIPELINE_KINDS:
@@ -236,6 +237,13 @@ class WriterPipelineManager:
             steps = KIND_STEPS[kind]
         if not str(model_name or "").strip():
             raise WriterPipelineError("请选择模型；可用模型来自设置页的模型检查结果")
+        effort = {}
+        if reasoning_effort is not None:
+            try:
+                effort = freeze_effort(self.app.config, {"model_key": model_key, "model_name": model_name,
+                                                         WORK_EFFORT_KEY: reasoning_effort})
+            except (ValueError, KeyError) as exc:
+                raise WriterPipelineError(str(exc)) from exc
         with self.store._lock:
             manifest = self.store._load_manifest(book_id)
             if base_revision is not None and base_revision != "":
@@ -355,6 +363,7 @@ class WriterPipelineManager:
                 "chapter_no": int(chapter_no or 0),
                 "model_key": str(model_key or ""),
                 "model_name": str(model_name or "").strip(),
+                **effort,
                 "char_count": char_count,
                 "side_count": side_count,
                 "chapter_count": chapter_count,
@@ -1914,6 +1923,7 @@ class WriterPipelineManager:
             "content": content,
             "model_key": str(snapshot.get("model_key") or ""),
             "model_name": str(snapshot.get("model_name") or ""),
+            **({WORK_EFFORT_KEY: snapshot[WORK_EFFORT_KEY]} if WORK_EFFORT_KEY in snapshot else {}),
             "title": task_title,
             "module": "writer",
             "origin_label": "织书台",

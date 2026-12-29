@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from naiba.core.contracts import (
-    WRITER_CHAPTER_BASELINE_KEY, WORK_GLOBAL_SYSTEM_PROMPT_KEY,
+    WRITER_CHAPTER_BASELINE_KEY, WORK_GLOBAL_SYSTEM_PROMPT_KEY, WORK_EFFORT_KEY,
     WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY, WRITER_OUTPUT_MODE_KEY,
     WRITER_REBASE_REQUIRED_CODE,
 )
@@ -420,6 +420,7 @@ class WriterService:
                 book_id,
                 kind=str(body.get("kind") or ""),
                 step=str(body.get("step") or ""),
+                reasoning_effort=body.get(WORK_EFFORT_KEY),
                 chapter_no=self._int_or(body.get("chapter_no"), 0),
                 model_key=str(body.get("model_key") or ""),
                 model_name=model_name,

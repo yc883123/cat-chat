@@ -19,7 +19,9 @@ from naiba.core.contracts import (
     STUDIO_RESULT_ARTIFACT_KEY, STUDIO_OUTPUT_CONTRACT_VERSION_KEY,
     STUDIO_LOGICAL_GENERATION_ID_KEY, STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY,
     NOVEL_OUTPUT_MODE_KEY, NOVEL_SCHEMA_VERSION_KEY,
+    WORK_EFFORT_KEY, WORK_USED_EFFORTS_KEY, WORK_VISION_EFFORT_KEY,
 )
+from naiba.llm.work_effort import capture_efforts, freeze_effort, for_profile
 from naiba.studio.content import ContentSnapshots, normalize_prompt_source
 from naiba.studio.conversation import public_task
 from naiba.studio.skill_adapter import check_context
@@ -261,6 +263,8 @@ class StudioService:
         }
         if not model_name:
             raise ValueError("请选择模型；可用模型来自设置页的模型检查结果")
+        if WORK_EFFORT_KEY in body:
+            input_data.update(freeze_effort(self.app.config, body, input_data))
         input_data = self.freeze_content_input(input_data)
         if prompt_source == "skill":
             input_data["origin_label"] = "Skill"
@@ -288,15 +292,16 @@ class StudioService:
     def api_task_followup(self, task_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         if not isinstance(body, dict):
             return {"error": "请求体必须是对象"}, 400
-        if set(body) - {"user_request", "images", "request_key"}:
-            return {"error": "追问只能提交 user_request、images 和 request_key；新配置请新建生成"}, 400
+        if set(body) - {"user_request", "images", "request_key", WORK_EFFORT_KEY}:
+            return {"error": "追问只能提交内容、图片、思考强度和请求标识；新配置请新建生成"}, 400
         try:
             text = body.get("user_request", "")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError("请填写追问内容")
             key = self._request_key(body, required=True)
             images = validate_image_refs(self.app.paths.data_dir, body.get("images"))
-            task = self.jobs.followup(task_id, text.strip(), images, request_key=key)
+            task = self.jobs.followup(task_id, text.strip(), images, request_key=key,
+                                      reasoning_effort=body.get(WORK_EFFORT_KEY))
         except LookupError as exc:
             return {"error": str(exc)}, 404
         except StudioConflictError as exc:
@@ -334,6 +339,12 @@ class StudioService:
                     selected_profile = candidate
             except (ValueError, KeyError) as exc:
                 selected_note = f"当前模型配置不可用（{exc}），已改用视觉 API"
+        if selected_profile is not None and WORK_EFFORT_KEY in body:
+            try:
+                selected_profile[WORK_VISION_EFFORT_KEY] = for_profile(
+                    selected_profile, body[WORK_EFFORT_KEY], follow=True)
+            except ValueError as exc:
+                return {"error": str(exc)}, 400
         results: list[dict[str, Any]] = []
         failure_notes: list[str] = []
         fallback_used = 0
@@ -350,11 +361,12 @@ class StudioService:
             direct_error = ""
             if selected_profile is not None:
                 try:
-                    text = str(
-                        self.app.vision.describe_files_with_profile(
-                            selected_profile, [ref["path"]], prompt
-                        ) or ""
-                    ).strip()
+                    with capture_efforts() as levels:
+                        text = str(
+                            self.app.vision.describe_files_with_profile(
+                                selected_profile, [ref["path"]], prompt
+                            ) or ""
+                        ).strip()
                     if text:
                         backend = "selected"
                     else:
@@ -383,6 +395,7 @@ class StudioService:
             results.append({
                 "index": index, "name": ref["name"], "path": ref["path"],
                 "text": text, "error": "", "backend": backend,
+                **({WORK_USED_EFFORTS_KEY: levels} if backend == "selected" and levels else {}),
                 "fallback_reason": direct_error[:300] if backend == "vision" and direct_error else "",
             })
         analyzed = sum(1 for row in results if not row["error"])
@@ -430,6 +443,10 @@ class StudioService:
                 for k in ("id", "status", "detail", "title", "created_at", "updated_at",
                           "result", "result_partial", "error", "handoff", "usage")
             }
+            if WORK_EFFORT_KEY in input_data:
+                item[WORK_EFFORT_KEY] = input_data[WORK_EFFORT_KEY]
+            if row.get(WORK_USED_EFFORTS_KEY):
+                item[WORK_USED_EFFORTS_KEY] = row[WORK_USED_EFFORTS_KEY]
             item[STUDIO_PROMPT_SOURCE_KEY] = input_data.get(STUDIO_PROMPT_SOURCE_KEY, "template")
             item[STUDIO_SKILL_IDS_KEY] = list(input_data.get(STUDIO_SKILL_IDS_KEY) or [])
             item[STUDIO_THREAD_ID_KEY] = row.get(STUDIO_THREAD_ID_KEY) or row.get("id")

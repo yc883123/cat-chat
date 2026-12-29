@@ -6,6 +6,7 @@
 // ============================================================
 
 import { $, api, localFileUrl, onProvidersChanged, state, toast } from "./01-core.js";
+import { bindWorkEffort, effortText } from "./22i-work-effort.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { attachmentThumbUrl, collectMediaPreviewItems, isPywebview, mediaKind, saveLocalFile } from "./03-media.js";
 import { currentStudioPage, isStudioOpen, onStudioPageChange, openStudioView, setStudioPage } from "./22-navigation.js";
@@ -6203,11 +6204,13 @@ function onBatchChange(event) {
   if (target.matches('[data-batch-field="convertProvider"]')) {
     batch.convert.provider = String(target.value || "");
     batch.convert.model = "";
+    batch.convert.reasoning_effort = "auto";
     void batchLoadConvertModels();
     return;
   }
   if (target.matches('[data-batch-field="convertModel"]')) {
     batch.convert.model = String(target.value || "");
+    batch.convert.reasoning_effort = "auto";
     return;
   }
   if (!scheme) return;
@@ -6489,6 +6492,13 @@ function batchRenderConvertProviders() {
     ...entries.map((profile) => new Option(String(profile.name || profile.model_key), String(profile.model_key))));
   select.value = batch.convert.provider;
   select.disabled = !entries.length;
+  const bar = select.closest('.cbm-convert-bar');
+  if (bar && !bar.querySelector('[data-work-effort]')) {
+    bindWorkEffort('comfyui-convert', select, bar.querySelector('[data-batch-field="convertModel"]'), {
+      read: () => batch.convert.reasoning_effort,
+      save: value => { batch.convert.reasoning_effort = value; scheduleBatchDraftSave(); },
+    });
+  }
 }
 
 async function refreshBatchConvertProviders(providerKeys) {
@@ -6658,6 +6668,7 @@ async function batchConvert(scheme, itemIndex, silent = false, convert = { ...ba
     const current = () => batchSchemeOf(scheme.id) === scheme && scheme.detail === detail
       && scheme.items.includes(item) && batchConversionSnapshot(scheme, item) === snapshot;
     const body = buildBatchConvertRequest(scheme.detail, scheme.mapping, item, convert, scheme.fixed);
+    body.reasoning_effort = convert.reasoning_effort || "auto";
     const created = await api("/api/studio/generate", { method: "POST", body });
     if (!current()) {
       toast("方案或条目已切换，本次转换结果已放弃");
@@ -6744,7 +6755,11 @@ async function batchWaitStudioTask(taskId, current = () => true) {
     const payload = await api(`/api/studio/tasks/${encodeURIComponent(taskId)}`);
     const task = payload?.task || payload;
     const status = String(task?.status || "");
-    if (status === "done") return String(task?.result ?? "");
+    if (status === "done") {
+      const level = effortText(task);
+      if (level && !batch.convertAllBusy) toast(`转换完成 · ${level}`);
+      return String(task?.result ?? "");
+    }
     if (["failed", "cancelled"].includes(status)) {
       throw new Error(String(task?.error || "转换任务没有完成"));
     }

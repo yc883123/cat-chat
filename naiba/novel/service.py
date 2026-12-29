@@ -44,10 +44,12 @@ from naiba.core import novel_split
 from naiba.core.shell_open import open_folder
 from naiba.core.contracts import (
     WORK_GLOBAL_SYSTEM_PROMPT_KEY, WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY,
+    WRITING_KIND_KEY, WRITING_PROJECT_KEY, WRITING_CREATE_KEY, WRITING_EPISODE_COUNT_KEY,
     STORYBOARD_PROMPT_CONFIG_KEY, NOVEL_SCRIPT_VERSION_KEY,
     NOVEL_OUTPUT_MODE_KEY, NOVEL_SCHEMA_VERSION_KEY,
     STUDIO_PROMPT_SOURCE_KEY, STUDIO_SKILL_IDS_KEY,
 )
+from naiba.llm.work_effort import freeze_effort
 from naiba.novel import manuscripts, prompts, schema
 from naiba.novel import migration
 from naiba.tools.providers.novel import NovelError, read_text_auto
@@ -426,6 +428,9 @@ class NovelStore:
             "revision": int(manifest.get("revision") or 0),
             WORK_GLOBAL_SYSTEM_PROMPT_KEY: str(manifest.get(WORK_GLOBAL_SYSTEM_PROMPT_KEY) or ""),
             WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY: int(manifest.get(WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY) or 0),
+            **({WRITING_KIND_KEY: manifest[WRITING_KIND_KEY],
+                WRITING_EPISODE_COUNT_KEY: len(manifest[WRITING_PROJECT_KEY]["episodes"])}
+               if manifest.get(WRITING_KIND_KEY) else {}),
             STORYBOARD_PROMPT_CONFIG_KEY: copy.deepcopy(manifest.get(STORYBOARD_PROMPT_CONFIG_KEY)),
             "schema_version": int(manifest.get("schema_version") or 0),
             "chapter_count": len(chapter_ids),
@@ -774,6 +779,32 @@ class NovelStore:
                 os.replace(staging_dir, final_dir)
         except Exception:
             shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+        return self._public_manifest(manifest)
+
+    def create_script_book(self, title: str, writing: dict[str, Any], creation_key: str) -> dict[str, Any]:
+        """分集作品以独立的剧本和来源快照立项，不创建小说章节。"""
+        if len(title) > TITLE_MAX:
+            raise NovelServiceError(f"作品名不能超过 {TITLE_MAX} 字符")
+        book_id = self._new_book_id()
+        staging = self._root / f".{uuid.uuid4().hex}.tmp"
+        now = _now_ms()
+        manifest = {
+            "schema_version": SCHEMA_VERSION, "revision": 1, "id": book_id,
+            "title": title or "未命名剧本", "chapter_ids": [], "source": {},
+            "created_at": now, "updated_at": now,
+            WORK_GLOBAL_SYSTEM_PROMPT_KEY: "", WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY: 0,
+            WRITING_KIND_KEY: writing["kind"], WRITING_CREATE_KEY: creation_key,
+            WRITING_PROJECT_KEY: writing,
+        }
+        try:
+            staging.mkdir(parents=True)
+            self._write_json(staging / "book.json", manifest)
+            self._check_book_capacity(staging)
+            with self._lock:
+                os.replace(staging, self._root / book_id)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
             raise
         return self._public_manifest(manifest)
 
@@ -2438,6 +2469,7 @@ class NovelService:
             # 分块续写（4A）：多轮契约进任务；content 保留静态拼合作快照。
             input_data["chunked"] = chunked
         try:
+            input_data.update(freeze_effort(self.app.config, body, input_data))
             task = self.app.studio.jobs.submit(input_data)
         except ValueError as exc:
             return {"error": str(exc)}, 400

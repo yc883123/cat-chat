@@ -1687,6 +1687,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         # stream_options / tools 回退就会耗尽，于是「剥两类字段 + 一次成功」将没有余量。
         if injected_max_tokens and attempts < 5:
             attempts += 1
+        # 图片反推不自动重放，网络断开后由用户决定是否再付一次。
+        from naiba.core.contracts import LABELER_REVERSE_SINGLE_SEND
+        if options.get(LABELER_REVERSE_SINGLE_SEND):
+            attempts = 1
         tool_fallback_used = False
         stream_options_fallback_used = False
         reasoning_fallback_used = False
@@ -1761,6 +1765,8 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 diagnostics[NETWORK_SEND_COUNT_KEY] = diagnostics.get(NETWORK_SEND_COUNT_KEY, 0) + 1
 
         def open_request(target: urllib.request.Request):
+            from naiba.llm.work_effort import record_request_effort
+            record_request_effort(payload, current_effort)
             if observe_sends:
                 return ModelRuntime._urlopen_cancelable(
                     target, request_timeout, cancel_event, on_send=observe_send,
@@ -1799,7 +1805,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                             content = ModelRuntime._reasoning_action(reasoning)
                             if content:
                                 reasoning = ""
-                            elif payload.get("think") is not False:
+                            elif payload.get("think") is not False and not options.get(LABELER_REVERSE_SINGLE_SEND):
                                 if status:
                                     status({"type": "status", "message": "Ollama 未返回正文，正在关闭思考后重试"})
                                 retry_payload = dict(payload)

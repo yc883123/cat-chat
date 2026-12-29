@@ -23,6 +23,7 @@ from naiba.core.exceptions import TaskCancelled
 from naiba.core.contracts import (LABELER_APPROVED_TXT_KEY, LABELER_UNKNOWN_WORKER_SLOT,
                                   LABELER_SUPERVISION_RULES_KEY)
 from naiba.llm.profiles import resolve_profile_with_override
+from naiba.llm.work_effort import apply_frozen, capture_efforts
 from naiba.labeler.engines import get_engine
 from naiba.labeler.engines.provider import build_prompt
 from naiba.labeler.export import caption_text
@@ -233,11 +234,11 @@ class LabelerRunner:
         """串行逐图处理；模型重试与持久化提交分开，分段 TXT 保持实时可见。"""
         try:
             try:
-                profile = resolve_profile_with_override(
+                profile = apply_frozen(resolve_profile_with_override(
                     self.app.config,
                     str(config.get("model_key") or ""),
                     str(config.get("model_name") or ""),
-                )
+                ), config)
             except (ValueError, KeyError) as exc:
                 self._fail_task(task_id, f"模型配置不可用：{exc}")
                 return
@@ -335,16 +336,16 @@ class LabelerRunner:
             return
         try:
             worker_profiles = [
-                resolve_profile_with_override(
+                apply_frozen(resolve_profile_with_override(
                     self.app.config, str(row.get("model_key") or ""),
                     str(row.get("model_name") or ""),
-                )
+                ), row)
                 for row in workers
             ]
-            supervisor_profile = resolve_profile_with_override(
+            supervisor_profile = apply_frozen(resolve_profile_with_override(
                 self.app.config, str(supervisor_ref.get("model_key") or ""),
                 str(supervisor_ref.get("model_name") or ""),
-            )
+            ), supervisor_ref)
         except (ValueError, KeyError) as exc:
             self._fail_task(task_id, f"模型配置不可用：{exc}")
             return
@@ -617,7 +618,7 @@ class LabelerRunner:
             })
             try:
                 verdict, verdict_usage = self._supervise_with_retry(
-                    annotation=candidate, supervisor_profile=supervisor_profile,
+                    task_id=task_id, annotation=candidate, supervisor_profile=supervisor_profile,
                     supervisor_ref=supervisor_ref, cancel_event=cancel_event, gate=gate,
                     timeout_seconds=timeout_seconds,
                 )
@@ -838,7 +839,7 @@ class LabelerRunner:
                 raise
         return True
 
-    def _supervise_with_retry(self, *, annotation: dict[str, Any],
+    def _supervise_with_retry(self, *, task_id: str = "", annotation: dict[str, Any],
                               supervisor_profile: dict[str, Any],
                               supervisor_ref: dict[str, str],
                               cancel_event: threading.Event,
@@ -854,7 +855,7 @@ class LabelerRunner:
                 cancelled.supervisor_usage = dict(total_usage)
                 raise cancelled
             request = lambda: self._supervisor_request(  # noqa: E731 - 单次投递
-                annotation=annotation, supervisor_profile=supervisor_profile,
+                task_id=task_id, annotation=annotation, supervisor_profile=supervisor_profile,
                 supervisor_ref=supervisor_ref, cancel_event=cancel_event, gate=gate,
                 timeout_seconds=timeout_seconds,
             )
@@ -889,7 +890,7 @@ class LabelerRunner:
             return verdict, total_usage
         raise last_exc or RuntimeError("监督调用失败")
 
-    def _supervisor_request(self, *, annotation: dict[str, Any],
+    def _supervisor_request(self, *, task_id: str = "", annotation: dict[str, Any],
                             supervisor_profile: dict[str, Any],
                             supervisor_ref: dict[str, str],
                             cancel_event: threading.Event,
@@ -909,9 +910,12 @@ class LabelerRunner:
         with gate.slot(str(supervisor_ref.get("model_key") or ""), cancel_event):
             self._reset_usage(self.app.models)
             try:
-                text = str(self.app.models.complete(
-                    supervisor_profile, messages, options, None,
-                ) or "")
+                with capture_efforts() as levels:
+                    text = str(self.app.models.complete(
+                        supervisor_profile, messages, options, None,
+                    ) or "")
+                if levels and task_id:
+                    self.store.record_efforts(task_id, "supervisor", levels)
             except BaseException as exc:  # noqa: BLE001 - 把本线程用量随异常带回
                 # runtime 的 last_usage 是线程局部的：异常必须在本线程把读数取走，
                 # 不能让泳道线程事后跨线程读（那会拿到别人的/默认的读数）。
@@ -1094,13 +1098,17 @@ class LabelerRunner:
         except Exception as exc:
             raise LabelerStorageError(f"打标请求前保存状态失败：{exc}") from exc
         try:
-            parsed = engine.run(
-                profile=profile,
-                image_path=item["path"],
-                prompt=prompt,
-                options=options,
-                status=None,
-            )
+            with capture_efforts() as levels:
+                parsed = engine.run(
+                    profile=profile,
+                    image_path=item["path"],
+                    prompt=prompt,
+                    options=options,
+                    status=None,
+                )
+            if levels:
+                role = f"worker:{worker_slot}" if model_ref else "model"
+                self.store.record_efforts(task_id, role, levels)
         except Exception as exc:
             if not isinstance(getattr(exc, "labeler_attempt_usage", None), dict):
                 engine_usage = getattr(engine, "last_usage", None)

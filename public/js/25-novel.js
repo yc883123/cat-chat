@@ -15,16 +15,19 @@
 // ============================================================
 
 import { $, api, applyModelSkinFor, onProvidersChanged, state, toast } from "./01-core.js";
+import { bindWorkEffort, workEffort, effortText } from "./22i-work-effort.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { onStudioPageChange, setStudioPage } from "./22-navigation.js";
 import { createContentSkillPicker } from "./22c-content-skills.js";
 import { bindWorkSystemPrompt } from "./22d-work-prompt.js";
+import { bindWriting, readPosition } from "./22g-writing.js";
 import { hasResultArtifact, resultArtifactReady, resultArtifactText, renderResultArtifact } from "./22e-result-artifact.js";
 import { bindWorkbenchDialogReturn, bindWorkbenchMenu, watchWorkbenchSize, workbenchWidth } from "./22a-workbench-ui.js";
 import { bindBodyDraftLifecycle, bodyDraftMatches, chooseBodyDraft, createBodyDraftPanel, createBodyDraftSession } from "./22b-body-drafts.js";
 
 const novelBodyPanel = createBodyDraftPanel({ module: "novel", host: "#studioPageNovel", statusHost: "#novelManuscriptEdit", open: openNovelBodyDraft });
 const novelBodyDrafts = createBodyDraftSession({ onStatus: (status) => novelBodyPanel.status(status) });
+let writingDesk;
 let novelBodyContext = null;
 let novelBodyDirty = false;
 
@@ -857,6 +860,7 @@ function renderAiEditor() {
   if (slot.progressNote) bits.push(slot.progressNote);
   if (task) {
     bits.push(`任务${TASK_STATUS_LABELS[status] || "状态未知"}。`);
+    if (effortText(task)) bits.push(effortText(task));
     if (status === "done" && draft.trim()) bits.push("结果还没保存；保存后才会新增稿件卡片。");
   }
   if (warning) {
@@ -1387,6 +1391,7 @@ function renderStagePanel() {
     const note = $("#novelStageTaskNote");
     if (note) {
       const bits = [];
+      if (effortText(task)) bits.push(effortText(task));
       if (viewingHistory) {
         bits.push(activeTask && !TERMINAL_TASK_STATUSES.has(String(activeTask.status || ""))
           ? "正在查看历史任务；当前任务仍在后台运行，可点「返回当前任务」。"
@@ -2652,6 +2657,7 @@ async function generateStage({ confirmLarge = false } = {}) {
     }),
     extra_note: String($("#novelStageNote")?.value || ""),
     model_key: model.model_key, model_name: model.model_name,
+    reasoning_effort: workEffort("novel", model.model_key, model.model_name),
     confirm_large: confirmLarge ? 1 : undefined,
   };
   stageData.busy = true;
@@ -2891,6 +2897,7 @@ async function submitAiAdapt() {
         extra_note: request,
         model_key: model.model_key,
         model_name: model.model_name,
+        reasoning_effort: workEffort("novel", model.model_key, model.model_name),
       },
     });
     slot.activeTaskId = payload.task?.id || "";
@@ -3439,6 +3446,7 @@ async function deleteManageSelection() {
 function setStage(stage) {
   const next = ["split", "elements", "outline", "script", "storyboard"].includes(stage) ? stage : "split";
   novel.stage = next;
+  writingDesk?.record(next, novel.chapterNo, { split: "拆章", elements: "要素", outline: "大纲", script: "剧本", storyboard: "分镜" }[next]);
   stageState(next).warnings = [];
   novel.stageWarnings = [];
   novel.budget = null;
@@ -3575,7 +3583,14 @@ async function openBook(bookId) {
       (legacy.length ? `其中 ${legacy.length} 章的原文在升级前没有单独保存，已标为「升级前保存的正文」。` : ""));
     renderAll();
     void novelBodyPanel.refresh(novelBodyDrafts, bookId);
-    if (novel.chapters.length) await openChapter(novel.chapters[0].i);
+    const position = readPosition("novel", bookId);
+    await writingDesk.opened(novel.book);
+    if (token !== novel.bookToken || novel.book.writing_kind) return;
+    if (position.stage && position.stage !== novel.stage) setStage(position.stage);
+    if (position.no && !novel.chapters.some(r => r.i === position.no)) {
+      setPane("chapters");
+      toast("找不到上次的章节，请从目录选择");
+    } else if (novel.chapters.length) await openChapter(position.no || novel.chapters[0].i);
     if (novel.stage !== "split") void refreshStageTasks().then(() => refreshPreviewBudget());
   } catch (error) {
     if (token !== novel.bookToken) return;
@@ -3625,6 +3640,9 @@ async function openChapter(chapterNo, { bodyDraft = null } = {}) {
       if (source) await beginEdit(source.id, { bodyDraft: recovered });
       else if (await chooseBodyDraft(recovered, { canContinue: false, reason: "来源稿件已不可读取，仍可复制或保留草稿。" }) === "discard") await novelBodyDrafts.remove(recovered);
     }
+    const position = readPosition("novel", bookId);
+    if (position.no === chapterNo && position.bodyTop) $("#novelChapterBody").scrollTop = position.bodyTop;
+    writingDesk?.record(novel.stage, chapterNo, `第 ${chapterNo} 章 · ${payload.title}`);
     void novelBodyPanel.refresh(novelBodyDrafts, bookId);
     if (novel.pane === "chapters") setPane("editor");
     if (novel.stage !== "split") void refreshPreviewBudget();
@@ -3651,6 +3669,7 @@ async function importFile(file) {
     form.append("filename", file.name);
     const payload = await api("/api/novel/import", { method: "POST", body: form });
     novel.staged = payload;
+    writingDesk.legacy();
     novel.picked = new Set((payload.chapters || []).map((row) => row.i));
     novel.bookId = "";
     novel.book = null;
@@ -3821,6 +3840,7 @@ async function deleteBook(bookId, title) {
       novel.chapterRostersInflight.clear();
       setSaveState("—", "作品已删除。");
       renderAll();
+      await writingDesk.home();
     }
     toast("作品已删除");
     void renderBookDialog();
@@ -3910,7 +3930,7 @@ async function renderBookDialog() {
     if (!books.length) {
       list.replaceChildren(Object.assign(document.createElement("p"), {
         className: "novel-empty",
-        textContent: "还没有保存过作品。先导入一本 TXT 并保存。",
+        textContent: "还没有保存过作品。可以直接写剧本，也可以从小说改编。",
       }));
       return;
     }
@@ -3925,7 +3945,7 @@ async function renderBookDialog() {
       const strong = document.createElement("strong");
       strong.textContent = bookTitleLabel(book.title);
       const small = document.createElement("small");
-      small.textContent = `${book.chapter_count} 章 · ${fmtChars(book.source?.total_len || 0)} 字`;
+      small.textContent = book.writing_kind ? `${({ original: "原创剧本", adaptation: "小说改编", imported: "导入剧本" })[book.writing_kind]} · ${book.episode_count || 0} 项` : `${book.chapter_count} 章 · ${fmtChars(book.source?.total_len || 0)} 字`;
       open.append(strong, small);
       const del = document.createElement("button");
       del.type = "button";
@@ -4226,8 +4246,20 @@ function restoreLimits() {
 
 export function bindNovelEvents() {
   if (novel.initialized) return;
+  writingDesk = bindWriting("novel", {
+    open: openBook, book: () => novel.book,
+    preserve: preserveNovelBody, blocked: () => novel.busy,
+  });
+  $("#novelChapterBody")?.addEventListener("scroll", event => {
+    if (novel.chapterNo) writingDesk.record(novel.stage, novel.chapterNo, `第 ${novel.chapterNo} 章`, { bodyTop: event.target.scrollTop });
+  });
   bindBodyDraftLifecycle(novelBodyDrafts, captureNovelBody);
   prepareStagePanels();
+  bindWorkEffort("novel", $("#novelAiProvider"), $("#novelAiModel"));
+  for (const panel of document.querySelectorAll("#novelEditorBody [data-stage-panel]")) {
+    bindWorkEffort("novel", panel.querySelector('[data-novel-control="novelStageProvider"]'),
+      panel.querySelector('[data-novel-control="novelStageModel"]'));
+  }
   restoreLimits();
   restoreOutputMode();
   restoreStoryboardConfig(null);
@@ -4253,6 +4285,7 @@ export function bindNovelEvents() {
     novel.picked.clear();
     setSaveState("—", "已放弃这次导入，没有保存任何内容。");
     renderAll();
+    void writingDesk.home();
   });
   $("#novelSaveChapter")?.addEventListener("click", () => void saveManuscriptEdit());
   $("#novelRevertChapter")?.addEventListener("click", () => void cancelEdit());
@@ -4752,6 +4785,7 @@ export function bindNovelEvents() {
   // 功能页切换：进入本页时按服务端校准一次（页面刷新后也能恢复上次作品）。
   onStudioPageChange((next, detail) => {
     if (detail?.closed || next !== "novel") {
+      writingDesk.leave();
       captureNovelBody();
       void novelBodyDrafts.flush();
       // 切走就停轮询：页面隐藏后继续轮询只是白耗请求。
@@ -4761,13 +4795,13 @@ export function bindNovelEvents() {
     // 模型下拉依赖 bootstrap 的供应商配置：首屏时它可能还没到，进页面时重算一次。
     fillStageModels();
     void loadLocation();
-    if (novel.bookId) void openBook(novel.bookId);
-    else {
-      let remembered = "";
-      try { remembered = localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
-      if (remembered) void openBook(remembered);
-      else if (novel.stage !== "split") void refreshStageTasks();
-    }
+    let remembered = novel.bookId;
+    try { remembered ||= localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
+    if (writingDesk.enter(Boolean(remembered || novel.staged), Boolean(novel.staged))) return;
+    if (remembered && !novel.staged) void openBook(remembered).then(() => {
+      if (!novel.bookId && !novel.staged) void writingDesk.home();
+    });
+    else if (novel.stage !== "split") void refreshStageTasks();
   });
 
   setPane(novel.pane);

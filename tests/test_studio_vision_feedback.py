@@ -34,6 +34,7 @@ function fixture() {
   const context = vm.createContext({
     studio, $: selector => nodes.get(selector), Event: class Event {},
     api: async (url, options) => { sent.push(options.body); return pending; },
+    workEffort: () => 'low', effortText: () => '',
     renderImagePreview(){}, toast: text => messages.push(text),
     setStudioPane: pane => panes.push(pane), visionFailureDetails: () => '',
   });
@@ -50,6 +51,7 @@ const success = { text: '【图1】橘猫坐在窗边', analyzed: 1, failed: 0, 
   edit.resolve(success);
   await running;
   assert.equal(edit.sent[0].model_name, 'vision-A');
+  assert.equal(edit.sent[0].reasoning_effort, 'low');
   assert.ok(edit.input.value.startsWith('等待期间新写的文字\n\n'));
   assert.ok(edit.input.value.includes('橘猫坐在窗边'));
   assert.match(edit.studio.visionSummary.text, /发起模型 vision-A：1 张/);

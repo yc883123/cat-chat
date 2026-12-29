@@ -20,7 +20,8 @@ const elements={'#labelerCustomSystemPrompt':prompt,'#labelerSkillSelect':select
   '#labelerWriteTxtPreset':writePreset,'#labelerWriteTxtCustom':writeCustom};
 let pageListener,calls=0;
 const context=vm.createContext({console,$:key=>elements[key]||null,$$:()=>[],api:async()=>{calls++;throw new Error('unexpected request');},
-  state:{},onProvidersChanged(){},onStudioPageChange:fn=>{pageListener=fn;},setTimeout,clearTimeout,setInterval,clearInterval,
+  state:{},bindReverse:()=>({activate(){}}),bindWorkEffort(){},workEffort:()=> 'low',
+  onProvidersChanged(){},onStudioPageChange:fn=>{pageListener=fn;},setTimeout,clearTimeout,setInterval,clearInterval,
   document:{addEventListener(){}},window:{addEventListener(){}}});
 const shared=fs.readFileSync('public/js/22a-workbench-ui.js','utf8').replace(/^export /gm,'');
 vm.runInContext(shared,context);
@@ -57,6 +58,7 @@ assert.equal(output.hidden,true);assert.equal(calls,0);
         self.run_case(r"""
 select.handlers.change();
 const config=p.collectConfig();
+assert.equal(config.reasoning_effort,'low');
 assert.equal(config.system_prompt,'original');assert.equal(config.skill_id,'skill-a');assert.equal(config.engine,'chat');
 select.value='';select.handlers.change();
 assert.equal(p.collectConfig().system_prompt,'original');assert.equal(p.collectConfig().skill_id,undefined);

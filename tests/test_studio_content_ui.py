@@ -40,6 +40,7 @@ function fixture(store=storage()) {
     document:{createElement:element,createDocumentFragment:()=>element('fragment'),querySelector:selector=>selector==='.studio-result-menu'?menu:null,querySelectorAll:()=>[],body:element(),dispatchEvent(){}},
     window:{setTimeout(){},addEventListener(){},confirm:()=>true},setTimeout:()=>1,setInterval:()=>1,clearInterval(){},
     XMLHttpRequest:XHR,FormData:class{append(){}},Event:class{constructor(type){this.type=type;}},
+    workEffort:()=> 'low', effortText:()=>'', refreshWorkEfforts(){},
     workbenchStatusLabel:value=>value, syncWorkbenchHeader(){},filePanelState:{open:false},setAppView(){},renderSidebar(){},
     sidebarDesktop:()=>true,closeSidebar(){},openSidebar(){},applyFilePanelOpenClass(){},
   });
@@ -161,6 +162,9 @@ const shared=storage(),f=fixture(shared);f.p.studio.lastResult=task('parent');f.
 f.$('#studioFollowupText').value='再写一点';f.p.studio.followupImages=[{path:'/managed/a.png',name:'A'}];
 const first=f.p.submitFollowup();const firstRequest=f.requests[0];firstRequest.reject(new Error('连接断开'));await first;
 const key=firstRequest.options.body.request_key;assert.ok(key);assert.equal(f.$('#studioFollowupText').value,'再写一点');
+assert.equal(firstRequest.options.body.reasoning_effort,'low');
+assert.notEqual(f.p.prepareContentFollowup('effort','同文',[], 'low').request_key,
+                f.p.prepareContentFollowup('effort','同文',[], 'high').request_key);
 const g=fixture(shared);const pick=g.p.pickStudioTask('parent');g.requests[0].resolve({task:task('parent')});await pick;
 assert.equal(g.$('#studioFollowupText').value,'再写一点');assert.equal(g.p.studio.followupImages.length,1);
 const retry=g.p.submitFollowup();const request=g.requests[1];assert.equal(request.options.body.request_key,key);

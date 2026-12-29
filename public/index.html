@@ -662,6 +662,7 @@
             <div class="wb-media-tabs" role="group" aria-label="打标方式">
             <button class="studio-pane-btn labeler-page-btn active" type="button" aria-pressed="true" data-labeler-page-tab="preset">预设打标</button>
             <button class="studio-pane-btn labeler-page-btn" type="button" aria-pressed="false" data-labeler-page-tab="custom">自定义打标</button>
+            <button class="studio-pane-btn labeler-page-btn" type="button" aria-pressed="false" data-labeler-page-tab="reverse">图片反推</button>
             </div>
             <div class="wb-media-tabs labeler-view-tabs" role="group" aria-label="贴签匠分档">
             <button class="studio-pane-btn labeler-pane-btn" type="button" aria-pressed="false" data-labeler-pane="queue">批次</button>
@@ -676,6 +677,75 @@
               </details>
             </div>
           </header>
+          <section id="labelerReverse" class="lr-page" aria-label="图片反推" hidden>
+            <details class="lr-settings" id="lrSettings" open>
+              <summary>模型与提示词 <small id="lrSettingsModel"></small></summary>
+              <div class="lr-options">
+                <label>模型配置<select id="lrProvider"></select></label>
+                <label>模型<select id="lrModel"></select></label>
+                <div class="lr-row"><strong>系统提示词</strong>
+                  <select id="lrTemplate" aria-label="反推模板"><option value="">套用模板…</option><option value="general">通用画面描述</option><option value="photo">摄影构图</option><option value="style">绘画风格</option></select>
+                  <button type="button" class="control-button" data-lr="expand">放大编辑</button>
+                </div>
+                <textarea id="lrSystem" aria-label="系统提示词" rows="7" maxlength="100000" placeholder="描述模型的写作方式和输出格式"></textarea>
+                <label>本次要求<textarea id="lrNote" rows="5" maxlength="100000" placeholder="例如：只写光线与构图，保留英文关键词"></textarea></label>
+                <button type="button" class="control-button" data-lr="settings">保存设置</button>
+                <small id="lrOptionsNote" role="status"></small>
+              </div>
+            </details>
+            <div class="lr-work">
+              <div class="lr-row lr-toolbar">
+                <strong>参考图片</strong>
+                <button type="button" class="control-button" data-lr="folder" hidden>打开文件夹</button>
+                <button type="button" class="control-button" data-lr="images">添加图片</button>
+                <button type="button" class="control-button" data-lr="paste" hidden>粘贴</button>
+                <details class="lr-more"><summary aria-label="图片操作">⋯</summary><div>
+                  <button type="button" data-lr="readonly" hidden>只读导入文件夹</button>
+                  <button type="button" data-lr="blank" hidden>补建空白 TXT</button>
+                  <button type="button" data-lr="reload" hidden>重新读取 TXT</button>
+                  <button type="button" data-lr="remove">移除当前图</button>
+                  <button type="button" data-lr="clear">清空列表</button>
+                </div></details>
+                <input type="file" id="lrFiles" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+                <input type="file" id="lrFolder" webkitdirectory multiple hidden>
+              </div>
+              <button class="lr-preview" id="lrPreview" type="button" data-lr="zoom" aria-label="查看大图或添加图片">
+                <img id="lrImage" alt="当前参考图" hidden><span id="lrEmpty">点击添加图片，或把图片、文件夹拖到这里<small>导入只在本机预览，点击反推才上传当前图。</small></span>
+              </button>
+              <div class="lr-row lr-nav">
+                <button type="button" class="control-button" data-lr="prev">上一张</button>
+                <select id="lrSelect" aria-label="选择图片"></select>
+                <select id="lrFilter" aria-label="筛选图片"><option value="all">全部</option><option value="pending">未处理</option><option value="dirty">未保存</option><option value="failed">失败</option></select>
+                <button type="button" class="control-button" data-lr="next">下一张</button>
+              </div>
+              <div class="lr-row lr-result-bar">
+                <strong>反推结果</strong><small id="lrState" role="status"></small>
+                <button type="button" class="control-button" data-lr="copy">复制</button>
+                <button type="button" class="control-button" data-lr="txt">另存 TXT</button>
+              </div>
+              <textarea id="lrText" spellcheck="false" aria-label="反推结果" placeholder="反推后可直接修改。切图保留草稿，刷新前请保存。" disabled></textarea>
+              <div class="lr-row lr-feedback" role="status"><span id="lrFeedback"></span><button type="button" class="control-button" data-lr="candidate" hidden>查看返回稿</button></div>
+              <div class="lr-row lr-footer">
+                <label id="lrCoverBox" hidden><input type="checkbox" id="lrCover">本次覆盖已有 TXT</label>
+                <button type="button" class="control-button" data-lr="save" hidden>保存到原图旁</button>
+                <button type="button" class="control-button" data-lr="single">反推当前图</button>
+                <button type="button" class="control-button" data-lr="zip" hidden>导出 ZIP</button>
+                <button type="button" class="primary-button" data-lr="batch" hidden>批量反推</button>
+                <button type="button" class="control-button" data-lr="retry" hidden>重试反推</button>
+                <button type="button" class="control-button" data-lr="stop" hidden>处理完这张后停止</button>
+              </div>
+              <p id="lrProgress" aria-live="polite"></p>
+            </div>
+            <dialog id="lrEditDialog" class="lr-dialog">
+              <form method="dialog">
+                <strong>编辑反推要求</strong>
+                <label>系统提示词<textarea id="lrBigSystem" rows="10" maxlength="100000"></textarea></label>
+                <label>本次要求<textarea id="lrBigNote" rows="6" maxlength="100000"></textarea></label>
+                <div class="lr-row"><button class="control-button" value="cancel">取消</button><button class="primary-button" value="ok">使用这份要求</button></div>
+              </form>
+            </dialog>
+            <dialog id="lrZoomDialog" class="lr-dialog" aria-label="查看原图"><button type="button" class="control-button" data-lr="close-zoom">关闭</button><img alt="放大查看当前图片"></dialog>
+          </section>
           <div class="labeler-columns" id="labelerColumns">
             <!-- 左：批次 / 队列 / 断点状态 -->
             <aside class="labeler-queue" aria-label="批次与队列">
@@ -1208,6 +1278,9 @@
             </div>
             </div>
             <div class="novel-page-actions wb-header-actions">
+              <button class="control-button" type="button" data-writing-books>我的作品</button>
+              <button class="control-button" type="button" data-writing-new>新写一部</button>
+              <button class="control-button" type="button" data-writing-desk hidden></button>
               <button class="control-button wb-book-aside" id="novelAsideBtn" type="button" aria-controls="novelColumns" aria-expanded="false">查看说明</button>
               <button class="control-button wb-book-more" id="novelMoreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="novelMoreMenu" aria-label="更多作品操作" title="切换、导入与管理作品">⋯</button>
               <div class="wb-book-menu" id="novelMoreMenu" role="menu" popover hidden>
@@ -1240,6 +1313,7 @@
             </div>
           </div>
           </header>
+          <section class="writing-desk" id="novelWriting" aria-label="剧本创作" hidden></section>
           <div class="novel-panes" id="novelPanes" role="group" aria-label="拆书匠分档">
             <button class="studio-pane-btn novel-pane-btn" type="button" aria-pressed="false" data-novel-pane="chapters">章节</button>
             <button class="studio-pane-btn novel-pane-btn active" type="button" aria-pressed="true" data-novel-pane="editor">编辑</button>
@@ -1623,6 +1697,9 @@
             </div>
             </div>
             <div class="writer-page-actions wb-header-actions">
+              <button class="control-button" type="button" data-writing-books>我的作品</button>
+              <button class="control-button" type="button" data-writing-new>新写一部</button>
+              <button class="control-button" type="button" data-writing-desk hidden></button>
               <button class="control-button wb-book-aside" id="writerAsideBtn" type="button" aria-controls="writerNotesPane" aria-expanded="false">查看说明</button>
               <button class="control-button wb-book-more" id="writerMoreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="writerMoreMenu" aria-label="更多作品操作" title="切换、新建、导入与管理作品">⋯</button>
               <div class="wb-book-menu" id="writerMoreMenu" role="menu" popover hidden>
@@ -1659,6 +1736,7 @@
             </div>
           </div>
           </header>
+          <section class="writing-desk" id="writerWriting" aria-label="小说构思" hidden></section>
           <div class="writer-panes" id="writerPanes" role="group" aria-label="织书台分档">
             <button class="studio-pane-btn writer-pane-btn" type="button" aria-pressed="false" data-writer-pane="book">作品</button>
             <button class="studio-pane-btn writer-pane-btn active" type="button" aria-pressed="true" data-writer-pane="editor">编辑</button>
@@ -2066,6 +2144,8 @@
                     </label>
                     <div class="writer-action-bar">
                       <button class="control-button" type="button" id="writerDraftSave">保存为新版本</button>
+                      <button class="control-button" type="button" data-wd="assistant">创作助手</button>
+                      <button class="control-button" type="button" data-wd="history">版本对比</button>
                       <button class="control-button tiny" type="button" id="writerDraftReload">放弃修改</button>
                     </div>
                   </div>

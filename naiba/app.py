@@ -596,7 +596,11 @@ class NaibaChatApp:
         # 模型调用复用 Studio 任务队列，不另建模型 API。
         from naiba.writer.service import WriterService
 
+        from naiba.writing.service import WritingService
+
         self.writer = WriterService(self)
+        self.writing = WritingService(self.writer, self.novel, self.studio.jobs)
+        self.studio.jobs.runner.on_writing_finished = self.writing.finished
         try:
             writer_recovery = self.writer.recover()
             self.writer.start()
@@ -2272,17 +2276,10 @@ class NaibaChatApp:
                     name = default_name
         except (LookupError, ValueError) as exc:
             return {"error": str(exc)}, HTTPStatus.NOT_FOUND
+        from naiba.llm.work_effort import selectable_efforts
         preset = resolve_thinking(profile)
-        declared = preset.get("efforts") or {}
-        options = ["auto", "off"]
-        for effort in ("low", "medium", "high", "xhigh", "max"):
-            value = declared.get(effort)
-            if effort in {"low", "medium", "high"} and effort in declared:
-                options.append(effort)
-            elif effort in {"xhigh", "max"} and value is not None:
-                options.append(effort)
         return {
-            "options": options,
+            "options": selectable_efforts(preset),
             "source": str(preset.get("source") or "none"),
             "preset": str(preset.get("id") or "unknown"),
             "model": str(profile.get("model") or name),

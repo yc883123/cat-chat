@@ -69,7 +69,7 @@ export function bindWriterNovelContinuation({ onImported, beforeOpen = () => tru
           if (mode === "book" && !draft.booksLoaded) {
             const payload = await api("/api/novel/books");
             if (token !== epoch) return;
-            draft.books = payload.books || []; draft.booksLoaded = true; render();
+            draft.books = (payload.books || []).filter(row => !row.writing_kind); draft.booksLoaded = true; render();
           }
         }));
         choices.append(button);

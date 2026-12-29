@@ -21,7 +21,8 @@ from naiba.core.contracts import (STUDIO_PROMPT_SOURCE_KEY, STUDIO_TRACE_MESSAGE
                                   STUDIO_HISTORY_MESSAGES_KEY, STUDIO_SYSTEM_PROMPT_KEY,
                                   STUDIO_OUTPUT_CONTRACT_VERSION_KEY, STUDIO_RESULT_ARTIFACT_KEY,
                                   STUDIO_RESULT_ISSUE_KEY, STUDIO_AUTO_RETRY_KEY,
-                                  STUDIO_RESULT_FAILURE_KEY)
+                                  STUDIO_RESULT_FAILURE_KEY, WRITING_TASK_KEY, WORK_USED_EFFORTS_KEY)
+from naiba.llm.work_effort import apply_frozen, capture_efforts
 from naiba.core.exceptions import TaskCancelled
 from naiba.studio.artifacts import (ResultContentIncomplete, ResultStorageError,
                                     has_result_contract)
@@ -173,6 +174,7 @@ class StudioRunner:
         self._shutdown = False
         self._cancel_events: dict[str, threading.Event] = {}
         self._registry_lock = threading.Lock()
+        self.on_writing_finished = None
 
     # ---- 队列 ----
 
@@ -281,9 +283,13 @@ class StudioRunner:
             while True:
                 attempt_usage: dict[str, Any] = {}
                 try:
-                    with _TaskProgress(buffer, cancel_event) as progress:
-                        content = self._complete(input_data, progress.forward, cancel_event,
-                                                 attempt_usage, trace_sink)
+                    with _TaskProgress(buffer, cancel_event) as progress, capture_efforts() as levels:
+                        try:
+                            content = self._complete(input_data, progress.forward, cancel_event,
+                                                     attempt_usage, trace_sink)
+                        finally:
+                            if levels:
+                                self.store.update_task(task_id, **{WORK_USED_EFFORTS_KEY: levels})
                 except ResultContentIncomplete as exc:
                     _merge_usage(usage_sink, attempt_usage)
                     failure = self._failure_payload(exc, task_id, usage_sink)
@@ -347,6 +353,11 @@ class StudioRunner:
             cancel_event.set()
             with self._registry_lock:
                 self._cancel_events.pop(task_id, None)
+            if (task.get("input") or {}).get(WRITING_TASK_KEY) and self.on_writing_finished:
+                try:
+                    self.on_writing_finished(task_id)
+                except Exception:  # 终态已持久化，重新打开作品可继续核对。
+                    traceback.print_exc()
 
     def _empty_retry_budget(self, task: dict[str, Any]) -> int:
         """空结果自动重试预算：只给拆书匠的单阶段任务（不重跑前置成功阶段）。
@@ -431,7 +442,7 @@ class StudioRunner:
                 actual = identity[key] if key in identity else profile.get(key)
                 if actual != value:
                     raise ValueError("模型配置已改变，请重新确认配方后提交")
-        return profile
+        return apply_frozen(profile, input_data)
 
     def _complete(
         self, input_data: dict[str, Any], status_provider: Any, cancel_event: threading.Event,
@@ -499,6 +510,24 @@ class StudioRunner:
                    "cancel_event": cancel, "lock_label": "工作台TXT生成"}
         view = None
         system = str(input_data.get("system") or "")
+        if input_data.get(WRITING_TASK_KEY):
+            # 候选只请求一轮，由宿主确认完整响应；正式写章仍走原分段工具。
+            if manifest["blocks"][0].get("segments"):
+                raise ResultContentIncomplete("上次写稿未确认完成，请核对已有片段后重试")
+            history = model_history(input_data, profile, self.app.paths.data_dir)
+            check_context(profile, options, system, history)
+            text = self.app.models.complete(profile, [*_system_message(input_data), *history], options, event)
+            _merge_usage(usage_sink, getattr(self.app.models, "last_usage", {}))
+            reason = str(getattr(self.app.models, "last_finish_reason", "") or "").lower()
+            trace_sink[:] = [{"role": "assistant", "content": text or ""}]
+            self.store.artifacts.record_attempt(task, reason, usage_known=bool(usage_sink))
+            if not text or not text.strip():
+                raise ResultContentIncomplete("没有收到稿件，请重试")
+            receipt = self.store.artifacts.write_segment(task, 1, 1, text, cancel=cancel)
+            if reason in {"length", "max_tokens", "max_output_tokens", "content_filter", "tool_calls", "safety"}:
+                raise ResultContentIncomplete("稿件没有写完，已保留片段，请缩小范围后重试")
+            self.store.artifacts.complete_block(task, 1, receipt, finish_reason=reason, cancel=cancel)
+            return self.store.artifacts.read(task)[0]
         if input_data.get(STUDIO_PROMPT_SOURCE_KEY) == "skill":
             snapshot = input_data.get(STUDIO_SKILL_SNAPSHOT_KEY)
             view = ContentSnapshots(self.app.paths.data_dir).view(snapshot)

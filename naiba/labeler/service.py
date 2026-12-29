@@ -542,6 +542,19 @@ class LabelerService:
 
     # ---- 导出 ----
 
+    def api_reverse(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        from naiba.labeler.reverse import reverse_image
+        return reverse_image(self.app, body)
+
+    def api_reverse_export(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        from naiba.labeler.reverse import export_drafts
+        try:
+            return export_drafts(self._exports_dir, body), 201
+        except (ValueError, TypeError) as exc:
+            return {"error": str(exc)}, 400
+        except OSError as exc:
+            return {"error": f"无法导出：{exc}"}, 500
+
     def api_export(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         body = body if isinstance(body, dict) else {}
         fmt = str(body.get("format") or "").strip().lower()

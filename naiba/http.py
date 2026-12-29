@@ -1096,6 +1096,8 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(*self.app.studio.api_custom_import(body))
         elif path == "/api/studio/custom":
             self._json(*self.app.studio.api_custom_create(body))
+        elif path == "/api/writing":
+            self._json(*self.app.writing.api(body))
         # ---- 创作场（小说改编） ----
         elif path == "/api/novel/books":
             # 勾选章节入库（暂存 → 正式作品目录）；阶段一是文件处理，不建 Studio 任务。
@@ -1234,6 +1236,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                 )
             else:
                 self._json(*self.app.labeler.api_task_txt_open(path.split("/")[-3]))
+        elif path == "/api/labeler/reverse":
+            self._json(*self.app.labeler.api_reverse(body))
+        elif path == "/api/labeler/reverse/export":
+            self._json(*self.app.labeler.api_reverse_export(body))
         elif path == "/api/labeler/export":
             # 只收记录 ID / 查询条件 / 格式；落点由服务端决定（data/labeler/exports）。
             self._json(*self.app.labeler.api_export(body))

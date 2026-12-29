@@ -15,7 +15,8 @@ import hashlib
 from naiba.core.contracts import (STUDIO_THREAD_ID_KEY, STUDIO_PARENT_TASK_ID_KEY,
                                   STUDIO_HISTORY_MESSAGES_KEY, STUDIO_SKILL_SNAPSHOT_KEY,
                                   STUDIO_RESULT_ARTIFACT_KEY, STUDIO_LOGICAL_GENERATION_ID_KEY,
-                                  STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY)
+                                  STUDIO_RESUMED_FROM_KEY, STUDIO_RESUMED_INTO_KEY, WORK_EFFORT_KEY)
+from naiba.llm.work_effort import freeze_effort
 from naiba.studio.artifacts import has_result_contract, ResultArtifactError
 from naiba.studio.conversation import completed_history
 from naiba.studio.content import ContentSnapshots
@@ -159,7 +160,7 @@ class StudioJobManager:
         return task
 
     def followup(self, task_id: str, content: str, images: list[dict[str, Any]], *,
-                 request_key: str) -> dict[str, Any]:
+                 request_key: str, reasoning_effort: str | None = None) -> dict[str, Any]:
         source = self.store.get_task(task_id)
         if source is None:
             raise LookupError("任务不存在")
@@ -169,6 +170,8 @@ class StudioJobManager:
         if input_data.get("chunked"):
             raise StudioTaskError("分块任务不能在提词库追问")
         history = completed_history(source)
+        if reasoning_effort is not None:
+            input_data.update(freeze_effort(self.app.config, {WORK_EFFORT_KEY: reasoning_effort}, input_data))
         if input_data.get(STUDIO_SKILL_SNAPSHOT_KEY):
             ContentSnapshots(self.app.paths.data_dir).normalize_and_freeze(input_data, None)
         input_data[STUDIO_HISTORY_MESSAGES_KEY] = history

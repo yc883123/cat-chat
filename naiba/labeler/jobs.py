@@ -24,7 +24,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from naiba.core.contracts import LABELER_SUPERVISION_RULES_KEY
+from naiba.core.contracts import LABELER_SUPERVISION_RULES_KEY, WORK_EFFORT_KEY, WORK_USED_EFFORTS_KEY
+from naiba.llm.work_effort import for_profile
 from naiba.llm.profiles import resolve_profile_with_override
 from naiba.labeler import LABELER_ACTIVE_STATUSES, LABELER_RESUMABLE_STATUSES
 from naiba.labeler.engines import DEFAULT_ENGINE, ENGINE_IDS
@@ -38,7 +39,7 @@ VALID_OUTPUT_MODES = ("keywords", "phrases", "description", "both")
 # 输出语言：mixed = 标签英文 + 描述中文（历史默认）；zh / en = 标签与描述统一语言。
 VALID_LANGUAGES = ("mixed", "zh", "en")
 ALLOWED_CONFIG_KEYS = frozenset({
-    "engine", "output_mode", "language", "preset", "model_key", "model_name",
+    "engine", "output_mode", "language", "preset", "model_key", "model_name", WORK_EFFORT_KEY,
     "confidence_threshold", "max_tags", "custom_prompt", "subject_filter",
     "concurrency", "retry_limit", "timeout_seconds", "prompt_version",
     "trigger_word", "system_prompt", "skill_id", "write_txt",
@@ -53,7 +54,7 @@ ALLOWED_CONFIG_KEYS = frozenset({
 # skill_id/skill_revision（chat 引擎档）同理：skill_revision 由服务端对 Skill 目录
 # 内容算摘要（防客户端谎报），Skill 内容变更后指纹变、旧标注不再复用。
 FINGERPRINT_KEYS = (
-    "engine", "output_mode", "language", "preset", "model_key", "model_name",
+    "engine", "output_mode", "language", "preset", "model_key", "model_name", WORK_EFFORT_KEY,
     "confidence_threshold", "max_tags", "custom_prompt", "subject_filter", "prompt_version",
     "trigger_word", "system_prompt", "skill_id", "skill_revision",
     # 并发监督档的结果身份：打标员集合、监督模型与版本化监督策略都会改变正式
@@ -161,7 +162,7 @@ def _normalize_trigger_word(raw: Any) -> dict[str, Any]:
     return {"enabled": enabled, "value": value}
 
 
-def _model_ref(app: Any, raw: Any, *, label: str) -> dict[str, str]:
+def _model_ref(app: Any, raw: Any, *, label: str, frozen: bool = False) -> dict[str, str]:
     """校验一个「供应商 + 模型」引用：字段白名单、profile 有效、必须在线。
 
     客户端只能给非秘密标识；API Key / base_url / profile 内容一律不收。
@@ -169,7 +170,7 @@ def _model_ref(app: Any, raw: Any, *, label: str) -> dict[str, str]:
     """
     if not isinstance(raw, dict):
         raise LabelerTaskError(f"{label}必须是包含 model_key 与 model_name 的对象")
-    unknown = set(raw) - {"model_key", "model_name"}
+    unknown = set(raw) - {"model_key", "model_name", WORK_EFFORT_KEY}
     if unknown:
         names = ", ".join(sorted(map(str, unknown)))
         raise LabelerTaskError(f"{label}包含不支持的字段：{names}")
@@ -186,14 +187,17 @@ def _model_ref(app: Any, raw: Any, *, label: str) -> dict[str, str]:
             f"{label}选的是本地模型：并发打标只支持在线 API 供应商，"
             "请换在线模型或关闭并发打标"
         )
+    result = {"model_key": model_key, "model_name": model_name}
     try:
-        resolve_profile_with_override(app.config, model_key, model_name)
+        profile = resolve_profile_with_override(app.config, model_key, model_name)
+        if WORK_EFFORT_KEY in raw:
+            result[WORK_EFFORT_KEY] = for_profile(profile, raw[WORK_EFFORT_KEY], follow=not frozen)
     except (ValueError, KeyError) as exc:
         raise LabelerTaskError(f"{label}的模型配置不可用：{exc}") from exc
-    return {"model_key": model_key, "model_name": model_name}
+    return result
 
 
-def _normalize_worker_slots(app: Any, raw: Any) -> list[dict[str, str]]:
+def _normalize_worker_slots(app: Any, raw: Any, *, frozen: bool = False) -> list[dict[str, str]]:
     """有序打标员槽位：1–9 个，允许重复选同一供应商/模型。"""
     if not isinstance(raw, list):
         raise LabelerTaskError("workers 必须是数组")
@@ -202,12 +206,12 @@ def _normalize_worker_slots(app: Any, raw: Any) -> list[dict[str, str]]:
     if len(raw) > MAX_WORKERS:
         raise LabelerTaskError(f"打标员槽位最多 {MAX_WORKERS} 个")
     return [
-        _model_ref(app, row, label=f"第 {index + 1} 个打标员槽位")
+        _model_ref(app, row, label=f"第 {index + 1} 个打标员槽位", frozen=frozen)
         for index, row in enumerate(raw)
     ]
 
 
-def normalize_config(app: Any, raw: Any, *, allow_legacy_language: bool = False) -> dict[str, Any]:
+def normalize_config(app: Any, raw: Any, *, allow_legacy_language: bool = False, frozen: bool = False) -> dict[str, Any]:
     """白名单校验并归一化 config；顺带校验模型 profile（不落任何密钥）。
 
     ``allow_legacy_language``：继续/恢复旧任务时放行「英文标签 + 中文描述（mixed）+
@@ -265,13 +269,14 @@ def normalize_config(app: Any, raw: Any, *, allow_legacy_language: bool = False)
         raise LabelerTaskError("未开启并发打标时不要提交打标员或监督员配置")
     workers: list[dict[str, str]] = []
     supervisor: dict[str, str] = {}
+    effort = {}
     if concurrency_enabled:
         if not is_custom:
             raise LabelerTaskError("并发打标只在自定义打标下可用")
-        workers = _normalize_worker_slots(app, raw.get("workers"))
+        workers = _normalize_worker_slots(app, raw.get("workers"), frozen=frozen)
         if raw.get("supervisor") is None:
             raise LabelerTaskError("开启并发打标后要选择监督员模型")
-        supervisor = _model_ref(app, raw.get("supervisor"), label="监督员")
+        supervisor = _model_ref(app, raw.get("supervisor"), label="监督员", frozen=frozen)
         # 顶层 model_key/model_name 是历史展示字段：并发档固定取第一个槽位，
         # 不让客户端构造「顶层模型」与「槽位模型」不一致的快照。
         model_key = workers[0]["model_key"]
@@ -282,7 +287,9 @@ def normalize_config(app: Any, raw: Any, *, allow_legacy_language: bool = False)
         try:
             # 只校验配置能解析（供应商存在、模型名非空）；云端与本地后端都允许，
             # 本地后端由 runtime 自己的全局执行锁串行化。
-            resolve_profile_with_override(app.config, model_key, model_name)
+            profile = resolve_profile_with_override(app.config, model_key, model_name)
+            if WORK_EFFORT_KEY in raw:
+                effort[WORK_EFFORT_KEY] = for_profile(profile, raw[WORK_EFFORT_KEY], follow=not frozen)
         except (ValueError, KeyError) as exc:
             raise LabelerTaskError(f"模型配置不可用：{exc}") from exc
     try:
@@ -321,6 +328,7 @@ def normalize_config(app: Any, raw: Any, *, allow_legacy_language: bool = False)
         "preset": preset,
         "model_key": model_key,
         "model_name": model_name,
+        **effort,
         "confidence_threshold": round(confidence, 3),
         "max_tags": max_tags,
         "custom_prompt": custom_prompt,
@@ -364,6 +372,13 @@ def config_fingerprint(config: dict[str, Any]) -> str:
     旧任务指纹一致，已有标注照常复用；启用或关闭都会在开启时区分。
     """
     payload = {key: config.get(key) for key in FINGERPRINT_KEYS}
+    if payload.get(WORK_EFFORT_KEY) in (None, "auto"):
+        payload.pop(WORK_EFFORT_KEY, None)
+    if config.get("concurrency_enabled"):
+        def fingerprint_ref(ref):
+            return {k: v for k, v in ref.items() if k != WORK_EFFORT_KEY or v != "auto"}
+        payload["workers"] = [fingerprint_ref(w) for w in payload.get("workers") or []]
+        payload["supervisor"] = fingerprint_ref(payload.get("supervisor") or {})
     trigger = payload.get("trigger_word")
     if not (isinstance(trigger, dict) and trigger.get("enabled")
             and str(trigger.get("value") or "").strip()):
@@ -660,7 +675,7 @@ class LabelerJobManager:
         # 内部摘要不是客户端参数；先核对源快照，再交规范化重新计算。
         config.pop("skill_revision", None)
         config.pop(LABELER_SUPERVISION_RULES_KEY, None)
-        config = normalize_config(self.app, config, allow_legacy_language=True)
+        config = normalize_config(self.app, config, allow_legacy_language=True, frozen=True)
         if skill_revision and str(config.get("skill_revision") or "") != skill_revision:
             raise LabelerTaskError("源任务使用的 Skill 已变化；为避免换规则重试，请按当前 Skill 新建批次")
         if config.get("concurrency_enabled") and config[LABELER_SUPERVISION_RULES_KEY] != supervision_rules:
@@ -842,10 +857,12 @@ class LabelerJobManager:
             if not isinstance(row, dict):
                 return "这批的模型配置不完整；请按当前设置新建批次"
             try:
-                resolve_profile_with_override(
+                profile = resolve_profile_with_override(
                     self.app.config, str(row.get("model_key") or ""),
                     str(row.get("model_name") or ""),
                 )
+                if WORK_EFFORT_KEY in row:
+                    for_profile(profile, row[WORK_EFFORT_KEY])
             except (ValueError, KeyError) as exc:
                 return f"上次用的模型配置不可用：{exc}；请按当前设置新建批次"
         return ""
@@ -904,6 +921,8 @@ class LabelerJobManager:
             "preset": "custom" if str(config.get("system_prompt") or "").strip()
                       else canonical_preset_id(config.get("preset")),
             "model_name": config.get("model_name") or "",
+            WORK_USED_EFFORTS_KEY: task.get(WORK_USED_EFFORTS_KEY) or {},
+            **({WORK_EFFORT_KEY: config[WORK_EFFORT_KEY]} if WORK_EFFORT_KEY in config else {}),
             "output_mode": config.get("output_mode") or "",
             "concurrency_enabled": concurrency_enabled,
             "worker_count": len(config.get("workers") or []) if concurrency_enabled else 0,

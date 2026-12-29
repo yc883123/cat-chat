@@ -293,6 +293,35 @@ FRONTEND_PROVIDERS_CHANGED_HOOK = "onProvidersChanged"
 
 # Workbench generation rules are explicit per request; saved defaults are never
 # applied by the task runner. Followups and retries reuse the frozen input.
+# New workbench projects opt in. Studio carries the exact candidate target and
+# generation identity; a candidate is never a current chapter or script version.
+WRITER_REPORT_AVAILABLE_KEY = "continuity_report_available"
+WRITING_KIND_KEY = "writing_kind"
+WRITING_CREATE_KEY = "writing_create_key"
+WRITING_TASK_KEY = "writing_candidate"
+WRITING_EPISODE_COUNT_KEY = "episode_count"
+WRITING_PROJECT_KEY = "writing_project"
+WRITING_KINDS = frozenset({"prose", "original", "adaptation", "imported"})
+
+
+class WritingTask(TypedDict):
+    book_id: str
+    action: str
+    target: str
+    request_key: str
+    base_revision: int
+    batch: int
+
+
+# Workbench clients send auto to follow the exact model. Stored tasks keep the
+# resolved choice; absent means legacy. Actual attempts are grouped by role.
+WORK_EFFORT_KEY = "reasoning_effort"
+WORK_USED_EFFORTS_KEY = "used_reasoning_efforts"
+WORK_VISION_EFFORT_KEY = "work_vision_effort"
+LABELER_REVERSE_SINGLE_SEND = "reverse_single_send"
+LABELER_REVERSE_IMAGE_KEY = "image_ref"
+WORK_EFFORT_CHOICES = ("auto", "off", "low", "medium", "high", "xhigh", "max")
+
 STUDIO_SYSTEM_PROMPT_KEY = "system_prompt"
 WORK_GLOBAL_SYSTEM_PROMPT_KEY = "global_system_prompt"
 WORK_GLOBAL_SYSTEM_PROMPT_REVISION_KEY = "global_system_prompt_revision"

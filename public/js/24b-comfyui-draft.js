@@ -124,6 +124,7 @@ function payload(draft, convert) {
     draft: { title: text(draft.title, 240), unload_after: draft.unload_after === true,
       schemes: list(draft.schemes, 50).map(scheme) },
     convert: { template: text(convert.template, 512), provider: text(convert.provider, 256), model: text(convert.model, 512),
+      ...(convert.reasoning_effort ? { reasoning_effort: text(convert.reasoning_effort, 16) } : {}),
       system_prompt: text(convert.system_prompt) } };
 }
 

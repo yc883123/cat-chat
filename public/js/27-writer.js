@@ -11,14 +11,18 @@
 // ============================================================
 
 import { $, api, applyModelSkinFor, copyText, localFileUrl, onProvidersChanged, randomUuid, state, toast } from "./01-core.js";
+import { bindWorkEffort, workEffort, effortText } from "./22i-work-effort.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { isPywebview, saveLocalFile } from "./03-media.js";
 import { onStudioPageChange, setStudioPage } from "./22-navigation.js";
 import { bindWorkSystemPrompt } from "./22d-work-prompt.js";
 import { hasResultArtifact, resultArtifactText, renderResultArtifact } from "./22e-result-artifact.js";
 import { bindWriterNovelContinuation } from "./27a-writer-continuation.js";
+import { bindWriting, readPosition } from "./22g-writing.js";
 import { bindWorkbenchDialogReturn, bindWorkbenchMenu, watchWorkbenchSize, workbenchWidth } from "./22a-workbench-ui.js";
 import { bindBodyDraftLifecycle, bodyDraftMatches, chooseBodyDraft, createBodyDraftPanel, createBodyDraftSession } from "./22b-body-drafts.js";
+
+let writingDesk;
 
 const writerBodyPanel = createBodyDraftPanel({ module: "writer", host: "#studioPageWriter", statusHost: "#writerDraftPanel", open: openWriterBodyDraft });
 const writerBodyDrafts = createBodyDraftSession({ onStatus: (status) => writerBodyPanel.status(status) });
@@ -518,7 +522,7 @@ function fillProviderModels(providerKeys = null) {
 function readModel(providerField, modelField) {
   const providerKey = writer[providerField] || "";
   const modelName = writer[modelField] || "";
-  return { model_key: providerKey, model_name: modelName };
+  return { model_key: providerKey, model_name: modelName, reasoning_effort: workEffort("writer", providerKey, modelName) };
 }
 
 // ============================================================
@@ -1567,6 +1571,11 @@ function renderContinuity() {
 
 async function loadContinuityReport() {
   if (!writer.bookId) return;
+  if (writer.book?.continuity_report_available === false) {
+    writer.continuityReport = null;
+    renderContinuity();
+    return;
+  }
   try {
     const payload = await api(`/api/writer/books/${encodeURIComponent(writer.bookId)}/continuity`);
     if (writer.bookId !== payload.report?.book_id) return;
@@ -1586,6 +1595,8 @@ async function runContinuityCheck() {
     const payload = await api(`/api/writer/books/${encodeURIComponent(writer.bookId)}/continuity/run`, {
       method: "POST", body: {},
     });
+    if (payload.report?.book_id !== writer.bookId) return;
+    writer.book.continuity_report_available = true;
     writer.continuityReport = payload.report || null;
     renderContinuity();
     toast("连贯性检查完成；结果只报告，不改正文");
@@ -2247,7 +2258,10 @@ function renderPipeline() {
       : pipeline.status === "done" ? "ok" : waiting || pipeline.status === "conflict" ? "wait" : "bad"}`;
   }
   const model = $("#writerPipelineModel");
-  if (model) model.textContent = String(pipeline.request_snapshot?.model_name || "模型未记录");
+  if (model) {
+    const used = writer.pipelineTask?.id === pipeline.current_task_id ? effortText(writer.pipelineTask) : "";
+    model.textContent = [pipeline.request_snapshot?.model_name || "模型未记录", used || effortText(pipeline.request_snapshot)].filter(Boolean).join(" · ");
+  }
   const taskLine = $("#writerPipelineTask");
   if (taskLine) {
     const taskStatus = String(pipeline.task_status || writer.pipelineTask?.status || "");
@@ -2610,6 +2624,7 @@ async function submitPipeline(kind, opts = {}) {
       chapter_no: chapterNo || undefined,
       model_key: model.model_key,
       model_name: model.model_name,
+      reasoning_effort: model.reasoning_effort,
       char_count: writer.charCount,
       side_count: writer.sideCount,
       part_no: partNo || undefined,
@@ -2921,14 +2936,13 @@ function persistDraftAfterSave() {
   else clearWriterDraft(writer.bookId);
 }
 
-/** 打开作品时尝试恢复草稿：只认版本号对得上的那份，其余一律当过期丢掉。 */
+/** 版本不同的设定和大纲只提供对照，不能把别处保存的新稿替换掉。 */
 function applyWriterDraft(bookId, book) {
   const draft = readWriterDraft(bookId);
   if (!draft) return { setup: false, outline: false };
   const serverRevision = book?.revision ?? null;
   if (draft.revision === undefined || String(draft.revision) !== String(serverRevision)) {
-    clearWriterDraft(bookId);
-    return { setup: false, outline: false };
+    return { setup: false, outline: false, conflict: draft };
   }
   let setup = false;
   let outline = false;
@@ -3038,7 +3052,14 @@ async function openBook(bookId, { keepEdits = false, keepStage = false } = {}) {
     const restored = keep
       ? { setup: false, outline: false }
       : applyWriterDraft(bookId, payload.book);
-    if (!keepStage && !sameBook) writer.stage = "setup";
+    const position = readPosition("writer", bookId);
+    if (!keepStage && !sameBook) {
+      writer.stage = ["setup", "outline", "chapter", "draft"].includes(position.stage) ? position.stage : "setup";
+      if (writer.stage === "draft" && position.no) {
+        if (writer.chapters.some(r => r.no === position.no)) writer.chapterNo = position.no;
+        else { writer.stage = "chapter"; toast("上次编辑的章节已不在目录中，请重新选择"); }
+      }
+    }
     if (restored.setup) writer.setupDirty = false;
     if (restored.outline) writer.partsDirty = false;
     try { localStorage.setItem(LAST_BOOK_KEY, bookId); } catch (_error) { /* storage may be unavailable */ }
@@ -3060,6 +3081,31 @@ async function openBook(bookId, { keepEdits = false, keepStage = false } = {}) {
     }
     if (writer.chapterNo && writer.stage === "draft" && !writer.draftDirty) {
       await openChapter(writer.chapterNo, { silent: true });
+    }
+    if (token !== writer.bookToken) return false;
+    await writingDesk.opened(writer.book, sameBook);
+    if (token !== writer.bookToken) return false;
+    if (!keep) {
+      document.querySelectorAll("#studioPageWriter [data-old-writing-draft]").forEach(node => node.remove());
+      if (restored.conflict) {
+        const old = restored.conflict;
+        const partsText = parts => (parts || []).map(r => `${r.title}\n${r.text}`).join("\n\n");
+        for (const [id, oldText, currentText] of [
+          ["writerSetupPanel", old.setup && renderSetupText(old.setup), renderSetupText(payload.setup)],
+          ["writerOutlinePanel", partsText(old.parts), partsText(payload.outline?.parts)],
+        ]) {
+          if (!oldText || oldText === currentText) continue;
+          const panel = document.createElement("details");
+          panel.dataset.oldWritingDraft = "1";
+          const summary = document.createElement("summary");
+          summary.textContent = "作品已在别处修改，点此对比本机草稿";
+          const comparison = document.createElement("pre");
+          comparison.className = "writer-outline-view";
+          comparison.textContent = `已保存到作品\n${currentText}\n\n本机草稿（未覆盖当前稿）\n${oldText}`;
+          panel.append(summary, comparison);
+          $(`#${id} .wb-book-stage-body`)?.prepend(panel);
+        }
+      }
     }
     void refreshPlan();
     return true;
@@ -3150,6 +3196,7 @@ async function deleteBook(bookId, title) {
       clearWriterDraft(bookId);
       try { localStorage.removeItem(LAST_BOOK_KEY); } catch (_error) { /* storage may be unavailable */ }
       renderAll();
+      await writingDesk.home();
     }
     await renderBooksDialog();
   } catch (error) {
@@ -3260,6 +3307,9 @@ async function openChapter(chapterNo, { silent = false, bodyDraft = null, pipeli
       writerBodyPanel.status("restored");
       renderDraft();
     }
+    const position = readPosition("writer", bookId);
+    if (position.no === writer.chapterNo && position.bodyTop) $("#writerDraftContent").scrollTop = position.bodyTop;
+    if (writingDesk?.owns(bookId)) writingDesk.record(writer.stage, writer.chapterNo, `第 ${writer.chapterNo} 章 · ${payload.title}`, { bodyTop: $("#writerDraftContent").scrollTop });
     void writerBodyPanel.refresh(writerBodyDrafts, bookId);
     void refreshPlan();
     return true;
@@ -3806,7 +3856,7 @@ async function startSplit() {
     return;
   }
   if (choice === "overwrite" && !window.confirm(
-    `要清空现有 ${existing} 章吗？\n预检通过后，将删除章节目录与全部正文版本，不能恢复；之后从第 1 章重新拆。`,
+    `要清空现有 ${existing} 章吗？\n${writer.chapters.map(row => `第 ${row.no} 章 ${row.title}（${row.version_count || 0} 版正文）`).join("\n")}\n预检通过后，将删除上述章节目录与全部正文版本，不能恢复；之后从第 1 章重新拆。`,
   )) return;
   writer.splitOperation = true;
   try {
@@ -4606,7 +4656,7 @@ async function openManageRecord(key) {
       const token = writer.manage.token;
       const { task } = await api(`/api/studio/tasks/${encodeURIComponent(taskId)}`);
       if (writer.bookId !== bookId || writer.manage.token !== token || !isCurrentRecord()) return;
-      if (head) head.textContent = String(task.title || "生成记录");
+      if (head) head.textContent = [task.title || "生成记录", effortText(task)].filter(Boolean).join(" · ");
       if (meta) meta.textContent = `${TASK_STATUS_LABELS[String(task.status || "")] || task.status} · ${fmtTime(task.created_at)}`;
       body.textContent = resultArtifactText(task) || task.result_artifact?.error || task.error || "（没有内容）";
       renderResultArtifact(body, task, { scope: `${bookId}:manage:${taskId}`,
@@ -4788,6 +4838,7 @@ function setStage(stage) {
   if (writer.draftOperation || writer.splitOperation) return;
   const next = ["setup", "outline", "chapter", "draft"].includes(stage) ? stage : "setup";
   writer.stage = next;
+  writingDesk?.record(next, writer.chapterNo, { setup: "设定", outline: "大纲", chapter: "章节目录", draft: `正文 · 第 ${writer.chapterNo || 1} 章` }[next]);
   renderEditor();
   renderSide();
   renderChapters();
@@ -4877,10 +4928,10 @@ function closeExportMenu() {
 
 function prepareEditorLayout() {
   const stages = {
-    setup: ["writerSetupGenerate", "会依次生成五项设定，共调用 5 次模型"],
-    outline: ["writerOutlineGenerate", "生成当前分部调用一次模型，旧版本保留"],
+    setup: ["writerSetupGenerate", "会依次生成五项设定，每项可能分多次请求"],
+    outline: ["writerOutlineGenerate", "生成当前分部，可能分多次请求，旧版本保留"],
     chapter: ["writerSplitStart", "按拆分设置分批调用模型，先确认再开始"],
-    draft: ["writerDraftGenerate", "整章生成调用一次模型，保存为本章新版本"],
+    draft: ["writerDraftGenerate", "依次生成本章正文和章末状态，可能分多次请求，旧稿保留"],
   };
   for (const [stage, [buttonId, copy]] of Object.entries(stages)) {
     const panel = document.querySelector(`#studioPageWriter [data-writer-stage-panel="${stage}"]`);
@@ -4930,8 +4981,51 @@ export function bindWriterEvents() {
     if (event.detail.bookId) void openBook(String(event.detail.bookId));
   });
   if (writer.initialized) return;
+  writingDesk = bindWriting("writer", {
+    open: openBook, book: () => writer.book,
+    preserve: () => { writeWriterDraft(writer.bookId); return preserveWriterBody(); },
+    blocked: () => writer.busy || writer.draftOperation || writer.splitOperation,
+    dirty: () => writer.draftDirty,
+    chapter: () => ({ chapter: writer.chapter, input: $("#writerDraftContent"), dirty: writer.draftDirty }),
+    select: selectChapterVersion, model: () => readModel("draftProviderKey", "draftModelName"),
+    legacy: async (stage, no) => {
+      const id = writer.bookId;
+      if (!await openBook(id, { keepStage: true, keepEdits: writer.setupDirty || writer.partsDirty || writer.draftDirty })) return;
+      if (id !== writer.bookId) return;
+      setStage(stage);
+      setPane("editor");
+      if (stage === "draft" && no) await openChapter(no);
+    },
+    write: async (no, model, rules, details) => {
+      if (writer.chapterNo !== no || !writer.chapter || writer.chapter.current_version_id || writer.draftDirty) {
+        toast("这一章已有正文或草稿，请先核对，不会自动重写");
+        return;
+      }
+      await submitPipeline("chapter", { chapterNo: no, model, extraNote: [details, rules && `题材建议（以明确要求为先）：${rules}`].filter(Boolean).join("\n") });
+    },
+    settings: () => {
+      const input = $("#writerImportSettingsInput").cloneNode();
+      input.removeAttribute("id");
+      input.addEventListener("change", async () => {
+        const files = [...input.files].filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+        if (!files.length || files.reduce((size, f) => size + f.size, 0) > 12 * 1024 * 1024) return toast("请选择含有 .md 或 .txt 的设定集，合计不能超过 12 MB");
+        if (!confirm(`新建作品并导入这 ${files.length} 份设定文件？`)) return;
+        try {
+          const { book } = await api("/api/writer/books", { method: "POST", body: { title: files[0].webkitRelativePath.split("/")[0] } });
+          if (await openBook(book.id)) await importSettingsFolder(files);
+        } catch (error) { fail("导入设定失败", error); }
+      }, { once: true });
+      input.click();
+    },
+  });
+  $("#writerDraftContent")?.addEventListener("scroll", event => {
+    if (writer.chapterNo) writingDesk.record(writer.stage, writer.chapterNo, `第 ${writer.chapterNo} 章`, { bodyTop: event.target.scrollTop });
+  });
   bindBodyDraftLifecycle(writerBodyDrafts, captureWriterBody);
   prepareEditorLayout();
+  for (const [providerId, modelId] of providerModelPairs) {
+    bindWorkEffort("writer", $(`#${providerId}`), $(`#${modelId}`));
+  }
   restoreLimits();
   writer.initialized = true;
   onProvidersChanged((providerKeys) => {
@@ -5585,6 +5679,7 @@ export function bindWriterEvents() {
   // ---- 功能页切换 ----
   onStudioPageChange((next, detail) => {
     if (detail?.closed || next !== "writer") {
+      writingDesk.leave();
       captureWriterBody();
       void writerBodyDrafts.flush();
       // 切走就停轮询：页面隐藏后继续轮询只是白耗请求。
@@ -5605,12 +5700,13 @@ export function bindWriterEvents() {
     // 进页不重填：草稿/未保存修改一律优先于服务端已保存版本（keepStage 同理，
     // 否则在正文页切走再回来会被踢回设定页）。
     const unsaved = writer.setupDirty || writer.draftDirty || writer.partsDirty;
+    let remembered = writer.bookId;
+    try { remembered ||= localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
+    if (writingDesk.enter(Boolean(remembered))) return;
     if (writer.bookId) void openBook(writer.bookId, { keepEdits: unsaved, keepStage: true });
-    else {
-      let remembered = "";
-      try { remembered = localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
-      if (remembered) void openBook(remembered);
-    }
+    else if (remembered) void openBook(remembered).then(ok => {
+      if (!ok && !writer.bookId && writer.visible) void writingDesk.home();
+    });
   });
 
   // 页面被刷新/关窗时把草稿落一次（定时器来不及跑）。

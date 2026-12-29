@@ -16,15 +16,15 @@ export function getContentFollowup(taskId) {
   return followupReceipts().reverse().find((row) => row.task_id === taskId) || null;
 }
 
-export function prepareContentFollowup(taskId, text, images) {
+export function prepareContentFollowup(taskId, text, images, effort = "auto") {
   const rows = followupReceipts();
   const refs = images.map(({ path, thumb_path = "", name = "" }) => ({ path, thumb_path, name }));
   const existing = rows.find((row) => row.task_id === taskId && row.user_request === text
-    && JSON.stringify(row.images) === JSON.stringify(refs));
+    && (row.reasoning_effort || "auto") === effort && JSON.stringify(row.images) === JSON.stringify(refs));
   if (existing) {
-    return { user_request: text, images: refs, request_key: existing.request_key };
+    return { user_request: text, images: refs, request_key: existing.request_key, reasoning_effort: existing.reasoning_effort };
   }
-  const request = { user_request: text, images: refs, request_key: randomUuid() };
+  const request = { user_request: text, images: refs, request_key: randomUuid(), reasoning_effort: effort };
   sessionStorage.setItem(FOLLOWUP_RECEIPTS_KEY, JSON.stringify([
     ...rows, { task_id: taskId, ...request },
   ]));

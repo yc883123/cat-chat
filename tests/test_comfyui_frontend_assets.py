@@ -1099,8 +1099,8 @@ assert.equal(toggle.checked,false,'成功后复位，不受批量草稿影响');
         # 结果页产物卡的视频封面：进入视野才读首帧，三条挂载点全接同一个升级观察器。
         self.assertIn("onMount: batchPreviewVideoPreload", js)
         self.assertIn("batchPreviewVideoPreload(host);", js)
-        # 拆书匠分镜交接落到批量档：「从分镜队列导入」直接可见；单次档不再接分镜队列。
-        handoff = js[js.index("function onStoryboardHandoff("):js.index("const batch = {")]
+        # 拆书匠和对话交接只进批量填单，单次档不接收队列。
+        handoff = js[js.index("function onBatchItemsHandoff("):js.index("const batch = {")]
         self.assertIn('setComfyuiPane("batch");', handoff)
         self.assertNotIn("comfyuiStoryboard", js)
         self.assertNotIn("renderStoryboardQueue", js)

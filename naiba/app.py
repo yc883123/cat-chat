@@ -503,11 +503,6 @@ class NaibaChatApp:
         from naiba.tools.providers.comfyui import ComfyUIProvider
 
         self.tool_registry.register_provider(ComfyUIProvider(self))
-        # 造梦机对话域 Provider（计划 2026-11-17）：七个 dream_* 工具（普通工具，
-        # 走 ToolExecutor 真实权限链；仅限「造梦机对话」工具集的会话启用）。
-        from naiba.tools.providers.dream import DreamToolProvider
-
-        self.tool_registry.register_provider(DreamToolProvider(self))
         from naiba.capability import CapabilityRuntime
 
         self.capabilities = CapabilityRuntime(self)

@@ -966,6 +966,13 @@ export function mediaProductsMarkup(metadata = {}) {
   return `<div class="media-products"><div class="media-products-label">本轮媒体产物</div><div class="media-products-list">${rows}</div></div>`;
 }
 
+// 仅供历史消息展示，不作为当前可用工具。
+const retiredToolLabels = new Map([
+  ['dream_workflows', '看造梦机工作流'], ['dream_workflow_details', '看造梦机参数'],
+  ['dream_prepare', '预检造梦机参数'], ['dream_submit', '提交造梦机生成'],
+  ['dream_task_status', '查造梦机进度'], ['dream_task_cancel', '取消造梦机任务'], ['dream_task_wait', '等造梦机完成'],
+]);
+
 export function toolRunMarkup(run = {}, markerClass = '', options = {}) {
   // 协作派单/退回/查记录：result 里是 crew_action JSON 时渲染成交接卡；
   // 解析失败或动作不在白名单 → 原样回退到下面的裸 pre（一字不动）。
@@ -983,7 +990,7 @@ export function toolRunMarkup(run = {}, markerClass = '', options = {}) {
   const statusText = run.success ? '已执行' : '执行失败';
   const reasonHtml = run.reason ? `<span class="tool-step-reason">${escapeHtml(run.reason)}</span>` : '';
   return `<details class="tool-run${markerClass}" data-state="${state}">
-    <summary><span class="tool-step-dot" aria-hidden="true"></span><span class="tool-step-status">${statusText}</span><code class="tool-step-name">${escapeHtml(run.tool)}</code>${reasonHtml}</summary>
+    <summary><span class="tool-step-dot" aria-hidden="true"></span><span class="tool-step-status">${statusText}</span><code class="tool-step-name">${escapeHtml(retiredToolLabels.get(run.tool) || run.tool)}</code>${reasonHtml}</summary>
     <pre>${escapeHtml(JSON.stringify(run.arguments || {}, null, 2))}\n\n${escapeHtml(run.result || '')}</pre>
   </details>${toolMediaMarkup(run)}`;
 }

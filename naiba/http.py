@@ -845,10 +845,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             with_schemes = str(query.get("with_schemes", [""])[0]).lower() in {"1", "true", "yes"}
             self._json(*self.app.comfyui.api_batch(
                 path.rsplit("/", 1)[-1], with_schemes=with_schemes))
-        elif path.startswith("/api/comfyui/workflows/") and path.endswith("/chat-config"):
-            # 造梦机「对话参数」：读取按工作流指纹绑定的对话用途指认。
-            self._json(*self.app.comfyui.api_chat_config_get(path.split("/")[-2]))
-        elif path.startswith("/api/comfyui/workflows/"):
+        elif path.startswith("/api/comfyui/workflows/") and path.count("/") == 4:
             self._json(*self.app.comfyui.api_workflow(path.rsplit("/", 1)[-1]))
         elif path == "/api/comfyui/tasks":
             query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
@@ -2094,10 +2091,6 @@ class RequestHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
-        if path.startswith("/api/comfyui/workflows/") and path.endswith("/chat-config"):
-            # 造梦机「对话参数」：保存按工作流指纹绑定的对话用途指认（计划 2026-11-17 §5.4）。
-            self._json(*self.app.comfyui.api_chat_config_set(path.split("/")[-2], body))
-            return
         self._json({"error": "接口不存在"}, HTTPStatus.NOT_FOUND)
 
     def do_DELETE(self) -> None:
@@ -2147,10 +2140,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             if body is None:
                 return
             self._json(*self.app.labeler.api_annotations_clear())
-        elif path.startswith("/api/comfyui/workflows/") and path.endswith("/chat-config"):
-            # 造梦机「对话参数」：重置（删除）这份工作流的对话用途指认；不改工作流本体。
-            self._json(*self.app.comfyui.api_chat_config_delete(path.split("/")[-2]))
-        elif path.startswith("/api/comfyui/workflows/"):
+        elif path.startswith("/api/comfyui/workflows/") and path.count("/") == 4:
             self._json(*self.app.comfyui.api_workflow_delete(path.rsplit("/", 1)[-1]))
         # ---- 创作场（小说改编） ----
         elif path.startswith("/api/novel/books/") and "/manuscripts/" in path:

@@ -23,6 +23,7 @@ const workflow = {
 
 async function checkViewport(browser, viewport) {
   workflow.workflow_fingerprint = 'draft-smoke-v1';
+  workflow.params_fingerprint = 'params-v1';
   const page = await browser.newPage({ viewport });
   const errors = [];
   let mediaChecks = 0;
@@ -135,8 +136,14 @@ async function checkViewport(browser, viewport) {
     await openDraft();
     await page.waitForFunction(() => document.querySelector('[data-batch-item="script"]')?.value === '人工剧本：刷新前最后一次输入。');
 
-    // 工作流已被外部改过时保留文字，旧素材与参数不能未经核对继续提交。
+    // 只改了参数清单以外的工作流内容，映射和素材仍能直接恢复。
     workflow.workflow_fingerprint = 'draft-smoke-v2';
+    await page.reload({ waitUntil: 'networkidle' });
+    await openDraft();
+    await uploadedThumb().waitFor({ state: 'visible' });
+    assert.equal(await page.locator('[data-batch-action="confirm-restored-workflow"]').count(), 0);
+    // 参数清单变化时保留文字，旧素材与参数不能未经核对继续提交。
+    workflow.params_fingerprint = 'params-v2';
     await page.reload({ waitUntil: 'networkidle' });
     await openDraft();
     await page.locator('[data-batch-action="confirm-restored-workflow"]').waitFor({ state: 'visible' });

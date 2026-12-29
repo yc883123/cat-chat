@@ -1322,12 +1322,10 @@ async function main() {
   await page.locator('#novelStoryboardSend').click();
   await page.waitForTimeout(700);
   check('发送后切到造梦机页', await page.locator('#studioPageComfyui').isVisible());
-  // 交接现在落到批量生成页的「从分镜队列导入」，不再有独立队列条。
-  await page.locator('#comfyuiPanes [data-comfyui-pane="batch"]').click();
-  await page.waitForTimeout(400);
+  // 发送后应直接看到批量填单的来源和条数，不手动切页签。
   const importStoryboardBtn = page.locator('[data-batch-action="import-storyboard"]');
-  check('造梦机批量页带两条分镜队列',
-    (await importStoryboardBtn.innerText()).includes('（2 条）'),
+  check('造梦机批量页带两条拆书匠分镜',
+    await importStoryboardBtn.isVisible() && (await importStoryboardBtn.innerText()) === '从拆书匠导入（2 条）',
     await importStoryboardBtn.innerText());
   // 回创作场：写法还在，可一键恢复默认。
   await page.locator('#studioPages [data-studio-page="novel"]').click();

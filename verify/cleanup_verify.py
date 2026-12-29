@@ -47,7 +47,6 @@ KEEP = {
     "release_ui_smoke.py", "comfyui_draft_smoke.cjs",
     "comfyui_navigation_smoke.cjs",
     "comfyui_history_smoke.cjs", "_serve_comfyui_history.py",
-    "comfyui_chat_config_smoke.cjs", "comfyui_chat_config_smoke.py", "_serve_chat_config_smoke.py",
     "comfyui_image_container_smoke.cjs", "_serve_comfyui_image_container.py",
     "novel_outline_continue_smoke.cjs", "_serve_novel_outline_continue.py",
     "novel_storyboard_versions_smoke.cjs", "_serve_novel_storyboard_versions.py",

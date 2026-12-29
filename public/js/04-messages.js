@@ -226,6 +226,37 @@ export async function jobWaitAction(waitId, action) {
   }
 }
 
+// 用回复原文拆分，渲染后的列表在 textContent 里已经没有编号了。
+function batchPromptItems(content) {
+  const text = String(content || '').replace(/\r\n?/g, '\n');
+  const entries = [];
+  let current = null;
+  for (const line of text.split('\n')) {
+    const marker = line.match(/^\s*(?:\d+(?:[、．)）]|\.(?!\d))\s*|[-*+•]\s+)(.*)$/u);
+    if (marker) {
+      current = [marker[1]];
+      entries.push(current);
+    } else if (!line.trim() || /^\s*(?:#{1,6}\s|```)/.test(line)) {
+      current = null;
+    } else if (current) {
+      current.push(line);
+    }
+  }
+  const parts = entries.length ? entries.map((lines) => lines.join('\n')) : text.split(/\n[ \t]*\n/);
+  return parts.map((part) => part.trim())
+    .filter((prompt) => /\S\s*\S\s*\S/u.test(prompt) && !/^#{1,6}\s[^\n]*$/.test(prompt))
+    .map((prompt, index) => ({ no: index + 1, head: '', prompt }));
+}
+
+export function sendMessageToComfyui(content) {
+  const items = batchPromptItems(content);
+  if (!items.length) {
+    toast('没识别出提示词列表，可以手动复制粘贴');
+    return;
+  }
+  document.dispatchEvent(new CustomEvent('naiba:batch-items-handoff', { detail: { source: 'chat', items } }));
+}
+
 export function messageElement(message, temporary = false, {
   auxConversationId = '',
   mediaView = null,
@@ -326,9 +357,14 @@ export function messageElement(message, temporary = false, {
       ? `<button data-delete-message title="删除这条回复（保留提问；10 秒内可撤销）">删除</button>`
       : '';
     const usageHtml = temporary ? '' : usageMarkup({ ...(metadata.usage || {}), performance: metadata.performance || metadata.usage?.performance }, message.created_at);
+    const sendToComfyui = !memberActions && !crewAuthor && !auxConversationId && !temporary && message.id && message.role === 'assistant';
+    if (sendToComfyui) row.__batchPromptText = message.content || '';
+    const batchButton = sendToComfyui
+      ? '<button type="button" data-send-to-comfyui title="把这条回复里的提示词带到造梦机批量生成，不会自动提交">发送到造梦机</button>'
+      : '';
     const footerHtml = temporary
       ? ''
-      : `<div class="message-footer">${usageHtml}<div class="message-actions"><button data-copy-message>复制</button>${regenerateButton}${deleteButton}${sessionButton}</div></div>`;
+      : `<div class="message-footer">${usageHtml}<div class="message-actions"><button data-copy-message>复制</button>${regenerateButton}${deleteButton}${sessionButton}${batchButton}</div></div>`;
     row.innerHTML = `
       <div class="message-card">
         <div class="message-header">

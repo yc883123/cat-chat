@@ -30,14 +30,11 @@ logger = logging.getLogger("naiba.run.job_waits")
 # 统一低频核对：无需为每条等待占一个线程，也不做无限延长承诺。
 JOB_WAIT_POLL_SECONDS = 5.0
 # 续答 Run 只允许读取既有任务结果（来源 Run 已授权范围还要再交一次）。
-# dream_task_status 是造梦机原生目标（comfy-task:/comfy-batch: 前缀）的只读
-# 读取口（计划 2026-11-17 §7.5：只读 resolver 向各自服务查询真实状态）。
-JOB_WAIT_RESULT_TOOLS = ("job_status", "job_output", "job_wait", "dream_task_status")
+JOB_WAIT_RESULT_TOOLS = ("job_status", "job_output", "job_wait")
 
 # ---- 类型化等待目标（计划 2026-11-17 §7.5） ----
 # 普通后台 Job 保持裸 ID（旧记录兼容）；造梦机原生任务/批次带类型前缀。
-# 前缀常量与 naiba/comfyui/dream.py::encode_wait_target 同口径（字符串契约，
-# 两侧各自定义，改动必须同步 tests/test_comfyui_dream.py）。
+# 兼容旧版已登记的造梦机等待记录，仍可按原任务 ID 查询结果。
 WAIT_KIND_JOB = "job"
 WAIT_KIND_COMFY_TASK = "comfy-task"
 WAIT_KIND_COMFY_BATCH = "comfy-batch"

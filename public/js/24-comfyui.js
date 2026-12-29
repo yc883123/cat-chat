@@ -8,7 +8,7 @@
 import { $, api, localFileUrl, onProvidersChanged, state, toast } from "./01-core.js";
 import { loadModelCatalog } from "./07-models-agents.js";
 import { attachmentThumbUrl, collectMediaPreviewItems, isPywebview, mediaKind, saveLocalFile } from "./03-media.js";
-import { currentStudioPage, isStudioOpen, onStudioPageChange, setStudioPage } from "./22-navigation.js";
+import { currentStudioPage, isStudioOpen, onStudioPageChange, openStudioView, setStudioPage } from "./22-navigation.js";
 import { bindWorkbenchDetails, watchWorkbenchSize } from "./22a-workbench-ui.js";
 import { BATCH_H3_BASE_TEMPLATE, BATCH_H3_REFERENCE_TEMPLATE, buildBatchConvertRequest } from "./24a-comfyui-convert.js";
 import { createHistoryViewport } from "./24b-comfyui-history.js";
@@ -53,7 +53,8 @@ const comfyui = {
   drafts: new Map(),       // 主表单用户已填的值 {工作流id|node_id|field_name: value}；重绘与刷新都保留，点「默认」才清
   uploadingSlot: "",       // 正在上传的媒体槽 key（防并发点选；批量拖拽时是各 key 拼接，仍为真值即锁住）
   mediaGroupsCollapsed: {}, // 媒体分组卡折叠状态 {kind: true}；只存内存，不落盘、不进 visible_params
-  storyboardQueue: [],    // 拆书匠「分镜生图」发来的提示词；只存内存，刷新即清
+  batchHandoffQueue: null, // 待导入的 { source, items }；只存内存，刷新即清
+  localHandoff: false,     // 对话跳转只显示本机填单，用户读取工作流时再启动正常刷新
   resultsSegment: "single", // 结果页两档：single = 单次任务+产物；batch = 批次列表
   clearMode: false,
   clearSelection: new Set(),
@@ -63,7 +64,6 @@ const comfyui = {
   batchClearSelection: new Set(),
   batchClearEpoch: 0,
   batchClearRequest: null, // 批次档的勾选式清除；与单次档互不影响，删除请求同样跨切页存活。
-  chatConfig: null,   // 「对话参数」弹窗草稿 {workflowId, workflowName, fingerprint, bindings, params}；关弹窗即弃
 };
 
 // ============================================================
@@ -334,11 +334,6 @@ export function bindComfyuiEvents() {
   });
   watchWorkbenchSize($("#studioPageComfyui"), () => {});
   bindWorkbenchDetails($("#studioPageComfyui"));
-  // 造梦机助手会话专属「对话参数」入口（A6b）：点击打开同一个配置弹窗；
-  // 显示状态随会话切换同步。只在初始化绑一次，切会话不重复绑定。
-  $("#dreamerChatConfigEntry")?.addEventListener("click", () => void openDreamerChatConfigFromComposer());
-  document.addEventListener("naiba:conversation-changed", syncDreamerChatConfigEntry);
-  syncDreamerChatConfigEntry();
   $("#comfyuiSaveCurrentAs")?.addEventListener("click", openSaveAsDialog);
   $("#comfyuiSaveAsCancel")?.addEventListener("click", closeSaveAsDialog);
   $("#comfyuiSaveAsConfirm")?.addEventListener("click", () => void confirmSaveAs());
@@ -385,8 +380,9 @@ export function bindComfyuiEvents() {
   if (comfyui.unsubscribePage) comfyui.unsubscribePage();
   comfyui.unsubscribePage = onStudioPageChange((page, detail = {}) => {
     flushBatchDraft();
+    comfyui.localHandoff = page === "comfyui" && Boolean(detail.localOnly);
     if (page === "comfyui" && !detail.closed && isStudioOpen()) {
-      void enterPage();
+      if (!comfyui.localHandoff) void enterPage();
     } else {
       // 离开造梦机页：再次生成草稿与临时历史批次编辑都不跨页面滞留。
       if (comfyui.rerun || comfyui.rerunLoading) dropRerunDraft();
@@ -425,16 +421,6 @@ export function bindComfyuiEvents() {
   $("#comfyuiOpenOutputs")?.addEventListener("click", () => void openOutputsFolder());
   $("#comfyuiParamsSave")?.addEventListener("click", () => void saveParamsConfig());
   $("#comfyuiParamsCancel")?.addEventListener("click", closeParamsDialog);
-  // 「对话参数」弹窗（造梦机助手）：行是每次打开重建的，删除走容器事件委托。
-  $("#comfyuiChatConfigAddBtn")?.addEventListener("click", addChatConfigBinding);
-  $("#comfyuiChatConfigSave")?.addEventListener("click", () => void saveChatConfig());
-  $("#comfyuiChatConfigReset")?.addEventListener("click", () => void resetChatConfig());
-  $("#comfyuiChatConfigCancel")?.addEventListener("click", closeChatConfigDialog);
-  $("#comfyuiChatConfigPurpose")?.addEventListener("change", onChatConfigPurposeChange);
-  $("#comfyuiChatConfigList")?.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-chat-config-remove]");
-    if (button) removeChatConfigBinding(button.dataset.chatConfigRemove);
-  });
   // 参数清单搜索：边输边滤（行是每次打开重建的，过滤只藏不删）。
   $("#comfyuiParamsSearch")?.addEventListener("input", filterParamsPicker);
   $("#comfyuiParamsPicker")?.addEventListener("change", () => {
@@ -495,11 +481,11 @@ export function bindComfyuiEvents() {
     batchHost.addEventListener("drop", onBatchDrop);
   }
   window.addEventListener("pagehide", flushBatchDraft);
-  // 分镜队列：拆书匠跨页交接，只进批量生成。
-  document.addEventListener("naiba:storyboard-handoff", onStoryboardHandoff);
+  document.addEventListener("naiba:batch-items-handoff", onBatchItemsHandoff);
 }
 
 async function enterPage() {
+  comfyui.localHandoff = false;
   void refreshHealth();
   void refreshWorkflows();
   void refreshTasks();
@@ -573,6 +559,7 @@ function setComfyuiPane(pane) {
   } else {
     stopBatchPolling();
   }
+  if (pane !== "batch" && comfyui.localHandoff) void enterPage();
   refreshHistoryViews();
 }
 
@@ -716,6 +703,12 @@ async function refreshWorkflows() {
       renderParamForm();
     }
     renderWorkflowList();
+    // 直接进入批量页时，列表往往晚于填单返回。只补下拉选项，不重绘用户正在编辑的条目。
+    if (batchPaneVisible()) {
+      document.querySelectorAll('#comfyuiBatchBody [data-batch-select="workflow"]').forEach((select) => {
+        select.innerHTML = batchWorkflowOptions(batchSchemeOf(select.dataset.scheme)?.workflow_id);
+      });
+    }
   } catch (error) {
     toast(`读取工作流列表失败：${error.message}`);
   }
@@ -752,25 +745,12 @@ function renderWorkflowList() {
     del.dataset.comfyuiDeleteWorkflow = row.id;
     del.title = "删除这份工作流";
     del.textContent = "删除";
-    // 「对话参数」入口（计划 2026-11-17 §5.4：不新增造梦机分页，入口放工作流卡上；
-    // 对话里缺配置时，造梦机助手也是引导到这同一个弹窗）。
-    const chat = document.createElement("button");
-    chat.type = "button";
-    chat.className = "comfyui-workflow-chat-config";
-    chat.dataset.comfyuiChatConfig = row.id;
-    chat.title = "指认允许造梦机助手在对话里修改的参数";
-    chat.textContent = "对话参数";
-    card.append(title, meta, chat, del);
+    card.append(title, meta, del);
     list.append(card);
   }
 }
 
 async function onWorkflowListClick(event) {
-  const chatBtn = event.target.closest("[data-comfyui-chat-config]");
-  if (chatBtn) {
-    await openChatConfigDialog(chatBtn.dataset.comfyuiChatConfig);
-    return;
-  }
   const del = event.target.closest("[data-comfyui-delete-workflow]");
   if (del) {
     const id = del.dataset.comfyuiDeleteWorkflow;
@@ -797,318 +777,6 @@ async function onWorkflowListClick(event) {
     await selectWorkflow(id);
     // 四档互斥整页：选好工作流直接跳到单次生成档填参数。
     setComfyuiPane("run");
-  }
-}
-
-// ============================================================
-// 对话参数（造梦机助手；计划 2026-11-17 §5.4）
-// ============================================================
-// 指认表按工作流 ID + 指纹保存在服务端；这里只负责编辑与保存，不解释节点地址。
-// 对话侧的工具（dream_*）按用途 ID 引用这里的绑定；未指认的参数对话不能改。
-
-// 用途 → 允许的槽位 field_type（与 naiba/comfyui/dream.py::_PURPOSE_SLOT_TYPES 同口径）。
-const CHAT_CONFIG_PURPOSE_TYPES = {
-  positive_prompt: new Set(["text"]),
-  negative_prompt: new Set(["text"]),
-  size: new Set(["number", "text"]),
-  seed: new Set(["seed"]),
-  number: new Set(["number"]),
-  enum: new Set(["text", "number", "bool"]),
-  text: new Set(["text"]),
-  bool: new Set(["bool"]),
-  media: new Set(["image", "audio", "video"]),
-};
-const CHAT_CONFIG_PURPOSE_LABELS = {
-  positive_prompt: "正向提示词", negative_prompt: "负向提示词", size: "输出尺寸",
-  seed: "随机种子", number: "数值参数", enum: "枚举参数", text: "文本参数",
-  bool: "开关参数", media: "参考素材",
-};
-const CHAT_CONFIG_ASK_LABELS = {
-  always: "每次必答", on_mention: "提到再改", keep_default: "保持默认",
-};
-// enum 用途只允许带候选的下拉槽（避免指认成自由文本却按枚举解释）。
-function chatConfigSlotAllowed(purpose, slot) {
-  const allowed = CHAT_CONFIG_PURPOSE_TYPES[purpose];
-  if (!allowed) return false;
-  const type = String(slot.field_type || "");
-  if (!allowed.has(type)) return false;
-  if (purpose === "enum" && String(slot.control || "") !== "combo") return false;
-  if (purpose === "size" && type === "text" && String(slot.control || "") !== "combo") {
-    return false; // 原生比例/MP 槽是带候选的文本/数字槽，自由文本不算
-  }
-  return true;
-}
-
-async function openChatConfigDialog(workflowId) {
-  const dialog = $("#comfyuiChatConfigDialog");
-  if (!dialog || !workflowId) return;
-  const error = $("#comfyuiChatConfigError");
-  if (error) error.textContent = "";
-  comfyui.chatConfig = { workflowId, workflowName: "", fingerprint: "", bindings: [], params: [] };
-  try {
-    // 详情与配置并行拉：详情给槽位清单（可能触发懒升级重扫，与页面行为一致）。
-    const [detailPayload, configPayload] = await Promise.all([
-      api(`/api/comfyui/workflows/${encodeURIComponent(workflowId)}`),
-      api(`/api/comfyui/workflows/${encodeURIComponent(workflowId)}/chat-config`).catch(() => null),
-    ]);
-    const entry = detailPayload.workflow || {};
-    comfyui.chatConfig.workflowName = entry.name || "";
-    comfyui.chatConfig.params = Array.isArray(entry.params) ? entry.params : [];
-    comfyui.chatConfig.fingerprint = String(configPayload?.workflow_fingerprint || entry.workflow_fingerprint || "");
-    const config = configPayload?.chat_config;
-    if (config && Array.isArray(config.bindings)) {
-      comfyui.chatConfig.bindings = JSON.parse(JSON.stringify(config.bindings));
-    }
-  } catch (error) {
-    toast(`读取对话参数失败：${error.message}`);
-    return;
-  }
-  renderChatConfigDialog();
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "");
-}
-
-function closeChatConfigDialog() {
-  const dialog = $("#comfyuiChatConfigDialog");
-  if (!dialog) return;
-  if (typeof dialog.close === "function") dialog.close();
-  else dialog.removeAttribute("open");
-  comfyui.chatConfig = null;
-}
-
-// ---- 造梦机助手会话：对话侧「对话参数」宿主入口（设计 §5.4 / 口径 A6b）----
-// 仅当前会话 Agent 是 dreamer 时显示；点开的是造梦机工作流卡同一个配置弹窗。
-// 会话切换靠 08 广播的 naiba:conversation-changed 广播同步，不反向 import 08。
-function currentConversationIsDreamer() {
-  const conversation = state.conversations.find((item) => item.id === state.conversationId);
-  let agentId = String(conversation?.agent_id || '');
-  if (!agentId) agentId = String(state.bootstrap?.default_agent_id || '');
-  return agentId === 'dreamer';
-}
-
-export function syncDreamerChatConfigEntry() {
-  const button = $("#dreamerChatConfigEntry");
-  if (!button) return;
-  button.hidden = !currentConversationIsDreamer();
-}
-
-async function openDreamerChatConfigFromComposer() {
-  let workflowId = String(comfyui.selectedId || '');
-  if (!workflowId && Array.isArray(comfyui.workflows) && comfyui.workflows.length) {
-    workflowId = String(comfyui.workflows[0].id || '');
-  }
-  if (!workflowId) {
-    // 造梦机页还没打开过、工作流目录未加载：现拉一次再取第一份。
-    await refreshWorkflows().catch(() => {});
-    if (Array.isArray(comfyui.workflows) && comfyui.workflows.length) {
-      workflowId = String(comfyui.workflows[0].id || '');
-    }
-  }
-  if (!workflowId) {
-    toast('请先到造梦机导入一份工作流，再打开「对话参数」指认');
-    return;
-  }
-  await openChatConfigDialog(workflowId);
-}
-
-function chatConfigSlotLabel(slot) {
-  const base = String(slot.label || `${slot.node_id} · ${slot.field_name}`);
-  const current = slot.field_type === "seed"
-    ? "随机"
-    : String(slot.default ?? "").slice(0, 40);
-  return current ? `${base}（当前：${current}）` : base;
-}
-
-function renderChatConfigDialog() {
-  const draft = comfyui.chatConfig;
-  if (!draft) return;
-  const title = $("#comfyuiChatConfigTitle");
-  if (title) title.textContent = `对话参数 · ${draft.workflowName || draft.workflowId}`;
-  const fingerprintRow = $("#comfyuiChatConfigFingerprint");
-  if (fingerprintRow) {
-    fingerprintRow.textContent = draft.fingerprint
-      ? `绑定指纹 ${draft.fingerprint.slice(0, 12)}…（工作流被修改后这份配置会整体失效）`
-      : "尚未取得工作流指纹";
-  }
-  renderChatConfigList();
-  renderChatConfigSlotOptions();
-}
-
-function renderChatConfigList() {
-  const box = $("#comfyuiChatConfigList");
-  if (!box) return;
-  box.textContent = "";
-  const bindings = comfyui.chatConfig?.bindings || [];
-  if (!bindings.length) {
-    const empty = document.createElement("p");
-    empty.className = "comfyui-chat-config-empty";
-    empty.textContent = "还没有指认任何参数。造梦机助手在对话里只能填写下面指认过的用途；至少建议指认「正向提示词」。";
-    box.append(empty);
-    return;
-  }
-  for (const binding of bindings) {
-    const row = document.createElement("div");
-    row.className = "comfyui-chat-config-row";
-    const head = document.createElement("div");
-    head.className = "comfyui-chat-config-row-head";
-    const badge = document.createElement("span");
-    badge.className = `comfyui-chat-config-purpose is-${binding.purpose}`;
-    badge.textContent = CHAT_CONFIG_PURPOSE_LABELS[binding.purpose] || binding.purpose;
-    const name = document.createElement("strong");
-    name.textContent = binding.display_name;
-    head.append(badge, name);
-    const slots = document.createElement("div");
-    slots.className = "comfyui-chat-config-row-slots";
-    const params = comfyui.chatConfig?.params || [];
-    slots.textContent = (binding.slots || []).map((slot) => {
-      const found = params.find((item) => item.node_id === slot.node_id && item.field_name === slot.field_name);
-      const label = found ? String(found.label || `${slot.node_id} · ${slot.field_name}`) : `${slot.node_id} · ${slot.field_name}`;
-      return slot.name ? `${slot.name}＝${label}` : label;
-    }).join("；");
-    const meta = document.createElement("div");
-    meta.className = "comfyui-chat-config-row-meta";
-    const tags = [CHAT_CONFIG_ASK_LABELS[binding.ask] || binding.ask];
-    if (binding.per_item) tags.push("批量可逐条");
-    if (binding.description) tags.push(binding.description);
-    meta.textContent = tags.join(" · ");
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "comfyui-chat-config-remove";
-    del.dataset.chatConfigRemove = binding.id;
-    del.textContent = "移除";
-    row.append(head, slots, meta, del);
-    box.append(row);
-  }
-}
-
-function renderChatConfigSlotOptions() {
-  const picker = $("#comfyuiChatConfigSlots");
-  const purposeSelect = $("#comfyuiChatConfigPurpose");
-  if (!picker || !purposeSelect) return;
-  picker.textContent = "";
-  const purpose = String(purposeSelect.value || "positive_prompt");
-  const params = comfyui.chatConfig?.params || [];
-  let shown = 0;
-  for (const slot of params) {
-    if (!chatConfigSlotAllowed(purpose, slot)) continue;
-    shown += 1;
-    // 行 = label>checkbox+文字：整行可点。checkbox 已按 §九.169 作用域还原原生尺寸。
-    const row = document.createElement("label");
-    row.className = "comfyui-chat-config-slot-row";
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.value = `${slot.node_id}|${slot.field_name}`;
-    const text = document.createElement("span");
-    text.className = "comfyui-chat-config-slot-text";
-    text.textContent = chatConfigSlotLabel(slot);
-    row.append(box, text);
-    picker.append(row);
-  }
-  if (!shown) {
-    const empty = document.createElement("p");
-    empty.className = "comfyui-chat-config-empty";
-    empty.textContent = "这份工作流没有匹配该用途的槽位";
-    picker.append(empty);
-  }
-}
-
-function onChatConfigPurposeChange() {
-  const name = $("#comfyuiChatConfigName");
-  const purpose = String($("#comfyuiChatConfigPurpose")?.value || "");
-  if (name && !name.value.trim()) {
-    name.value = CHAT_CONFIG_PURPOSE_LABELS[purpose] || "";
-  }
-  renderChatConfigSlotOptions();
-}
-
-function addChatConfigBinding() {
-  const draft = comfyui.chatConfig;
-  if (!draft) return;
-  const error = $("#comfyuiChatConfigError");
-  const purpose = String($("#comfyuiChatConfigPurpose")?.value || "");
-  const name = String($("#comfyuiChatConfigName")?.value || "").trim();
-  const ask = String($("#comfyuiChatConfigAsk")?.value || "on_mention");
-  const perItem = Boolean($("#comfyuiChatConfigPerItem")?.checked);
-  const description = String($("#comfyuiChatConfigDesc")?.value || "").trim();
-  const picker = $("#comfyuiChatConfigSlots");
-  const picked = picker ? Array.from(picker.querySelectorAll('input[type="checkbox"]:checked') || [])
-    .map((box) => String(box.value || ""))
-    .filter(Boolean) : [];
-  const fail = (message) => { if (error) error.textContent = message; };
-  if (!name) return fail("请给这条参数起个显示名（对话里按这个名字交流）");
-  if (!picked.length) return fail("请在参数槽位里勾选至少一个槽位");
-  if (purpose === "size" && picked.length > 2) return fail("输出尺寸最多指认宽高两个槽位");
-  const bindings = draft.bindings;
-  if (bindings.length >= 32) return fail("一份配置最多 32 条绑定");
-  if (bindings.some((item) => item.display_name === name)) {
-    return fail(`已经有叫「${name}」的绑定了，换个名字或先移除旧条目`);
-  }
-  const id = `b${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
-  bindings.push({
-    id,
-    purpose,
-    display_name: name,
-    description,
-    slots: picked.map((key) => {
-      const [nodeId, fieldName] = key.split("|");
-      return { node_id: nodeId, field_name: fieldName, name: "" };
-    }),
-    ask,
-    per_item: perItem && purpose !== "positive_prompt" && purpose !== "negative_prompt",
-  });
-  if (error) error.textContent = "";
-  const nameInput = $("#comfyuiChatConfigName");
-  if (nameInput) nameInput.value = "";
-  const descInput = $("#comfyuiChatConfigDesc");
-  if (descInput) descInput.value = "";
-  renderChatConfigList();
-}
-
-function removeChatConfigBinding(bindingId) {
-  const draft = comfyui.chatConfig;
-  if (!draft) return;
-  draft.bindings = draft.bindings.filter((item) => item.id !== bindingId);
-  renderChatConfigList();
-}
-
-async function saveChatConfig() {
-  const draft = comfyui.chatConfig;
-  if (!draft) return;
-  const error = $("#comfyuiChatConfigError");
-  const save = $("#comfyuiChatConfigSave");
-  if (save) save.disabled = true;
-  try {
-    await api(`/api/comfyui/workflows/${encodeURIComponent(draft.workflowId)}/chat-config`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        workflow_fingerprint: draft.fingerprint,
-        bindings: draft.bindings,
-      }),
-    });
-    toast(`已保存对话参数（${draft.bindings.length} 条绑定），造梦机助手可以按这份指认填参`);
-    closeChatConfigDialog();
-    await refreshWorkflows();
-  } catch (err) {
-    if (error) error.textContent = `保存失败：${err.message}`;
-  } finally {
-    if (save) save.disabled = false;
-  }
-}
-
-async function resetChatConfig() {
-  const draft = comfyui.chatConfig;
-  if (!draft) return;
-  if (!window.confirm("重置这份工作流的对话参数？已保存的指认会被删除，工作流本身不受影响。")) return;
-  try {
-    await api(`/api/comfyui/workflows/${encodeURIComponent(draft.workflowId)}/chat-config`, { method: "DELETE" });
-    toast("已重置对话参数");
-    comfyui.chatConfig.bindings = [];
-    renderChatConfigList();
-    await refreshWorkflows();
-  } catch (error) {
-    const box = $("#comfyuiChatConfigError");
-    if (box) box.textContent = `重置失败：${error.message}`;
   }
 }
 
@@ -4795,11 +4463,25 @@ function onOutputGridClick(event) {
 }
 
 // ============================================================
-// 分镜队列（拆书匠「分镜生图」跨页交接）：只进批量生成，导入成条目表的提示词。
-// 队列只存内存：刷新页面即清空，产物不在这里长期保存。
+// 对话和拆书匠共用一份待导入队列，成功写入条目表后才清空。
 // ============================================================
 
-function onStoryboardHandoff(event) {
+function batchHandoffSource(source) {
+  return source === "chat" ? "对话" : "拆书匠";
+}
+
+function batchHandoffLabel() {
+  const queue = comfyui.batchHandoffQueue;
+  return queue ? `从${batchHandoffSource(queue.source)}导入（${queue.items.length} 条）` : "导入提示词";
+}
+
+function batchNeedsWorkflowLoad(scheme) {
+  return comfyui.localHandoff && (!comfyui.workflows.length || (scheme?.restoreDraft && !scheme.detailRequest));
+}
+
+function onBatchItemsHandoff(event) {
+  const source = event.detail?.source;
+  if (source !== "chat" && source !== "novel") return;
   const raw = Array.isArray(event.detail?.items) ? event.detail.items : [];
   const items = raw
     .map((item, index) => ({
@@ -4809,11 +4491,21 @@ function onStoryboardHandoff(event) {
     }))
     .filter((item) => item.prompt);
   if (!items.length) return;
-  comfyui.storyboardQueue = items;
-  if (currentStudioPage() !== "comfyui") setStudioPage("comfyui");
-  // 直接落到批量档：分镜提示词只走批量这一条路。
+  const previous = comfyui.batchHandoffQueue;
+  if (previous && !window.confirm(`还有一批未导入的 ${previous.items.length} 条内容（来自${batchHandoffSource(previous.source)}），要替换掉吗？`)) return;
+  comfyui.batchHandoffQueue = { source, items };
+  if (!isStudioOpen()) openStudioView({ page: "comfyui", localOnly: true });
+  else if (currentStudioPage() !== "comfyui") setStudioPage("comfyui");
+  // 上次可能停在跑批进度页；只停止显示进度，不取消后台生成。
+  if (batch.view === "run") {
+    stopBatchPolling();
+    batch.view = "draft";
+  }
   setComfyuiPane("batch");
-  toast(`已带入 ${items.length} 条分镜提示词：在批量生成页点「从分镜队列导入」`);
+  const scheme = batch.draft?.schemes[0];
+  const firstStep = scheme?.detail ? "" : batchNeedsWorkflowLoad(scheme)
+    ? "先点「读取工作流」，选好后再" : "先给方案 1 选好工作流，再";
+  toast(`${firstStep}点「${batchHandoffLabel()}」，把提示词加到方案 1`);
 }
 // ============================================================
 // 批量生成（2026-11-05 拍板方案 A）：一批 = 方案列表 × 条目表，
@@ -4908,10 +4600,10 @@ function loadBatchDraft() {
       restoreDraft: scheme, restoreNeedsReview: scheme.needs_review,
     })) };
     batch.draftSavedText = encodeBatchDraft(batch.draft, batch.convert);
-    setBatchDraftStatus("草稿已恢复，正在核对工作流和素材");
+    setBatchDraftStatus(comfyui.localHandoff ? "已打开本机草稿" : "草稿已恢复，正在核对工作流和素材");
     for (const scheme of batch.draft.schemes) {
-      if (scheme.workflow_id) void loadBatchWorkflowDetail(scheme, scheme.workflow_id, scheme.restoreDraft);
-      else scheme.restoreDraft = null;
+      if (!scheme.workflow_id) scheme.restoreDraft = null;
+      else if (!comfyui.localHandoff) void loadBatchWorkflowDetail(scheme, scheme.workflow_id, scheme.restoreDraft);
     }
   } catch (error) {
     setBatchDraftStatus(`草稿未恢复：${error?.name === "SecurityError" ? "本机存储不可用" : "保存内容损坏或版本不兼容"}`, true);
@@ -4997,7 +4689,13 @@ async function checkBatchRestoredFiles(scheme) {
   }
 }
 
-// ---- 映射记忆（按工作流指纹；结构 = 三个写入位 + 素材口顺序）----
+// ---- 映射记忆（同一工作流内按参数指纹复用，避免不同工作流共用相同的参数清单）----
+
+function batchMappingFingerprint(scheme) {
+  const detail = scheme.detail;
+  return detail?.params_fingerprint ? `${scheme.workflow_id}:${detail.params_fingerprint}`
+    : detail?.workflow_fingerprint || detail?.fingerprint || "";
+}
 
 function batchMappingMemoryKey(fingerprint) {
   return `cfBatchMapping:${fingerprint}`;
@@ -5084,28 +4782,27 @@ function toggleBatchItemSkip(scheme, itemIndex, portOrdinal) {
   renderBatch();
 }
 
+function batchMappingCandidates(detail) {
+  const slots = detail?.params || [];
+  const positive = slots.filter((slot) => slot.field_type === "text" && slot.role === "positive_prompt");
+  const multiline = slots.filter((slot) => slot.field_type === "text" && slot.control === "multiline"
+    && slot.role !== "negative_prompt");
+  const duration = slots.filter((slot) => slot.field_type === "number"
+    && /时长|duration/i.test(`${slot.node_title || ""} ${slot.label || ""}`));
+  const resolution = slots.filter((slot) => (slot.field_type === "number"
+      || (slot.field_type === "text" && (slot.candidates || []).length))
+    && /分辨率|画幅|width|height|resolution|size/i.test(`${slot.node_title || ""} ${slot.label || ""}`));
+  return { prompt: positive.length ? positive : multiline, duration, resolution };
+}
+
 function batchMappingFromWorkflow(detail) {
-  // 预选建议（2026-11-05 拍板）：唯一语义正文槽 / 唯一标签命中的时长、分辨率槽；
-  // 只是映射区里预先选中的值，用户随时改、随时清。素材口默认勾上必填槽。
+  // 唯一候选才预选；多选项在映射区列出来，不替用户决定。
   const mapping = {
     prompt_slot: null, duration_slot: null, resolution_slot: null,
     extra_points: [], media_ports: [],
   };
-  const slots = detail?.params || [];
-  const positive = slots.filter((slot) => slot.role === "positive_prompt");
-  const multiline = slots.filter((slot) => slot.field_type === "text" && slot.control === "multiline");
-  const preselect = positive.length === 1 ? positive[0] : multiline.length === 1 ? multiline[0] : null;
-  if (preselect) mapping.prompt_slot = { node_id: String(preselect.node_id), field_name: String(preselect.field_name) };
-  const durationHits = slots.filter((slot) => slot.field_type === "number"
-    && /时长|duration/i.test(`${slot.node_title || ""} ${slot.label || ""}`));
-  if (durationHits.length === 1) {
-    mapping.duration_slot = { node_id: String(durationHits[0].node_id), field_name: String(durationHits[0].field_name) };
-  }
-  const resolutionHits = slots.filter((slot) => (slot.field_type === "number"
-      || (slot.field_type === "text" && (slot.candidates || []).length))
-    && /分辨率|画幅|width|height|resolution|size/i.test(`${slot.node_title || ""} ${slot.label || ""}`));
-  if (resolutionHits.length === 1) {
-    mapping.resolution_slot = { node_id: String(resolutionHits[0].node_id), field_name: String(resolutionHits[0].field_name) };
+  for (const [point, candidates] of Object.entries(batchMappingCandidates(detail))) {
+    if (candidates.length === 1) mapping[`${point}_slot`] = parseSlotKey(slotKeyOf(candidates[0]));
   }
   mapping.media_ports = batchMediaCandidates(detail).map((slot) => ({
     node_id: String(slot.node_id),
@@ -5412,9 +5109,10 @@ async function loadBatchWorkflowDetail(scheme, workflowId, restored = null) {
     scheme.detail = payload.workflow;
     scheme.loading = false;
     scheme.detailError = "";
-    const fingerprint = scheme.detail?.workflow_fingerprint || scheme.detail?.fingerprint || "";
-    const recalled = recallBatchMapping(fingerprint);
     const compatible = restored && batchDraftMappingValid(restored, scheme.detail, (slot) => slot ? mediaKindOfSlot(slot) : "");
+    // 旧版单独保存的映射只在整份工作流仍相同、且草稿未失效时作为后备。
+    const recalled = recallBatchMapping(batchMappingFingerprint(scheme))
+      || (!restored && scheme.detail.params_fingerprint && recallBatchMapping(scheme.detail.workflow_fingerprint));
     scheme.mapping = compatible && restored.mapping ? restored.mapping : recalled || batchMappingFromWorkflow(scheme.detail);
     if (compatible) {
       scheme.fixed = { ...restored.fixed, ...scheme.fixed };
@@ -5481,7 +5179,7 @@ function batchRestoreItemScrolls(host, snaps) {
   });
 }
 
-function renderBatch() {
+function renderBatch({ localOnly = false } = {}) {
   scheduleBatchDraftSave();
   // 结果页批次详情是独立宿主：从批次列表点开时留在结果区，不跳回「批量生成」填单页。
   if (batch.resultsDetailId && comfyuiPaneName() === "tasks") {
@@ -5505,8 +5203,9 @@ function renderBatch() {
   // 转换条是条件渲染的：重绘后补模板与模型下拉（选中值存在 batch.convert 里）。
   mountBatchImageContainers(host);
   batchRenderConvertProviders();
-  void batchLoadConvertModels();
-  void batchLoadCustomTemplates();
+  void batchLoadConvertModels({ localOnly });
+  if (localOnly) batchFillTemplateOptions();
+  else void batchLoadCustomTemplates();
   updateStepMeter();
 }
 
@@ -5544,7 +5243,7 @@ function batchDraftMarkup() {
   parts.push(`<div class="cbm-batch-head">
     <span class="cbm-field">批次名 <input type="text" data-batch-field="title" maxlength="120" value="${escapeText(draft.title)}" placeholder="例：短剧第1集"></span>
     <label class="cbm-switch"><input type="checkbox" data-batch-field="unload_after" ${draft.unload_after ? "checked" : ""}><span class="cbm-track"></span>每条出完就释放模型</label>
-    <button type="button" class="cbm-btn" data-batch-action="import-storyboard">${comfyui.storyboardQueue.length ? `从分镜队列导入（${comfyui.storyboardQueue.length} 条）` : "从分镜队列导入"}</button>
+    <button type="button" class="cbm-btn" data-batch-action="import-storyboard">${batchHandoffLabel()}</button>
     <button type="button" class="cbm-btn" data-batch-action="open-history">查看以前的批次</button>
     ${batch.editMode ? "" : `<button type="button" class="cbm-btn" data-batch-action="clear-draft">清空草稿</button>`}
   </div>`);
@@ -5581,8 +5280,8 @@ function batchTotals(draft) {
     note: count
       ? `共 ${count} 条（${draft.schemes.length} 个方案，其中 ${ready} 个已选好工作流），逐条排队执行，一条失败不影响其他条${blankNote}。`
       : blank
-        ? `只有 ${blank} 条空行，不会提交也不会计数；先填剧本或提示词，或从分镜队列导入。`
-        : "还没有条目：选好工作流后添加条目，或从分镜队列导入。",
+        ? `只有 ${blank} 条空行，不会提交也不会计数；先填剧本或提示词，或从对话、拆书匠导入提示词。`
+        : "还没有条目：选好工作流后添加条目，或从对话、拆书匠导入提示词。",
   };
 }
 
@@ -5609,15 +5308,21 @@ function batchConvertBarMarkup() {
 
 // ---- 方案卡渲染 ----
 
+function batchWorkflowOptions(selectedId) {
+  return `<option value="">选择工作流…</option>
+    ${comfyui.workflows.map((row) => `<option value="${escapeAttribute(row.id)}"${row.id === selectedId ? " selected" : ""}>${escapeText(row.name || row.id)}</option>`).join("")}`;
+}
+
 function batchSchemeMarkup(scheme, schemeIndex) {
   const classes = ["cbm-scheme"];
   if (scheme.collapsed) classes.push("collapsed");
+  const pending = batchNeedsWorkflowLoad(scheme);
+  const workflow = pending
+    ? `<button type="button" class="cbm-btn" data-batch-action="load-workflows">读取工作流</button>`
+    : `<select data-batch-select="workflow" data-scheme="${scheme.id}" aria-label="这个方案用哪份工作流">${batchWorkflowOptions(scheme.workflow_id)}</select>`;
   const head = `<div class="cbm-scheme-head">
     <span class="cbm-chip">方案 ${schemeIndex + 1}</span>
-    <select data-batch-select="workflow" data-scheme="${scheme.id}" aria-label="这个方案用哪份工作流">
-      <option value="">选择工作流…</option>
-      ${comfyui.workflows.map((row) => `<option value="${escapeText(row.id)}"${row.id === scheme.workflow_id ? " selected" : ""}>${escapeText(row.name || row.id)}</option>`).join("")}
-    </select>
+    ${workflow}
     ${scheme.loading ? '<span class="cbm-chip plain">正在读取参数…</span>' : ""}
     <span class="cbm-scheme-actions">
       <button type="button" class="cbm-btn tiny" data-batch-action="toggle-scheme" data-scheme="${scheme.id}">${scheme.collapsed ? "展开" : "收起"}</button>
@@ -5625,7 +5330,7 @@ function batchSchemeMarkup(scheme, schemeIndex) {
       <button type="button" class="cbm-btn tiny" data-batch-action="remove-scheme" data-scheme="${scheme.id}">删除</button>
     </span>
   </div>`;
-  const restored = scheme.restoreNotice || scheme.restoreDraft || scheme.checkingFiles || scheme.filesUnverified;
+  const restored = !pending && (scheme.restoreNotice || scheme.restoreDraft || scheme.checkingFiles || scheme.filesUnverified);
   const recovery = restored ? `<p class="cbm-alert">${escapeText(scheme.restoreNotice || (scheme.checkingFiles ? "正在核验草稿素材…" : "正在核对草稿工作流…"))}
     ${scheme.restoreDraft && !scheme.loading ? `<button type="button" class="cbm-btn tiny" data-batch-action="retry-restored-workflow" data-scheme="${scheme.id}">重试读取工作流</button>` : ""}
     ${scheme.filesUnverified ? `<button type="button" class="cbm-btn tiny" data-batch-action="retry-draft-files" data-scheme="${scheme.id}" ${scheme.checkingFiles ? "disabled" : ""}>重新核验素材</button>` : ""}
@@ -5675,14 +5380,19 @@ function batchMappingAreaMarkup(scheme) {
     const value = batchSlotSavedValue(detail, slot);
     return value !== "" ? `当前保存值：${value}` : "当前保存值：空";
   };
+  const suggestions = batchMappingCandidates(detail);
   const pointSelect = (point, label, emptyLabel, candidates) => {
     const slot = mapping[`${point}_slot`];
     const key = slotKeyOfLocal(slot);
+    const hits = suggestions[point];
+    const choices = !slot && hits.length > 1 ? `<div class="cbm-map-options">
+      ${hits.slice(0, 3).map((row) => `<button type="button" class="cbm-btn tiny" data-batch-action="choose-mapping" data-scheme="${scheme.id}" data-point="${point}" value="${escapeAttribute(slotKeyOf(row))}">${escapeText(batchSlotAddressText(detail, row))}</button>`).join("")}
+    </div>` : "";
     return `<div class="cbm-map-slot"><label>${label}</label>
-      <select data-batch-select="mapping" data-scheme="${scheme.id}" data-point="${point}">
+      <select data-batch-select="mapping" data-scheme="${scheme.id}" data-point="${point}" aria-label="${label}">
         <option value="">${emptyLabel}</option>
-        ${candidates.map((row) => `<option value="${escapeText(slotKeyOfLocal(row))}"${slotKeyOfLocal(row) === key ? " selected" : ""}>${escapeText(batchSlotAddressText(detail, row))}</option>`).join("")}
-      </select></div>`;
+        ${candidates.map((row) => `<option value="${escapeAttribute(slotKeyOfLocal(row))}"${slotKeyOfLocal(row) === key ? " selected" : ""}>${escapeText(batchSlotAddressText(detail, row))}</option>`).join("")}
+      </select>${choices}</div>`;
   };
   const promptPool = promptSlotPool(slots);
   const numberSlots = slots.filter((slot) => slot.field_type === "number");
@@ -6367,6 +6077,8 @@ function onBatchClick(event) {
     renderBatch();
   } else if (action === "clear-prompts" && scheme) {
     clearBatchPrompts(scheme);
+  } else if (action === "choose-mapping" && scheme) {
+    setBatchMappingPoint(scheme, target);
   } else if (action === "add-extra" && scheme) {
     // ＋增加指认：点了才出现一行；类型先给备用槽，用户再选参数。
     if (!scheme.detail) { toast("先选好工作流再增加指认"); return; }
@@ -6412,8 +6124,10 @@ function onBatchClick(event) {
     // ⊘ 手动强制跳过 / 取消跳过：不改 files，也不受 optional 与必填声明限制。
     event.stopPropagation();
     toggleBatchItemSkip(scheme, itemIndex, Number(target.dataset.port));
+  } else if (action === "load-workflows") {
+    void enterPage();
   } else if (action === "import-storyboard") {
-    importBatchStoryboard();
+    importBatchHandoff();
   } else if (action === "open-history") {
     // 历史统一在「结果 → 批量」：这里只负责导航，不在填单区再放一份下拉。
     setComfyuiResultsSegment("batch");
@@ -6506,12 +6220,7 @@ function onBatchChange(event) {
     return;
   }
   if (target.matches('[data-batch-select="mapping"]')) {
-    const point = String(target.dataset.point || "");
-    const value = String(target.value || "");
-    const [nodeId, ...rest] = value.split("|");
-    scheme.mapping[`${point}_slot`] = value ? { node_id: nodeId, field_name: rest.join("|") } : null;
-    batchRememberMappingQuietly(scheme);
-    renderBatch();
+    setBatchMappingPoint(scheme, target);
     return;
   }
   if (target.matches("[data-batch-extra-kind]")) {
@@ -6656,9 +6365,14 @@ function batchPortOrdinal(scheme, portIndex) {
   return ports[portIndex]?.checked ? ordinal : -1;
 }
 
+function setBatchMappingPoint(scheme, target) {
+  scheme.mapping[`${target.dataset.point}_slot`] = target.value ? parseSlotKey(target.value) : null;
+  batchRememberMappingQuietly(scheme);
+  renderBatch();
+}
+
 function batchRememberMappingQuietly(scheme) {
-  const fingerprint = scheme.detail?.workflow_fingerprint || scheme.detail?.fingerprint || "";
-  rememberBatchMapping(fingerprint, scheme.mapping);
+  rememberBatchMapping(batchMappingFingerprint(scheme), scheme.mapping);
 }
 
 // ---- 批量素材上传（复用单次生成的受管上传链路）----
@@ -6788,7 +6502,7 @@ async function refreshBatchConvertProviders(providerKeys) {
   if (previous !== batch.convert.provider || providerKeys.includes(previous)) await batchLoadConvertModels();
 }
 
-async function batchLoadConvertModels({ force = false } = {}) {
+async function batchLoadConvertModels({ force = false, localOnly = false } = {}) {
   const requestId = ++batchConvertModelRequest;
   const select = document.querySelector('[data-batch-field="convertModel"]');
   if (!select) return;
@@ -6800,6 +6514,10 @@ async function batchLoadConvertModels({ force = false } = {}) {
     batch.convert.model = "";
     select.replaceChildren(new Option("请先选择供应商", ""));
     select.disabled = true;
+    return;
+  }
+  if (localOnly && !state.providerModelCatalogs[providerKey]?.length) {
+    select.replaceChildren(new Option(batch.convert.model || "请选择模型…", batch.convert.model));
     return;
   }
   select.replaceChildren(new Option("加载模型中…", ""));
@@ -7251,27 +6969,30 @@ async function submitBatch() {
   }
 }
 
-// ---- 分镜队列导入 ----
+// ---- 对话 / 拆书匠提示词导入 ----
 
-function importBatchStoryboard() {
-  const items = (comfyui.storyboardQueue || []).filter((item) => item.prompt);
-  if (!items.length) { toast("分镜队列是空的：从拆书匠发一份「分镜生图」过来"); return; }
+function importBatchHandoff() {
+  const queue = comfyui.batchHandoffQueue;
+  if (!queue) { toast("还没有待导入的提示词，请先从对话或拆书匠发送到造梦机"); return; }
   const scheme = ensureBatchDraft().schemes[0];
-  if (!scheme.detail || !scheme.mapping) { toast("先给方案 1 选好工作流再导入分镜"); return; }
-  // 默认空行不占任务：导入前先把完全没动过的行清掉，只删空行不碰用户填过的。
+  if (!scheme?.detail || !scheme.mapping) {
+    toast(batchNeedsWorkflowLoad(scheme) ? "先点方案 1 的「读取工作流」，待导入的提示词会保留" : "先给方案 1 选好工作流再导入提示词");
+    return;
+  }
+  // 只去掉默认空行，已有内容后面追加新条目。
   const before = scheme.items.length;
   scheme.items = scheme.items.filter((item) => !batchItemIsBlank(item));
   const removed = before - scheme.items.length;
-  const start = scheme.items.length;
-  items.forEach((row, index) => {
-    scheme.items.push(newBatchItem(start + index + 1, {
-      name: row.head ? String(row.head).slice(0, 120) : `第 ${row.no} 镜`,
-      script: "",
-      prompt: String(row.prompt || ""),
-    }));
-  });
-  renderBatch();
-  toast(`已把 ${items.length} 条分镜提示词导进方案 1 的条目表${removed ? `，清掉 ${removed} 条空行` : ""}`);
+  for (const row of queue.items) {
+    const item = newBatchItem(scheme.items.length + 1, { prompt: row.prompt });
+    if (queue.source === "novel") item.name = row.head ? row.head.slice(0, 120) : `第 ${row.no} 镜`;
+    scheme.items.push(item);
+  }
+  comfyui.batchHandoffQueue = null;
+  scheme.collapsed = false;
+  batch.recheckMissing();
+  renderBatch({ localOnly: queue.source === "chat" });
+  toast(`已从${batchHandoffSource(queue.source)}导入 ${queue.items.length} 条提示词到方案 1${removed ? `，清掉 ${removed} 条空行` : ""}`);
 }
 
 // ---- 跑批视图 ----
@@ -8404,11 +8125,19 @@ function enterBatchPane() {
     batch.view = "draft";
     stopBatchPolling();
   }
-  ensureBatchDraft();
-  void loadBatchHistories();
-  void batchLoadCustomTemplates();
+  const draft = ensureBatchDraft();
+  if (!comfyui.localHandoff) {
+    // 对话直达时只读本机草稿。用户主动读取工作流后，沿用原来的详情和素材核验。
+    for (const scheme of draft.schemes) {
+      if (scheme.restoreDraft && !scheme.detailRequest) {
+        void loadBatchWorkflowDetail(scheme, scheme.workflow_id, scheme.restoreDraft);
+      }
+    }
+    void loadBatchHistories();
+    void batchLoadCustomTemplates();
+  }
   batch.recheckMissing();
-  renderBatch();
+  renderBatch({ localOnly: comfyui.localHandoff });
   // 离开批量页会暂停监视；返回时立即校准，避免运行卡停在离开前的状态。
   if (batch.view === "run" && batch.runId) startBatchPolling();
 }

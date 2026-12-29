@@ -116,9 +116,6 @@ const ABILITY_TOOL_LABELS = new Map([
   ['pwsh', '跑命令'], ['run_skill_script', '跑技能脚本'],
   ['http_request', '发网络请求'], ['web_search', '联网搜索'], ['register_mcp', '接 MCP 服务'],
   ['comfyui_prepare_workflow', '准备 ComfyUI 工作流'], ['comfyui_batch', '批量跑 ComfyUI'],
-  ['dream_workflows', '看造梦机工作流'], ['dream_workflow_details', '看造梦机参数'],
-  ['dream_prepare', '预检造梦机参数'], ['dream_submit', '提交造梦机生成'],
-  ['dream_task_status', '查造梦机进度'], ['dream_task_cancel', '取消造梦机任务'], ['dream_task_wait', '等造梦机完成'],
   ['vision_analyze', '看图'], ['vision_image_ops', '处理图片'], ['show_media', '显示图片/视频'],
   ['run_in_background', '后台运行'], ['job_output', '看输出'], ['job_status', '查任务'],
   ['job_wait', '等任务'], ['job_kill', '停任务'],
@@ -159,12 +156,19 @@ function currentAbilityAgent() {
   const agentId = String(
     conversation?.agent_id || $('#agentSelect')?.value || state.bootstrap?.default_agent_id || '',
   );
-  const agent = (state.bootstrap?.agents || []).find((item) => String(item.id) === agentId) || null;
+  const agents = state.bootstrap?.agents || [];
+  const agent = agents.find((item) => String(item.id) === agentId)
+    || (agentId === 'dreamer' ? agents.find((item) => item.id === state.bootstrap?.default_agent_id) : null);
+  // 旧会话换用默认助手回答，但已固化的工具权限不会随之扩大。
+  if (agentId === 'dreamer' && conversation?.enabled_tool_ids?.length) {
+    return { conversation, agent: { ...agent, tool_scope: conversation.enabled_tool_ids, tool_opt_ins: [] } };
+  }
   return { conversation, agent };
 }
 
 function appendAbilityCan(body, tools) {
-  const labels = tools.map(abilityToolLabel).filter(Boolean);
+  // 老会话保留原有快照和工具名称，但不再把已退役的工具列为当前能力。
+  const labels = tools.filter((tool) => !String(tool.name || '').startsWith('dream_')).map(abilityToolLabel).filter(Boolean);
   const line = document.createElement('p');
   line.className = 'agent-ability-tools';
   line.textContent = labels.length ? `能做：${labels.join('、')}。` : '本会话没有可用工具。';
@@ -1726,7 +1730,7 @@ export async function saveAgentSelection() {
     if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...updated };
     renderSidebar();
     renderSkills($('#skillSearch')?.value || '');
-    // 广播会话配置已变：造梦机助手专属入口等按 agent 显示的 UI 据此同步（A6b）。
+    // 让辅助对话和状态栏同步会话配置。
     document.dispatchEvent(new CustomEvent('naiba:conversation-changed', { detail: { id: state.conversationId } }));
     toast('Agent 已切换');
     appendPresetSkillsToComposer(value);

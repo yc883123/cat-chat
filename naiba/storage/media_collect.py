@@ -156,7 +156,7 @@ class MediaCollector:
         # Read/display tools may return input images. Only producer receipts can publish new files.
         tool = str(run.get('tool') or '')
         produced = tool in {'pwsh','run_skill_script','vision_image_ops','pdf_render_pages','pdf_zoom_region',
-                            'extract_frames','dream_task_status','dream_task_wait'} or tool.startswith('job:')
+                            'extract_frames'} or tool.startswith('job:')
         records = [
             record
             for candidate in kept

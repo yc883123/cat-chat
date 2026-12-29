@@ -4520,7 +4520,7 @@ function populateAgentTools() {
   // 目录里仍然列出它们（在专用区块里渲染），但这里先把它们从 tool_scope 里摘出去。
   const optInNames = new Set(catalog.filter((tool) => tool.opt_in).map((tool) => tool.name));
   const scopeCatalog = catalog.filter((tool) => !optInNames.has(tool.name));
-  // 造梦机等只含单独授权的范围，普通工具应当全部不选。保存时保留原范围，避免空数组变成不限。
+  // 只含单独授权的范围，普通工具应当全部不选。保存时保留原范围，避免空数组变成不限。
   const explicitScope = state.agentFormToolScope.length > 0;
   state.agentFormScopedOptIns = state.agentFormToolScope.filter((name) => optInNames.has(name));
   if (state.agentFormToolScope.length) {

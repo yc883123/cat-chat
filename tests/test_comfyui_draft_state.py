@@ -39,6 +39,20 @@ class ComfyuiDraftStateTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_chat_handoff_defers_workflow_and_file_checks_until_explicit_load(self):
+        self.run_case(r"""
+const f=savedFixture(), calls=[];
+context.api=async path=>{calls.push(path);return path==='/api/uploads/check'?{missing:[]}:{workflow:f.detail};};
+p.comfyui.localHandoff=true;reload(f.raw);context.enterBatchPane();await flush();
+const s=p.batch.draft.schemes[0];
+assert.deepEqual(calls,[]);assert.equal(s.restoreDraft.fingerprint,'fingerprint1');
+assert.match(context.batchSchemeMarkup(s,0),/读取工作流/);
+p.flushBatchDraft();assert.equal(storage.get(context.BATCH_DRAFT_KEY),f.raw);
+p.comfyui.localHandoff=false;context.enterBatchPane();context.enterBatchPane();await flush();
+assert.deepEqual(calls,['/api/comfyui/workflows/workflow1','/api/uploads/check']);
+assert.equal(s.items[0].prompt,'保留的提示词');assert.equal(s.restoreDraft,null);
+""")
+
     def test_restore_loads_authoritative_workflow_and_checks_uploaded_files(self):
         self.run_case(r"""
 const f=savedFixture(),calls=[];
@@ -51,6 +65,26 @@ assert.notEqual(s.detail,null);assert.equal(s.loading,false);assert.equal(s.file
 assert.equal(s.restoreDraft,null);assert.equal(s.restoreNeedsReview,false);
 assert.deepEqual(calls.map(row=>row.path),['/api/comfyui/workflows/workflow1','/api/uploads/check']);
 assert.deepEqual(Array.from(calls[1].body.paths),['/managed/uploads/a.png']);
+""")
+
+    def test_parameter_fingerprint_keeps_mapping_when_only_the_graph_changes(self):
+        self.run_case(r"""
+const f=savedFixture();
+f.scheme.detail.params_fingerprint='same-params';
+f.scheme.detail.params.push({node_id:'7',field_name:'seed',field_type:'number'});
+f.scheme.fixed={'7|seed':21};
+f.scheme.mapping.media_ports.reverse();
+const raw=context.encodeBatchDraft(p.batch.draft,p.batch.convert);
+const detail={...f.scheme.detail,workflow_fingerprint:'new-graph'};
+context.api=async path=>path==='/api/uploads/check'?{missing:[]}:{workflow:detail};
+reload(raw);await flush();
+const s=p.batch.draft.schemes[0];
+assert.equal(s.restoreNeedsReview,false);assert.equal(s.mapping.media_ports[0].node_id,'3');
+assert.equal(s.fixed['7|seed'],21);assert.equal(s.items[0].files['0'].name,'a.png');
+detail.params_fingerprint='new-params';reload(raw);await flush();
+const changed=p.batch.draft.schemes[0];
+assert.equal(changed.restoreNeedsReview,true);assert.deepEqual(Object.keys(changed.fixed),[]);
+assert.equal(changed.items[0].prompt,'保留的提示词');
 """)
 
     def test_changed_workflow_preserves_text_and_blocks_submit_until_review(self):

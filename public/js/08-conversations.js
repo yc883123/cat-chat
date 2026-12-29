@@ -1521,6 +1521,9 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
   renderSidebar();
   applyConversationModel(conversation);
   applyConversationAgent(conversation);
+  if (conversation.agent_id === 'dreamer' && !state.bootstrap?.agents?.some((agent) => agent.id === 'dreamer')) {
+    toast('造梦机助手已移除，这条对话改用默认助手。原有消息仍保留。');
+  }
   renderMessages(conversation.messages || []);
   if (state.memberConversationId) renderMemberQueue(conversation.member_queue || []);
   renderPermissionModeSwitch();

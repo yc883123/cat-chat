@@ -149,6 +149,25 @@ for(const field of ['api_key','api-key','access_token','token','password','secre
 }
 """)
 
+    def test_params_fingerprint_survives_reload_and_only_legacy_drafts_compare_workflow(self):
+        self.run_case(r"""
+const f=fixture();
+const legacy=roundtrip(f).draft.schemes[0];
+f.detail.params_fingerprint='params-1';
+assert.equal(batchDraftMappingValid(legacy,f.detail),true);
+assert.equal(batchDraftMappingValid(legacy,{...f.detail,workflow_fingerprint:'changed'}),false);
+const saved=roundtrip(f).draft.schemes[0];
+assert.equal(saved.params_fingerprint,'params-1');
+assert.equal(batchDraftMappingValid(saved,{...f.detail,workflow_fingerprint:'changed'}),true);
+assert.equal(batchDraftMappingValid(saved,{...f.detail,params_fingerprint:'params-2'}),false);
+assert.equal(batchDraftMappingValid(saved,{...f.detail,params_fingerprint:''}),false);
+assert.equal(batchDraftMappingValid(saved,{...f.detail,params:f.detail.params.slice(1)}),false);
+assert.equal(batchDraftMappingValid({...saved,mapping:null,fixed:{}},f.detail),false);
+Object.assign(f.scheme,{restoreDraft:saved,detail:null,mapping:null,fixed:{}});
+const pending=roundtrip(f).draft.schemes[0];
+assert.equal(pending.params_fingerprint,'params-1');assert.deepEqual(pending.mapping,saved.mapping);
+""")
+
     def test_mapping_requires_matching_fingerprint_and_existing_compatible_slots(self):
         self.run_case(r"""
 const f=fixture(),saved=roundtrip(f).draft.schemes[0];

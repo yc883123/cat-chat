@@ -111,7 +111,8 @@ function pass(label) { console.log(`PASS  ${label}`); }
         hasHttp: text.includes('HTTP 直连'),
         hasMcp: text.includes('MCP 连接'),
         hasPreset: text.includes('ComfyUI 联动'),
-        hasAgents: text.includes('通用 Agent') && text.includes('编程 Agent') && text.includes('短剧 Agent'),
+        hasAgents: ['教程助手 Agent', '全能 Agent', '导演 Agent', '提示词优化 Agent', '编程助手 Agent', 'Skill 助手 Agent']
+          .every(name => text.includes(name)) && !text.includes('造梦机助手'),
         expanded: document.querySelector('#agentHelpButton')?.getAttribute('aria-expanded'),
       };
     });
@@ -123,7 +124,7 @@ function pass(label) { console.log(`PASS  ${label}`); }
     else fail('说明缺少 ComfyUI 两条路线', JSON.stringify(popoverInfo));
     if (popoverInfo.hasPreset) pass('说明含「ComfyUI 联动」工具预设指引');
     else fail('说明缺少工具预设指引');
-    if (popoverInfo.hasAgents) pass('说明含三种预设 Agent');
+    if (popoverInfo.hasAgents) pass('说明含现有六个内置 Agent，不再推荐已移除的助手');
     else fail('说明缺少预设 Agent 介绍');
     if (popoverInfo.expanded === 'true') pass('aria-expanded 同步');
     else fail('aria-expanded 未同步', String(popoverInfo.expanded));
@@ -137,7 +138,7 @@ function pass(label) { console.log(`PASS  ${label}`); }
     else fail('点外部后说明层未关闭');
     checkNoScriptError('Agent 说明');
 
-    // ④ 当前能力入口：桌面可见，内容只来自当前会话首轮快照；无快照时明确空态。
+    // ④ 旧助手的会话没有首轮详情时，也不能把默认助手的权限当成当前能力。
     const abilityBtn = page.locator('#agentAbilityButton');
     if (await abilityBtn.isVisible()) pass('桌面「当前能力」入口可见');
     else fail('桌面「当前能力」入口不可见');
@@ -145,18 +146,18 @@ function pass(label) { console.log(`PASS  ${label}`); }
       const core = await import('./js/01-core.js');
       const models = await import('./js/07-models-agents.js');
       core.state.conversationId = 'ability-empty';
-      core.state.conversations = [{ id: 'ability-empty', agent_id: 'master' }];
+      core.state.conversations = [{ id: 'ability-empty', agent_id: 'dreamer', enabled_tool_ids: ['dream_submit'] }];
       core.state.firstTurnInfo = null;
-      models.renderAgentAbilityPopover();
+      await models.renderAgentAbilityPopover();
       return {
         hidden: document.querySelector('#agentAbilityPopover')?.hidden,
         text: document.querySelector('#agentAbilityPopover')?.textContent || '',
       };
     });
-    if (abilityBefore.hidden && abilityBefore.text.includes('发送首条消息后确定本会话能力')) {
-      pass('首轮前显示明确空态');
+    if (abilityBefore.hidden && abilityBefore.text.includes('本会话没有可用工具。')) {
+      pass('旧助手的工具已全部退役，不回退到默认权限');
     } else {
-      fail('首轮前空态不正确', JSON.stringify(abilityBefore));
+      fail('旧会话显示了错误的权限', JSON.stringify(abilityBefore));
     }
     await abilityBtn.click();
     await page.waitForTimeout(150);
@@ -187,10 +188,10 @@ function pass(label) { console.log(`PASS  ${label}`); }
     else fail('点击后当前能力面板未打开');
     if (abilityInfo.inBody) pass('当前能力面板已挂到 body');
     else fail('当前能力面板未挂到 body');
-    if (abilityInfo.text.includes('读取与检索') && abilityInfo.text.includes('造梦机对话')
-      && abilityInfo.text.includes('联网与外部服务') && abilityInfo.text.includes('示例 Skill')
-      && abilityInfo.text.includes('快照 Agent')) {
-      pass('当前能力内容来自首轮快照并按分类展示');
+    if (abilityInfo.text.includes('读文件') && abilityInfo.text.includes('示例 Skill')
+      && abilityInfo.text.includes('demo · search') && !abilityInfo.text.includes('dream_submit')
+      && !abilityInfo.text.includes('提交造梦')) {
+      pass('当前能力保留可用工具和 Skill，排除旧快照里已退役的生成工具');
     } else {
       fail('当前能力内容不符合快照', JSON.stringify(abilityInfo));
     }

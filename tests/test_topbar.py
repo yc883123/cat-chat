@@ -318,7 +318,10 @@ class TopbarStyleTests(unittest.TestCase):
         models = (ROOT / "public/js/07-models-agents.js").read_text(encoding="utf-8")
         self.assertIn("ABILITY_TOOL_LABELS", models)
         self.assertIn("['read_file', '读文件']", models)
-        self.assertIn("['dream_submit', '提交造梦机生成']", models)
+        self.assertNotIn("['dream_submit',", models)
+        media = (ROOT / "public/js/03-media.js").read_text(encoding="utf-8")
+        self.assertIn("['dream_submit', '提交造梦机生成']", media)
+        self.assertIn('retiredToolLabels.get(run.tool)', media)
         self.assertIn("能做：", models)
         self.assertIn("不能做：", models)
         self.assertNotIn("ABILITY_GROUP_ORDER", models)
@@ -435,7 +438,7 @@ class StudioEntryTests(unittest.TestCase):
     def test_studio_button_is_not_a_toggle(self) -> None:
         """再点「工作台」不退出；返回对话只由「对话」按钮负责。"""
         studio = (ROOT / "public/js/22-navigation.js").read_text(encoding="utf-8")
-        self.assertIn('export function openStudioView()', studio)
+        self.assertIn('export function openStudioView(', studio)
         self.assertIn("if (navigation.open) return;", studio, "重复进入不得反向退出")
         bind = (ROOT / "public/js/15-bind-events.js").read_text(encoding="utf-8")
         self.assertIn("$('#openChatMode')?.addEventListener", bind, "「对话」按钮必须由组合根统一接线")

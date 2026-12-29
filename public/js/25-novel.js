@@ -2206,7 +2206,7 @@ function renderStoryboard(stageData, task) {
     send.disabled = !checkedCount;
     all.hidden = rows.length < 2;
     all.textContent = checkedCount === rows.length ? "清空勾选" : "全选";
-    note.textContent = `共 ${rows.length} 场提示词。勾选后发送到造梦机，在批量生成页点「从分镜队列导入」逐条出图；提示词不写回作品。`;
+    note.textContent = `共 ${rows.length} 场提示词。勾选后发送到造梦机，在批量生成页点「从拆书匠导入」逐条出图；提示词不写回作品。`;
     return;
   }
   if (!scenes.length) {
@@ -2237,9 +2237,7 @@ function sendStoryboardToComfyui() {
     toast("先勾选要发送的场次");
     return;
   }
-  document.dispatchEvent(new CustomEvent("naiba:storyboard-handoff", { detail: { items } }));
-  setStudioPage("comfyui");
-  toast(`已把 ${items.length} 条分镜提示词带到造梦机：在批量生成页点「从分镜队列导入」`);
+  document.dispatchEvent(new CustomEvent("naiba:batch-items-handoff", { detail: { source: "novel", items } }));
 }
 
 function toggleStoryboardAll() {

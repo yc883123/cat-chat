@@ -57,6 +57,81 @@ class ComfyuiAsyncStateTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_prompt_handoff_parses_raw_text_and_only_consumes_on_success(self):
+        self.run_case(r"""
+const chat=fs.readFileSync('public/js/04-messages.js','utf8');
+const novel=fs.readFileSync('public/js/25-novel.js','utf8');
+const events=[],calls=[],dialogs=[];
+context.CustomEvent=CustomEvent;
+context.document.dispatchEvent=event=>{events.push(event);context.onBatchItemsHandoff(event);};
+context.openStudioView=opts=>{assert.equal(opts.localOnly,true);page=opts.page;open=true;p.comfyui.localHandoff=true;};
+context.setStudioPage=name=>{page=name;p.comfyui.localHandoff=false;};
+context.api=async path=>{calls.push(path);return {};};
+context.window.confirm=message=>{dialogs.push(message);return false;};
+vm.runInContext(chat.slice(chat.indexOf('function batchPromptItems('),chat.indexOf('export function messageElement(')).replace('export ',''),context);
+const fromChat=context.sendMessageToComfyui;
+const prompts=text=>Array.from(context.batchPromptItems(text),row=>row.prompt);
+assert.deepEqual(prompts('## 分镜提示词\r\n\r\n标题\r\n\r\n雾中的城市\r\n\r\n1.5 倍速推进'),['雾中的城市','1.5 倍速推进']);
+assert.deepEqual(prompts('- 海上日出\n- 空\n- 码头夜景'),['海上日出','码头夜景']);
+open=false;page='library';root.dataset.comfyuiPane='run';p.batch.view='run';
+fromChat('1. 空\n2、  ');assert.equal(open,false);assert.equal(events.length,0);assert.match(messages.at(-1),/没识别出提示词列表/);
+fromChat('下面是两条：\n\n1. 远处的灯塔\n  缓慢推进\n2、岸边的帆船\n\n结束语');
+assert.equal(events[0].type,'naiba:batch-items-handoff');assert.equal(page,'comfyui');
+assert.equal(root.dataset.comfyuiPane,'batch');assert.equal(p.batch.view,'draft');
+assert.equal(context.batchHandoffLabel(),'从对话导入（2 条）');
+const old=p.comfyui.batchHandoffQueue;
+assert.equal(old.items[0].head,'');assert.equal(old.items[1].no,2);
+assert.deepEqual(Array.from(old.items,i=>i.prompt),['远处的灯塔\n  缓慢推进','岸边的帆船']);
+context.importBatchHandoff();assert.equal(p.comfyui.batchHandoffQueue,old);
+assert.deepEqual(calls,[]);assert.equal(dialogs.length,0);
+const stage={parsed:true,rows:[{scene_no:4,scene_head:'第四场',prompt:'保留分镜标题'},{scene_no:5,prompt:'没有勾选'}],checked:new Set([4])};
+Object.assign(context,{stageState:()=>stage,storyboardDisplayTask:()=>({}),syncStoryboardRows(){},storyboardRowKey:row=>row.scene_no});
+vm.runInContext(novel.slice(novel.indexOf('function sendStoryboardToComfyui('),novel.indexOf('function toggleStoryboardAll(')),context);
+page='novel';const before=messages.length;context.sendStoryboardToComfyui();
+assert.equal(page,'novel');assert.equal(messages.length,before);assert.equal(p.comfyui.batchHandoffQueue,old);
+assert.match(dialogs[0],/2 条.*对话/);
+const scheme=p.batch.draft.schemes[0];scheme.detail={params:[]};scheme.mapping={media_ports:[]};
+scheme.items=[context.newBatchItem(1),context.newBatchItem(2,{script:'已填剧本'})];
+context.importBatchHandoff();assert.equal(p.comfyui.batchHandoffQueue,null);
+assert.equal(scheme.items.length,3);assert.equal(scheme.items[0].script,'已填剧本');
+assert.equal(scheme.items[1].name,'条目 2');assert.equal(scheme.items[2].prompt,'岸边的帆船');
+context.importBatchHandoff();assert.equal(scheme.items.length,3);
+context.sendStoryboardToComfyui();assert.equal(dialogs.length,1);
+assert.equal(context.batchHandoffLabel(),'从拆书匠导入（1 条）');
+context.importBatchHandoff();assert.equal(scheme.items.at(-1).name,'第四场');
+context.sendStoryboardToComfyui();context.window.confirm=m=>{dialogs.push(m);return true;};
+fromChat('改用另一段提示词');assert.match(dialogs.at(-1),/1 条.*拆书匠/);
+assert.equal(context.batchHandoffLabel(),'从对话导入（1 条）');assert.deepEqual(calls,[]);
+""")
+
+    def test_ambiguous_mapping_options_keep_dropdown_and_remember_only_same_workflow(self):
+        self.run_case(r"""
+const storage=new Map();context.localStorage={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)};
+const prompts=['1','2','3','4'].map(node_id=>({node_id,field_name:'text',field_type:'text',control:'multiline',role:'positive_prompt'}));
+const negative={...prompts[0],node_id:'5',role:'negative_prompt'};
+const numbers=['duration A','片尾时长','width','height'].map((label,i)=>({node_id:String(i+6),field_name:'n',field_type:'number',label}));
+const params=[...prompts,negative,...numbers];
+const detail={params,workflow_fingerprint:'first',params_fingerprint:'same'};
+const one=context.batchMappingFromWorkflow({params:[negative,prompts[1],numbers[0],numbers[2]]});
+assert.equal(one.prompt_slot.node_id,'2');assert.equal(one.duration_slot.node_id,'6');assert.equal(one.resolution_slot.node_id,'8');
+const s=p.ensureBatchDraft().schemes[0];context.api=async()=>({workflow:detail});
+await p.loadBatchWorkflowDetail(s,'workA');
+for(const key of ['prompt_slot','duration_slot','resolution_slot'])assert.equal(s.mapping[key],null);
+const html=context.batchMappingAreaMarkup(s);
+assert.equal((html.match(/data-batch-action="choose-mapping"/g)||[]).length,7);
+assert.ok(html.includes('<option value="4|text"'));assert.ok(!html.includes('data-point="prompt" value="4|text"'));
+for(const [point,value] of [['prompt','2|text'],['duration','7|n'],['resolution','8|n']]){
+  const target={dataset:{batchAction:'choose-mapping',scheme:s.id,point},value,closest:key=>key==='[data-batch-action]'?target:null};
+  p.onBatchClick({target,preventDefault(){}});
+  assert.equal(s.mapping[point+'_slot'].node_id,value.split('|')[0]);
+}
+assert.ok(!context.batchMappingAreaMarkup(s).includes('choose-mapping'));
+detail.workflow_fingerprint='changed';await p.loadBatchWorkflowDetail(s,'workB');assert.equal(s.mapping.prompt_slot,null);
+await p.loadBatchWorkflowDetail(s,'workA');assert.equal(s.mapping.prompt_slot.node_id,'2');
+assert.equal(s.mapping.duration_slot.node_id,'7');assert.equal(s.mapping.resolution_slot.node_id,'8');
+detail.params_fingerprint='new';await p.loadBatchWorkflowDetail(s,'workA');assert.equal(s.mapping.prompt_slot,null);
+""")
+
     def test_submitting_task_preserves_loaded_history_and_tail_cursor(self):
         self.run_case(r"""
 vm.runInContext('renderTasks=()=>{};setComfyuiPane=()=>{};startPolling=()=>{};',context);

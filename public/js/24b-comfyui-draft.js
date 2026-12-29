@@ -107,8 +107,11 @@ function scheme(value) {
   if (!record(value)) throw new Error("草稿方案格式不正确");
   // 详情仍在恢复时，保留尚未校验的原输入，不能把加载中的空映射反写覆盖。
   const inputs = value.restoreDraft || value;
-  const fingerprint = value.detail?.workflow_fingerprint || value.detail?.fingerprint || inputs.fingerprint;
-  return { workflow_id: text(value.workflow_id, 256), fingerprint: text(fingerprint, 256),
+  const paramsFingerprint = value.detail ? value.detail.params_fingerprint : inputs.params_fingerprint;
+  // 老草稿只有整份工作流指纹，首次核对成功后再用参数指纹保存。
+  const fingerprint = value.detail ? value.detail.workflow_fingerprint || value.detail.fingerprint : inputs.fingerprint;
+  return { workflow_id: text(value.workflow_id, 256), params_fingerprint: text(paramsFingerprint, 256),
+    fingerprint: paramsFingerprint ? "" : text(fingerprint, 256),
     mapping: mapping(inputs.mapping), fixed: fixed(value.restoreDraft ? { ...inputs.fixed, ...value.fixed } : inputs.fixed),
     collapsed: value.collapsed === true, fixedOpen: value.fixedOpen === true,
     needs_review: value.restoreNeedsReview === true || inputs.needs_review === true,
@@ -139,9 +142,10 @@ export function decodeBatchDraft(raw) {
 }
 
 export function batchDraftMappingValid(saved, detail, mediaKind = null) {
-  const fingerprint = detail?.workflow_fingerprint || detail?.fingerprint || "";
-  if (!saved.mapping) return !saved.fingerprint && !Object.keys(saved.fixed || {}).length;
-  if (!saved.fingerprint || saved.fingerprint !== fingerprint) return false;
+  const fingerprint = saved.params_fingerprint || saved.fingerprint;
+  if (!saved.mapping) return !fingerprint && !Object.keys(saved.fixed || {}).length;
+  const current = saved.params_fingerprint ? detail?.params_fingerprint : detail?.workflow_fingerprint || detail?.fingerprint;
+  if (!fingerprint || fingerprint !== current) return false;
   const slots = detail?.params || [];
   const slotOf = (point) => slots.find((slot) => String(slot.node_id) === point.node_id && String(slot.field_name) === point.field_name);
   const kindOf = mediaKind || ((slot) => slot?.media || slot?.field_type || "");

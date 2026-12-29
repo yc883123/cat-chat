@@ -165,7 +165,7 @@ function persistStudioView(view) {
 }
 
 // 进入工作台：已在工作台时再点也不退出（退出由「对话」负责）。
-export function openStudioView() {
+export function openStudioView({ page = studioPrefs().page, localOnly = false } = {}) {
   if (navigation.open) return;
   navigation.open = true;
   setAppView("studio");
@@ -176,15 +176,15 @@ export function openStudioView() {
     filePanelState.open = false;
     applyFilePanelOpenClass();
   }
-  // 上次所在功能页由服务端偏好恢复（冻结版 WebView2 的 private mode 不保证 localStorage）。
-  navigation.page = studioPrefs().page;
+  // 对话交接直接打开目标页，避免先唤醒上次的功能页。
+  navigation.page = page;
   syncModeUi();
   if (!sidebarDesktop()) closeSidebar();
-  persistStudioView("studio");
+  if (!localOnly) persistStudioView("studio");
   library?.open();
   // 恢复的功能页没有经历「切换」，订阅者（各页的轮询与首屏刷新）不知道页面
   // 已可见——补发一次当前页事件，语义与其他切换一致（重复激活 = 重新校准）。
-  emitStudioPage(navigation.page, { refresh: true });
+  emitStudioPage(navigation.page, { refresh: !localOnly, localOnly });
 }
 
 export function closeStudioView() {

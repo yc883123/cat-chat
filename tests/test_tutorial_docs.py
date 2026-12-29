@@ -206,19 +206,14 @@ class GuideMirrorTests(unittest.TestCase):
         )
 
     def test_manual_builtin_agent_table_matches_config(self) -> None:
-        """手册要点 §7.1 的内置 Agent 表必须列全出厂 Agent（含新加的造梦机助手）。
-
-        教程助手只会照 `00-手册要点.md` 答。以前新增第 7 个内置 Agent（dreamer）时
-        这份表还停在「六个」，用户问「造梦机助手是什么」它就答不出——把表名单一并
-        钉到 `built_in_agents()`，以后加内置 Agent 忘了更手册就变红。
-        """
+        """手册 §7.1 的 Agent 名单须与当前出厂清单完全一致。"""
         from naiba.config import built_in_agents
 
         manual = read_text(REFS / "00-手册要点.md")
         section = manual.split("### 7.1", 1)
         self.assertEqual(len(section), 2, "手册要点里找不到 §7.1 内置 Agent 表")
         table = section[1].split("## 八", 1)[0]
-        # 表格行形如 `| 7 | **造梦机助手** 🌙 | … |`：加粗内容就是 config 里的 Agent 名。
+        # 表格每行第一个加粗字段就是配置里的 Agent 名。
         listed = set(re.findall(r"^\|\s*\d+\s*\|\s*\*\*(.+?)\*\*", table, re.MULTILINE))
         expected = {str(a["name"]) for a in built_in_agents()}
         self.assertEqual(

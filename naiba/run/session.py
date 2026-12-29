@@ -118,6 +118,8 @@ def resolve_allowed_tools(
         # 无快照的兜底路径同样剔除 opt-in：它不能靠"工具在注册表里"就获得放行，
         # 只有 Agent 的 tool_opt_ins（新会话固化时并入）或已固化的快照能带上它。
         allowed_tools = [tool for tool in allowed_tools if tool not in _OPT_IN_TOOLS_SET]
+    # 保留旧会话的授权边界：先套用快照，再排除退役工具。提前清空会走未固化的全量兜底。
+    allowed_tools = [tool for tool in allowed_tools if not tool.startswith("dream_")]
     if "web_search" in allowed_tools and not app.web_search.is_available():
         # web_search 只靠"设置固化"：是否声明仅取决于搜索端点是否已配置
         # （会话固化工具集是否含 web_search 决定它是否进入 allowed_tools）。

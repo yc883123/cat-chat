@@ -569,10 +569,8 @@ class ComfyNativeAdapter(BaseAdapter):
     """造梦机原生任务/批次的薄适配（计划 2026-11-17 §7.2/§7.7）。
 
     节点 executor_id 直接是造梦机原生 ID（``cf-…`` / ``cfb-…``）；start 只接受
-    已确定的提交体（单次 body 或预检快照展开后的批次 body），确定性提交交给
-    造梦机既有服务（jobs.submit / batches.create，owner/request_key 由宿主传入），
-    不复制任何参数解释逻辑。总管派发「造梦机助手」受管 Run 的闭环尚未接线：
-    当前只有直接调用本 Adapter 的确定性路径（与对应测试）。
+    已确定的单次或批次提交体，通过 jobs.submit / batches.create 提交。
+    owner/request_key 由宿主传入，不复制工作流参数解释逻辑。
     """
 
     executor_type = "comfy_native"

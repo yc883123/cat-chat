@@ -60,6 +60,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
           PYTHONIOENCODING: utf-8
+          NAIBA_CI_THREAD_DUMP: "1"
         run: |
           if (-not (Test-Path "tests")) {
             throw "tests directory not found; refusing to publish without unit tests."

@@ -29,6 +29,7 @@ import json
 import re
 import runpy
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -102,6 +103,18 @@ class ReleaseTestExecutionPolicyTests(unittest.TestCase):
         self.assertNotIn("$attempts", step)
         self.assertNotIn("retrying once", step)
         self.assertIn("    needs: test", workflow, "构建/发布必须等测试分片全绿")
+
+    def test_shard_thread_dumps_are_opt_in_and_do_not_abort_tests(self):
+        self.assertIn('NAIBA_CI_THREAD_DUMP: "1"', self._test_step())
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), mock.patch.dict(
+                "os.environ", {"NAIBA_CI_THREAD_DUMP": "1" if enabled else ""}
+            ), mock.patch("faulthandler.dump_traceback_later") as dump:
+                runpy.run_path(str(ROOT / "tests" / "__init__.py"))
+                if enabled:
+                    dump.assert_called_once_with(60, repeat=True, exit=False, file=sys.stderr)
+                else:
+                    dump.assert_not_called()
 
     def test_shard_list_covers_every_test_module_exactly_once(self):
         """清单漏一个模块，CI 就会静默跳过它；与 workflow 里的 Compare-Object 互为正反。

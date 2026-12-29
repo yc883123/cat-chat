@@ -2,7 +2,7 @@
 // 09-settings.js —— 拆分自 public/app.js 第 3115-4672 行（阶段 5.1 按域拆分，跨文件引用零改动）
 // ============================================================
 
-import { readStoredJson, $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
+import { readStoredJson, readUiStyle, $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
 import { applyConversationAgent, invalidateModelCatalogs, loadModelCatalog, newConversationDefault, populateComposerModels, populateModels, renderAgents, syncComposerModelPicker, updateUnloadModelButton } from "./07-models-agents.js";
 import { closeAgentPromptPresetPanel, currentAgentFixedSkillIds, renderAgentPromptPresetList } from "./08-conversations.js";
 import { skillList } from "./13-skill-refs.js";
@@ -119,6 +119,7 @@ export function syncAppearanceControls() {
   const size = Number(appearance.chat_font_size) || 15;
   const family = appearance.chat_font_family || 'system';
   const custom = appearance.chat_font_family_custom || '';
+  $$('input[name="appearanceUiStyle"]').forEach((input) => { input.checked = input.value === readUiStyle(); });
   $$('input[name="appearanceTheme"]').forEach((input) => { input.checked = input.value === theme; });
   $$('input[name="appearanceSkinMode"]').forEach((input) => { input.checked = input.value === skinMode; });
   $$('input[name="appearanceComposerExpandStyle"]').forEach((input) => { input.checked = input.value === expandStyle; });

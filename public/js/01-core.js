@@ -238,6 +238,33 @@ export const draggedFileCache = new Map();
 // 主题偏好同时保存在服务端 settings.appearance 与本地缓存：本地缓存用于首屏无闪烁，
 // 服务端值在 bootstrap 返回后覆盖它，从而在同一实例的桌面/手机端保持一致。
 const APPEARANCE_KEY = 'naibaChatAppearance';
+const UI_STYLE_KEY = 'naibaChatUiStyle';
+export const UI_STYLES = new Set(['graphite', 'paper', 'sage', 'nordic', 'contrast']);
+export const UI_STYLE_DEFAULT = 'graphite';
+export function readUiStyle() {
+  try {
+    const saved = localStorage.getItem(UI_STYLE_KEY) || '';
+    return UI_STYLES.has(saved) ? saved : UI_STYLE_DEFAULT;
+  } catch (_) {
+    return UI_STYLE_DEFAULT;
+  }
+}
+export function applyUiStyle(style, { cache = true } = {}) {
+  const next = UI_STYLES.has(style) ? style : UI_STYLE_DEFAULT;
+  const root = document.documentElement;
+  root.dataset.uiStyle = next;
+  if (cache) {
+    try { localStorage.setItem(UI_STYLE_KEY, next); } catch (_) { /* storage disabled */ }
+  }
+  const actualTheme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    const lightMeta = { graphite: '#F3F4F6', paper: '#F2F0EA', sage: '#EEF2EE', nordic: '#EEF2F7', contrast: '#F5F5F5' };
+    const darkMeta = { graphite: '#0F1115', paper: '#191816', sage: '#111614', nordic: '#0F141B', contrast: '#0A0A0B' };
+    meta.content = actualTheme === 'dark' ? darkMeta[next] : lightMeta[next];
+  }
+  return next;
+}
 const THEMES = new Set(['system', 'light', 'dark']);
 // 配色皮肤（只换 CSS 色相，无图片）与模型皮肤（整张角色插画）共用 appearance.skin。
 // 模型皮肤的键与文件名映射必须与后端 naiba/config.py 的 APPEARANCE_MODEL_SKIN_FILES 一致
@@ -553,11 +580,13 @@ export function applyAppearance(appearance = {}, { cache = true } = {}) {
   root.style.setProperty('--msg-card-opacity', `${next.message_card_opacity}%`);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = actualTheme === 'dark' ? '#111522' : (next.skin === 'ocean' ? '#f0f7ff' : '#f4f5f2');
+  applyUiStyle(root.dataset.uiStyle || readUiStyle(), { cache: false });
   if (cache) cacheAppearance(next);
   return next;
 }
 
 export function initializeAppearance() {
+  applyUiStyle(readUiStyle(), { cache: false });
   const initial = readStoredAppearance();
   confirmedAppearance = applyAppearance(initial);
   // 背景图先用本地缓存画出来（含上次的取景与图片比例，否则每次刷新都要等 bootstrap 才出现，

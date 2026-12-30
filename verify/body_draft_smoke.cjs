@@ -47,7 +47,9 @@ async function fixture(page, failStorage = false) {
       return json(route, { chapter_revision: current.revision });
     }
     if (no) return json(route, writer.get(no));
-    if (p === '/api/writer/books') return json(route, { books: [book(WID)], corrupt: [] });
+    if (p === '/api/writer/books') return json(route, { books: [
+      ...Array.from({length: 5}, (_, i) => ({ id: `newer-${i}`, title: `其他作品 ${i}` })), book(WID),
+    ], corrupt: [] });
     if (p === `/api/writer/books/${WID}`) return json(route, { book: book(WID), setup,
       outline: { id: 'ol1', version: 1, parts: [{ no: 1, title: '开端', text: '故事开始' }], chapters: [...writer.values()] },
       chapters: [...writer.values()], broken: [] });
@@ -91,9 +93,18 @@ async function pane(page, module, name) {
   const button = page.locator(`button[data-${module}-pane="${name}"]`);
   if (await button.isVisible()) await button.click();
 }
-async function enter(page, module) {
-  await page.evaluate(async module => { const studio = await import('/js/22-studio.js'); studio.openStudioView(); studio.setStudioPage(module); }, module);
+async function enter(page, module, firstVisit = false) {
+  await page.evaluate(async module => { const studio = await import('/js/22-studio.js'); studio.openStudioView({page:module}); studio.setStudioPage(module); }, module);
+  if (firstVisit) {
+    const home = page.locator(`#${module}Writing .wd-home`);
+    await home.getByText('最近创作', {exact:true}).waitFor();
+    const last = module === 'writer' ? WID : NID;
+    const resume = home.getByRole('button', {name:'继续写'}).first();
+    assert.equal(await resume.getAttribute('data-value'), last);
+    await resume.click();
+  }
   await page.waitForFunction(module => document.querySelector(`#${module}BookTitle`)?.textContent.includes('恢复测试'), module);
+  await page.locator(`#${module}Writing`).waitFor({state:'hidden'});
   clean();
 }
 async function writerChapterOpen(page, no) {
@@ -130,7 +141,7 @@ async function stored(page, module, text) {
     let browser = await chromium.launchPersistentContext(profile, { channel: 'msedge', headless: true, viewport: { width, height: 900 } });
     try {
       let page = await browser.newPage(); listen(page); await fixture(page);
-      await page.goto(BASE, { waitUntil: 'domcontentloaded' }); await enter(page, 'writer'); await writerChapterOpen(page, 1);
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' }); await enter(page, 'writer', true); await writerChapterOpen(page, 1);
       const text = `织书台 ${width} 的未保存正文\n逐字恢复。`;
       await page.locator('#writerDraftContent').fill(text);
       await writerChapterOpen(page, 2); await writerChapterOpen(page, 1);
@@ -161,8 +172,9 @@ async function stored(page, module, text) {
       await enter(page, 'writer'); await page.locator('[data-body-draft-list="writer"] button').first().click();
       await valueEquals(page, '#writerDraftContent', later); checks++;
       writer.get(1).revision++; writer.get(1).content = '服务器中的新版本';
-      await page.reload(); await enter(page, 'writer'); await page.locator('[data-body-draft-list="writer"] button').first().click();
-      await page.waitForSelector('[data-body-draft-conflict="writer"]');
+      // 恢复上次的正文位置时已经自动弹出冲突确认，不再隔着弹窗点击草稿列表。
+      await page.reload(); await enter(page, 'writer');
+      await page.waitForSelector('[data-body-draft-conflict="writer"][open]');
       assert.equal(await page.locator('[data-body-draft-conflict="writer"] textarea').inputValue(), later);
       await page.locator('[data-body-draft-action="continue"]').click();
       await valueEquals(page, '#writerDraftContent', later); checks++;
@@ -172,7 +184,7 @@ async function stored(page, module, text) {
       await writerChapterOpen(page, 2);
       assert.equal(await page.locator('#writerDraftContent').evaluate(el => el.readOnly), true); checks++;
       writer.get(2).read_only = false;
-      await enter(page, 'novel');
+      await enter(page, 'novel', true);
       await pane(page, 'novel', 'editor');
       await page.locator('[data-novel-manuscript-action="edit"]').first().click();
       const novelText = `拆书匠 ${width} 的本地改编正文`;
@@ -226,12 +238,12 @@ async function stored(page, module, text) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 900 } }); listen(page); await fixture(page, true);
-    await page.goto(BASE, { waitUntil: 'domcontentloaded' }); await enter(page, 'writer'); await writerChapterOpen(page, 1);
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' }); await enter(page, 'writer', true); await writerChapterOpen(page, 1);
     await page.locator('#writerDraftContent').fill('存储失败仍保留正文');
     await page.waitForSelector('[data-body-draft-status="writer"][data-state="error"]');
     assert.equal(await page.locator('#writerDraftContent').inputValue(), '存储失败仍保留正文'); clean(); checks++;
     await page.screenshot({ path: path.join(OUTPUT, 'draft-storage-failure-375.png') });
-    await enter(page, 'novel'); await pane(page, 'novel', 'editor');
+    await enter(page, 'novel', true); await pane(page, 'novel', 'editor');
     await page.locator('[data-novel-manuscript-action="edit"]').first().click();
     await page.locator('#novelChapterBody').fill('拆书匠存储失败仍保留正文');
     await page.waitForSelector('[data-body-draft-status="novel"][data-state="error"]');

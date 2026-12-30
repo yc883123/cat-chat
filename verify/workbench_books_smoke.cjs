@@ -24,6 +24,7 @@ fs.mkdirSync(output,{recursive:true});
       localStorage.setItem('naibaOnboardingDismissed','1');
       localStorage.setItem('naibaNovelLastBookId',f.novel_book_id);
       localStorage.setItem('naibaWriterLastBookId',f.writer_book_id);
+      for (const m of ['novel','writer']) localStorage.setItem(`naibaWriting:${m}:landing`,JSON.stringify({home:false,homeSeen:true}));
     },fixture);
     await page.goto(BASE,{waitUntil:'domcontentloaded'});
     await page.waitForSelector('#openStudio');

@@ -62,6 +62,8 @@ async function fixture(page) {
   await page.addInitScript(({nid,wid}) => {
     localStorage.clear();localStorage.setItem('naibaOnboardingDismissed','1');
     localStorage.setItem('naibaNovelLastBookId',nid);localStorage.setItem('naibaWriterLastBookId',wid);
+    // 此处测旧作品编辑器；首次展示和「继续写」由 body_draft_smoke 覆盖。
+    for (const m of ['novel','writer']) localStorage.setItem(`naibaWriting:${m}:landing`,JSON.stringify({home:false,homeSeen:true}));
   }, {nid:NID,wid:WID});
   await page.route('**/api/providers/models', route=>json(route,{models:[]}));
   await page.route('**/api/studio/tasks**', route=>json(route,{tasks:[]}));

@@ -9274,6 +9274,16 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) #studioPageLibrary .studio-
 #studioView :is(#studioPageNovel, #studioPageWriter) .wb-header-actions > [data-writing-desk] { padding: 0 7px; font-size: 12px; white-space: nowrap; }
 .writing-desk { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .wd-shell { max-width: 1060px; padding: 18px 28px 64px; margin: auto; }
+/* 一整块阅读底板，避免浅色插画盖住正文和次要文字。 */
+html:is([data-chat-bg="on"], [data-model-skin="on"]) :is(#novelWriting, #writerWriting) > .wd-shell {
+  --muted: color-mix(in srgb, var(--text) 84%, var(--surface));
+  width: calc(100% - 16px);
+  margin-block: 8px;
+  border-radius: var(--r-xl);
+  background: color-mix(in oklab, var(--surface) 80%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
 :is(.writing-desk, .wd-drawer) { color: var(--text); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 :is(.writing-desk, .wd-drawer) * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .wd-model, .wd-row, .wd-tabs, .wd-recent { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block: 10px; }

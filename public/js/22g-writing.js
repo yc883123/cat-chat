@@ -147,17 +147,19 @@ export function bindWriting(module, hooks) {
     status("");
     return epoch;
   }
-  async function home(next = kind) {
-    if (hooks.blocked() || !await drafts.flush() || !await hooks.preserve()) return;
+  async function home(next = kind, resumeId = "") {
+    const start = epoch;
+    if (hooks.blocked() || !await drafts.flush() || !await hooks.preserve() || !isCurrent(start)) return;
     const token = mode("home");
     bookId = "";
     kind = next;
     work = selectedModel = snapshot = pendingCreate = null;
     sourceRows = [];
-    keep(localKey(module, "landing"), { home: true, kind });
     const data = load(homeKey());
     uploaded = data.raw || null;
     content.innerHTML = view.home(prose, kind, data);
+    // 升级后只展示一次首页，不把这次自动展示当成用户主动点了「新写一部」。
+    keep(localKey(module, "landing"), { home: !resumeId, kind, homeSeen: true });
     find(`[data-wd=mode][data-value="${kind}"]`)?.setAttribute("aria-pressed", "true");
     if (Object.keys(data).length) status("已恢复本机草稿");
     formatChanged();
@@ -165,7 +167,11 @@ export function bindWriting(module, hooks) {
     desk.scrollTop = 0;
     if (kind === "adaptation") void sourceMode(data.sourceBook).catch(report);
     const list = await api(`/api/${module}/books`);
-    if (isCurrent(token)) find("[data-recent]").innerHTML = view.recent(list.books || [], id => readPosition(module, id), prose);
+    if (!isCurrent(token)) return;
+    const books = list.books || [];
+    const last = resumeId ? books.findIndex(book => book.id === resumeId) : -1;
+    if (last > 0) books.unshift(...books.splice(last, 1));
+    find("[data-recent]").innerHTML = view.recent(books, id => readPosition(module, id), prose);
   }
   function formatChanged() {
     const single = ["电影剧本", "单篇故事", "自定义"].includes(val("format"));
@@ -265,7 +271,7 @@ export function bindWriting(module, hooks) {
     const wasLegacy = desk.hidden && bookId === book.id;
     const changed = bookId !== book.id;
     bookId = book.id;
-    keep(localKey(module, "landing"), { home: false });
+    keep(localKey(module, "landing"), { home: false, homeSeen: true });
     const saved = pos();
     if (changed) {
       work = null;
@@ -772,11 +778,14 @@ export function bindWriting(module, hooks) {
     opened, home, owns: id => id === bookId,
     legacy: () => { bookId = ""; mode("legacy"); },
     leave() { savePosition(); active = false; epoch++; sourceEpoch++; clearTimeout(poll); if (dialog.open) dialog.close(); },
-    enter(hasBook, staged = false) {
+    enter(lastBookId, staged = false) {
       active = true;
       if (staged) { mode("legacy"); return true; }
       const landing = load(localKey(module, "landing"));
-      if (landing.home || !hasBook) { void home(landing.kind || kind).catch(report); return true; }
+      if (landing.home || !lastBookId || !landing.homeSeen) {
+        void home(landing.kind || kind, landing.home ? "" : lastBookId).catch(report);
+        return true;
+      }
       return false;
     },
     record(stage, no, label, scroll = {}) {

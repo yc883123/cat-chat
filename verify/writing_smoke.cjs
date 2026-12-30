@@ -10,6 +10,9 @@ async function test(browser, width) {
   const errors = [];
   page.setDefaultTimeout(8500);
   await page.route('**/favicon.ico', route => route.fulfill({status: 204}));
+  await page.route('**/api/file?*path=test-wallpaper.webp', route => route.fulfill({
+    path: path.join(__dirname, '..', 'public', 'skins', '01_DeepSeek.webp'),
+  }));
   page.on('pageerror', err => errors.push(err.stack));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   page.on('dialog', dialog => dialog.accept(dialog.type() === 'prompt' ? '第三集换成证人出庭' : undefined));
@@ -22,8 +25,45 @@ async function test(browser, width) {
   const shot = async tag => {
     const overflowing = await page.locator('.writing-desk:visible').evaluate(d => [d.scrollWidth, d.clientWidth]);
     assert.ok(overflowing[0] <= overflowing[1] + 2, `横向溢出 ${tag} ${overflowing}`);
-    await page.screenshot({path: path.join(dir, `writing-${width}-${tag}.png`)});
+    await page.screenshot({path: path.join(dir, `writing-${width}-${tag}.png`), animations:'disabled'});
     clean();
+  };
+  const checkWritingBackground = async tag => {
+    const initial = page.viewportSize();
+    const shell = el('.writing-desk:visible > .wd-shell');
+    const appearance = await page.evaluate(async () => (await import('/js/01-core.js')).state.appearance);
+    for (const [theme, skin, wallpaper] of [['dark', '01_deepseek', false], ['light', 'violet', true]]) {
+      await page.evaluate(async ({theme, skin, wallpaper}) => {
+        const {applyAppearance, applyChatBackground, localFileUrl, modelSkinImageUrl} = await import('/js/01-core.js');
+        applyAppearance({theme, skin}, {cache:false});
+        const source = wallpaper ? 'test-wallpaper.webp' : '';
+        applyChatBackground({image:source, opacity:1});
+        const image = new Image();
+        image.src = wallpaper ? localFileUrl(source) : modelSkinImageUrl(skin);
+        await image.decode();
+      }, {theme, skin, wallpaper});
+      const glass = await shell.evaluate(node => {
+        const styles = getComputedStyle(node);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.fillStyle = styles.backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return {rgba:[...ctx.getImageData(0, 0, 1, 1).data], blur:styles.backdropFilter};
+      });
+      assert.match(glass.blur, /blur\(/);
+      assert.ok(glass.rgba[3] >= 180 && glass.rgba[3] < 255 && (theme === 'dark' ? glass.rgba[0] < 80 : glass.rgba[0] > 200));
+      await shot(`${tag}-${theme}`);
+      if (width === 1280) {
+        await page.setViewportSize({width:768,height:1024});
+        await shot(`${tag}-${theme}-tablet`);
+        await page.setViewportSize(initial);
+      }
+    }
+    await page.evaluate(async appearance => {
+      const {applyAppearance, applyChatBackground} = await import('/js/01-core.js');
+      applyChatBackground({image:''});
+      applyAppearance(appearance, {cache:false});
+    }, appearance);
+    assert.deepEqual(await shell.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).backdropFilter]), ['rgba(0, 0, 0, 0)', 'none']);
   };
   const open = async module => {
     await page.evaluate(async m => {
@@ -46,6 +86,7 @@ async function test(browser, width) {
     await visible('[data-candidate]');
     await click('采用并继续');
     await page.getByText('当前使用的提案', {exact:true}).waitFor();
+    await checkWritingBackground('writer-story');
     await click('试写第一章');
     await visible('[name=candidate]');
     const opening = await el('[name=candidate]').inputValue();
@@ -134,6 +175,17 @@ async function test(browser, width) {
     await page.waitForFunction(s => document.querySelector('#novelWriting [name=body]')?.value === s, raw);
     await editor.fill(raw + '尚未保存');
     await page.getByText('本机已暂存，尚未保存到作品', {exact:true}).waitFor();
+    // 模拟升级前停在剧本编辑器。首次只看首页，没点「继续写」也不应覆盖原位置。
+    const previous = await page.evaluate(() => {
+      localStorage.setItem('naibaWriting:novel:landing', JSON.stringify({home:false}));
+      return localStorage.getItem('naibaNovelLastBookId');
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#modelSelect')?.value);
+    await open('novel');
+    await visible('#novelWriting [data-recent] h3');
+    assert.equal(await el('#novelWriting .wd-recent button').first().getAttribute('data-value'), previous);
+    await shot('upgrade');
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#modelSelect')?.value);
     await open('novel');
@@ -166,6 +218,7 @@ async function test(browser, width) {
     await visible('.wd-toc');
     await shot('adaptation');
     await click('故事与原文');
+    await checkWritingBackground('novel-story');
     await click('查看取材原文');
     await visible('[data-original] .wd-source');
     const source = await el('[data-original]').textContent();

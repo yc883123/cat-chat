@@ -5702,7 +5702,7 @@ export function bindWriterEvents() {
     const unsaved = writer.setupDirty || writer.draftDirty || writer.partsDirty;
     let remembered = writer.bookId;
     try { remembered ||= localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
-    if (writingDesk.enter(Boolean(remembered))) return;
+    if (writingDesk.enter(remembered)) return;
     if (writer.bookId) void openBook(writer.bookId, { keepEdits: unsaved, keepStage: true });
     else if (remembered) void openBook(remembered).then(ok => {
       if (!ok && !writer.bookId && writer.visible) void writingDesk.home();

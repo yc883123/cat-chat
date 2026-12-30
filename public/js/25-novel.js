@@ -4797,7 +4797,7 @@ export function bindNovelEvents() {
     void loadLocation();
     let remembered = novel.bookId;
     try { remembered ||= localStorage.getItem(LAST_BOOK_KEY) || ""; } catch (_error) { /* storage may be unavailable */ }
-    if (writingDesk.enter(Boolean(remembered || novel.staged), Boolean(novel.staged))) return;
+    if (writingDesk.enter(remembered, Boolean(novel.staged))) return;
     if (remembered && !novel.staged) void openBook(remembered).then(() => {
       if (!novel.bookId && !novel.staged) void writingDesk.home();
     });

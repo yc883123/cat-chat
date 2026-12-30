@@ -8620,6 +8620,9 @@ html[data-theme="dark"] :is(.studio-view, .super-agent-view, .super-agent-thread
   --st-run-fg: #c9bcff; --st-wait-fg: #ffcf7a;
   --st-ok-fg: #79d7c8; --st-bad-fg: #ffaaa6;
 }
+html[data-theme="dark"] :is(#studioPageLibrary, #studioPageComfyui) ::placeholder {
+  color: var(--muted); opacity: .9;
+}
 /* 不能全局重置 [hidden]：贴签匠的页体由 data-labeler-page 控制。 */
 .writer-stage-group[hidden], .writer-field[hidden], #comfyuiSaveAsDiscardRow[hidden],
 .studio-topbar[hidden] { display: none !important; }
@@ -13114,6 +13117,11 @@ html[data-theme="dark"] {
   --ui-seg-shadow: 0 1px 3px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
   --composer-shadow: 0 6px 24px rgba(0, 0, 0, .28), 0 1px 2px rgba(0, 0, 0, .20);
   --composer-shadow-focus: 0 8px 28px rgba(0, 0, 0, .36), 0 0 0 1px var(--accent);
+}
+
+/* 工作台和总管用这档灰显示辅助文字，深色时不能沿用各搭配的浅色灰阶。 */
+html[data-theme="dark"][data-ui-style] {
+  --neutral-600: color-mix(in srgb, var(--text) 84%, var(--surface));
 }
 
 /* ── 1. 石墨极简（graphite · 默认推荐） ── */

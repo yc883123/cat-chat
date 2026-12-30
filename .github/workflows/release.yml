@@ -22,8 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 全量单测约 800s，占整轮 16 分钟里的 13 分钟（Build executable 只有 64s），所以只拆测试：
-  # 按 .github/test-shards.json 的实测配平分六片并行；长尾 test_supervised_chat_recovery 单独一片，构建与发布等全部分片全绿再跑。
+  # 按 GitHub Actions 实测耗时将测试模块分到 .github/test-shards.json 的六片中并行跑完，全部通过后再构建和发布。
   test:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -65,7 +64,7 @@ jobs:
           if (-not (Test-Path "tests")) {
             throw "tests directory not found; refusing to publish without unit tests."
           }
-          # 分片清单是静态文件（按本机实测耗时配平）；新增或改名测试模块必须先登记，否则
+          # 分片清单是静态文件；新增或改名测试模块必须先登记，否则
           # 它会静默漏跑——这里的比对就是那道闸门。
           $shards = Get-Content -Raw .github/test-shards.json | ConvertFrom-Json
           $assigned = @($shards | ForEach-Object { $_ }) | Sort-Object
@@ -257,4 +256,5 @@ jobs:
             - 升级后，拆书匠和织书台在当前浏览器各展示一次新版首页。上次打开的作品排在「最近创作」首位，点「继续写」回到原处。只看首页就离开，下次仍会恢复原稿。
             - 开启壁纸或角色皮肤时，新版写作区会随亮暗模式显示一整块半透明毛玻璃，让正文和标签更清楚。关闭背景图后保持原样。
             - 六个内置 Agent 默认可发 HTTP 请求。新对话使用新权限，已有对话沿用原工具，个人定制的工具清单和审批规则不变。
+            - 按近期运行耗时重新分配发布测试，调整 5 个模块所在的分组。仍分 6 组并行执行，全部通过后才打包发布。
             Cat Chat 5.7.1 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

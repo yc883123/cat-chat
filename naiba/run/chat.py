@@ -37,6 +37,7 @@ from naiba.core.attachments import (
     _image_intent,
     build_show_media_candidates,
     compose_user_content,
+    media_candidates_from_messages,
     show_media_intent,
     union_run_media,
     video_frames_intent,
@@ -66,7 +67,10 @@ VISION_ANALYZE_LOAD_GUIDE = (
     "图片处理策略：附件图片已作为原图直接可见，无需调用 vision_analyze；"
     "需要查看工作区/磁盘上的图片文件时，调用 vision_analyze 传入图片路径，把它装入本次对话后再直接查看。"
 )
-VISION_OPS_GUIDE = "仅当用户明确要求裁剪、OCR、坐标、像素比较等新操作时才调用 vision_image_ops。"
+VISION_OPS_GUIDE = (
+    "用户要求裁剪、取色、比对或标注时用 vision_image_ops。"
+    "用户问图中位置时，能确认目标框就优先用 annotate 标出来；不确定坐标时不要猜。"
+)
 
 
 def _profile_with_model_override(config: Any, model_key: str, model_name: str) -> dict[str, Any]:
@@ -1314,6 +1318,11 @@ class ConversationRunMixin:
                 # 用户本轮是否明确要看图：枚举类工具的媒体声明 intent_gated 据此放行
                 # （判定用用户原文，不用路由增强文本——后者可能含历史助手措辞）。
                 "media_intent": False if snapshot.get(MetadataKeys.SUPERVISED_SOURCE) else _image_intent(intent_message),
+                # 仅路径失效时查本轮冻结的附件，不复用包含用户文本路径的 show_media 候选。
+                "annotation_candidates": (
+                    (lambda messages=run["conversation_messages"]: media_candidates_from_messages(messages))
+                    if "vision_image_ops" in allowed_tools else None
+                ),
                 # 指名出卡：意图门 + 唯一候选门（两枚键只由本处赋值，缺省即拒绝）。
                 "show_media_intent": bool(show_media_allowed),
                 "show_media_candidates": list(show_media_candidates),

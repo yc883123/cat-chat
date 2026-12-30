@@ -172,6 +172,25 @@ class RequestPrefixStabilityTests(unittest.TestCase):
                         }
                         self.assertEqual(as_bytes(actual), as_bytes(expected), wording)
 
+    def test_image_annotation_changes_only_the_appended_turn(self) -> None:
+        history = [
+            {"role": "user", "content": "看这张图"},
+            {"role": "assistant", "content": "右上角有两个选项。"},
+        ]
+        for enabled in (False, True):
+            allowed = ["vision_analyze"] + (["vision_image_ops"] if enabled else [])
+            baseline = self._capture("继续", allowed, history)
+            ops = [tool for tool in baseline["tools"] if tool["name"] == "vision_image_ops"]
+            self.assertEqual(len(ops), int(enabled))
+            if enabled:
+                self.assertIn("annotate", ops[0]["parameters"]["properties"]["op"]["enum"])
+            else:
+                self.assertNotIn("annotate", baseline["messages"][0]["content"])
+            for question in ("裁剪这张图", "把两个按钮框出来", "标注完成了吗？"):
+                current = self._capture(question, allowed, history)
+                expected = {**baseline, "messages": [*baseline["messages"][:-1], {"role": "user", "content": question}]}
+                self.assertEqual(json.dumps(current, ensure_ascii=False), json.dumps(expected, ensure_ascii=False))
+
     def test_repeated_assembly_is_byte_identical(self) -> None:
         allowed = _standard_tools(with_exact=True)
         first = self._capture("逐帧导出", allowed)

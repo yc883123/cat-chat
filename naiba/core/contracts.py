@@ -830,6 +830,7 @@ RUN_CONTEXT_KEYS: tuple[str, ...] = (
     "pull_interjections", "mark_interjections_consumed",
     "mcp_active", "trace_messages", "plan_exit_content", "plan_step_title",
     "model_has_vision", "tool_defs", "workspace_dir", "media_intent",
+    "annotation_candidates",
     # 「指名出卡」（show_media）的两道门（计划 2026-10-20 §2.1）：
     # show_media_intent —— 本轮用户原文是否明确要求展示某个已有媒体；
     # show_media_candidates —— 本轮可授权展示的媒体候选快照（会话已记录媒体 + 原文明确路径）；
@@ -918,6 +919,7 @@ def default_run_context() -> dict[str, Any]:
         "execution_outcome": None,
         "workspace_dir": "",
         "media_intent": False,
+        "annotation_candidates": None,
         # 指名出卡（show_media）：缺省 False + 空候选 = **一律拒绝出卡**。
         # 只有承载用户原始请求的普通主对话 Run 才置位（辅助对话 / Plan / 子 Agent /
         # 后台 Job 永不置位），因此"忘装配"退化成"不出卡"而不是"随便出卡"。
@@ -1091,6 +1093,8 @@ class RunContext(TypedDict, total=False):
     tool_defs: dict[str, Any] | None # 会话化 def 覆盖（如 vision_analyze 按模型能力换形态）
     workspace_dir: str               # 本轮会话工作区（解析后的绝对路径；产物类工具落盘默认位置）
     media_intent: bool               # 用户本轮是否明确要求看图（枚举类工具的 intent_gated 门禁）
+    # 只在标注路径失效时，从本轮冻结历史取得媒体记录；不向模型发送、不授予额外读权限。
+    annotation_candidates: Callable[[], list[dict[str, Any]]] | None
     # ---- 指名出卡（show_media）的两道门 ----
     # show_media_intent：本轮用户原文是否明确要求展示某个已有媒体（只由普通主对话 Run 置位）
     show_media_intent: bool

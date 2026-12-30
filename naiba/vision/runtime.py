@@ -856,7 +856,7 @@ class VisionRouter:
         return self._tool_describe(args, _skills, ctx)
 
     def _tool_image_ops(self, args: dict[str, Any], skills: Any, ctx: Any) -> tuple[bool, str]:
-        """vision_image_ops 统一入口：PIL 本地图像计算（colors/crop/pixel_diff 三合一）。"""
+        """vision_image_ops 统一入口：Pillow 本地图像处理。"""
         op = str((args or {}).get("op") or "").strip()
         if op == "colors":
             return self._tool_colors(args, skills, ctx)
@@ -864,7 +864,9 @@ class VisionRouter:
             return self._tool_crop(args, skills, ctx)
         if op == "pixel_diff":
             return self._tool_pixel_diff(args, skills, ctx)
-        return False, "vision_image_ops: op 需为 colors/crop/pixel_diff 之一"
+        if op == "annotate":
+            return self._tool_annotate(args, skills, ctx)
+        return False, "vision_image_ops: op 需为 colors/crop/pixel_diff/annotate 之一"
 
     def session_tool_defs(self, model_has_vision: bool) -> dict[str, Any] | None:
         """会话化 def 覆盖（RunContext.tool_defs 生产方）：vision_analyze 按会话能力换形态。
@@ -975,7 +977,8 @@ class VisionRouter:
             )
         return True, json.dumps({"note": note, "images": images}, ensure_ascii=False)
 
-    def _resolve_paths(self, args: dict[str, Any]) -> list[str]:
+    @staticmethod
+    def _image_arguments(args: dict[str, Any]) -> list[str]:
         paths: list[str] = []
         for raw in args.get("paths") or args.get("attachmentIds") or []:
             value = str(raw or "").strip()
@@ -984,6 +987,10 @@ class VisionRouter:
         single = str(args.get("image") or args.get("path") or "").strip()
         if single:
             paths.append(single)
+        return paths
+
+    def _resolve_paths(self, args: dict[str, Any]) -> list[str]:
+        paths = self._image_arguments(args)
         # Models often emit only the uploaded basename even though the
         # history contains an absolute path. Resolve that basename against
         # the current data/uploads directory (and the app directory) so a
@@ -1104,6 +1111,61 @@ class VisionRouter:
             )
         except Exception as exc:  # noqa: BLE001
             return False, f"vision_image_ops(crop) 失败：{exc}"
+
+    @staticmethod
+    def _annotation_source(raw: str, workspace: Path, roots: list[Path], ctx: Any) -> Path:
+        from naiba.core.paths import path_within_any
+
+        requested = Path(raw).expanduser()
+        source = (workspace / requested).resolve()
+        if source.exists():
+            if not path_within_any(source, roots):
+                raise ValueError("图片不在获准读取的目录内，请上传图片或选择对应工作区")
+            return source
+
+        # 模型有时把 Windows 附件写成 /mnt/data/文件名。只比对已记录文件的实际名称，
+        # 不用展示名（看图工具的缓存副本与原件同名），也不从全局 uploads 猜图。
+        candidates = (ctx or {}).get("annotation_candidates")
+        matches: set[Path] = set()
+        if callable(candidates) and ".." not in requested.parts and "://" not in raw:
+            for item in candidates():
+                if item["kind"] != "image":
+                    continue
+                path = Path(item["source"])
+                if not path.is_absolute() or path.name.casefold() != requested.name.casefold():
+                    continue
+                target = path.resolve()
+                if path_within_any(target, roots) and target.is_file():
+                    matches.add(target)
+        if len(matches) > 1:
+            raise ValueError("当前会话有多张同名图片，请指定要标注的图片完整路径")
+        if not matches:
+            raise ValueError("找不到该图片，请使用当前会话中的附件路径或重新上传")
+        return matches.pop()
+
+    def _tool_annotate(self, args: dict[str, Any], skills: Any, ctx: Any) -> tuple[bool, str]:
+        from naiba.tools.providers.core import _read_roots, run_workspace
+        from naiba.vision.annotation import annotate_image
+
+        try:
+            paths = self._image_arguments(args)
+            if len(paths) != 1:
+                return False, "vision_image_ops(annotate)：请用 image 指定一张图片"
+            workspace = run_workspace(ctx) or self.app.config.resolve_workspace_dir()
+            cid = (ctx or {}).get("conversation_id")
+            confirmed = self.app.confirmed_read_roots(cid) if cid else []
+            roots = _read_roots(workspace, skills or [], self.app.config.resolve_data_dir(), confirmed)
+            source = self._annotation_source(paths[0], workspace, roots, ctx)
+            annotated = annotate_image(str(source), args.get("marks"), args.get("region"))
+            out = self._artifact_path("annotated", ".png", base_dir=self._run_workspace_dir(ctx))
+            with out.open("xb") as stream:
+                annotated.save(stream, format="PNG")
+            return True, json.dumps(
+                {"path": str(out), "size": list(annotated.size), "count": len(args["marks"])},
+                ensure_ascii=False,
+            )
+        except (OSError, ValueError) as exc:
+            return False, f"vision_image_ops(annotate) 失败：{exc}"
 
     def _tool_colors(self, args: dict[str, Any], _skills: Any, _ctx: Any) -> tuple[bool, str]:
         try:

@@ -12,7 +12,7 @@ from naiba.tools.registry import ToolSpec, build_vision_tool_specs
 
 
 class VisionToolProvider:
-    """vision 域：vision_analyze（识图/装载）+ vision_image_ops（PIL 三合一）。"""
+    """vision 域：vision_analyze（识图/装载）+ vision_image_ops（本地图像处理）。"""
 
     def __init__(self, runtime: Any) -> None:
         self._handlers = dict(runtime.tool_handlers() or {})

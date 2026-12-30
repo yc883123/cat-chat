@@ -593,9 +593,12 @@ class VisionEntryUnificationTests(unittest.TestCase):
         spec = registry_mod.build_vision_tool_specs()[1]
         op_schema = (spec.parameters or {}).get("properties", {}).get("op", {})
         self.assertEqual(
-            op_schema.get("enum"), ["colors", "crop", "pixel_diff"], "op 枚举必须三选一"
+            op_schema.get("enum"), ["colors", "crop", "pixel_diff", "annotate"]
         )
-        self.assertIn("op", (spec.parameters or {}).get("required", []))
+        self.assertEqual(spec.parameters["required"], ["op"])
+        self.assertEqual(spec.parameters["properties"]["marks"]["items"]["required"], ["box", "label"])
+        self.assertTrue(spec.side_effect)
+        self.assertEqual(spec.permission, "confirm")
 
     def test_policy_uses_engine_workspace_not_assembly_config(self) -> None:
         """回归：策略必须使用「当前运行（引擎级）工作区」，而非 provider 装配期配置。

@@ -55,7 +55,8 @@ class VisionPromptGatingTests(unittest.TestCase):
         self.assertEqual(parts, [VISION_ANALYZE_GUIDE, VISION_OPS_GUIDE])
         self.assertEqual("".join(parts), (
             "图片处理策略：需要了解附件/上下文中图片的内容时，调用 vision_analyze 工具并传入图片路径。"
-            "仅当用户明确要求裁剪、OCR、坐标、像素比较等新操作时才调用 vision_image_ops。"
+            "用户要求裁剪、取色、比对或标注时用 vision_image_ops。"
+            "用户问图中位置时，能确认目标框就优先用 annotate 标出来；不确定坐标时不要猜。"
         ))
 
     def test_text_guide_has_no_multimodal_clause(self):

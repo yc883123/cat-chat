@@ -8,10 +8,12 @@
 
 import base64
 import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -91,6 +93,173 @@ class VisionImagesTests(unittest.TestCase):
         target.write_bytes(_png_bytes())
         image = _read_rgb(str(target))
         self.assertEqual(image.mode, "RGB")
+
+
+class ImageAnnotationTests(unittest.TestCase):
+    def setUp(self):
+        from naiba.vision.runtime import VisionRouter
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.workspace = self.root / "work"
+        self.workspace.mkdir()
+        self.data_dir = self.root / "data"
+        self.source = self.data_dir / "uploads" / "buttons.png"
+        self.source.parent.mkdir(parents=True)
+        self.original = _png_bytes((480, 280), (255, 255, 255))
+        self.source.write_bytes(self.original)
+        self.config = SimpleNamespace(data={}, resolve_data_dir=lambda: self.data_dir)
+        app = SimpleNamespace(config=self.config, confirmed_read_roots=lambda cid: [])
+        self.ops = VisionRouter(app).tool_handlers()["vision_image_ops"]
+        self.ctx = {"workspace_dir": str(self.workspace), "conversation_id": "demo"}
+        self.args = {"op": "annotate", "image": str(self.source), "marks": [
+            {"box": [130, 70, 210, 110], "label": "Provider"},
+            {"box": [230, 70, 320, 110], "label": "Model"},
+        ]}
+
+    def test_zoom_uses_source_pixels_and_publishes_one_new_png(self):
+        from PIL import Image
+        from naiba.storage.media_collect import MediaCollector
+        from naiba.tools.registry import media_declaration_for
+
+        ok, result = self.ops({**self.args, "region": "100,40,400,210"}, [], self.ctx)
+        self.assertTrue(ok, result)
+        receipt = json.loads(result)
+        self.assertEqual(receipt["count"], 2)
+        self.assertEqual(receipt["size"], [600, 340])
+        out = Path(receipt["path"])
+        self.assertEqual(out.parent, self.workspace)
+        self.assertEqual(self.source.read_bytes(), self.original)
+        with Image.open(out) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.size, (600, 340))
+            # 框中心保留原图；两条下边框的颜色分别延续到箭头和文字区。
+            self.assertEqual(image.getpixel((140, 100)), (255, 255, 255))
+            colors = [image.getpixel((x, 141)) for x in (140, 350)]
+            self.assertNotEqual(*colors)
+            for x, color in zip((140, 350), colors):
+                self.assertNotEqual(color, (255, 255, 255))
+                self.assertEqual(image.getpixel((x, 150)), color)
+                self.assertIn(color, [c for _, c in image.crop((x-80, 178, x+80, 229)).getcolors(10000)])
+        run = {"tool": "vision_image_ops", "success": True, "result": result}
+        media = MediaCollector(self.config).collect(run, media_declaration_for(run["tool"]))["media"]
+        self.assertEqual(len(media), 1)
+        self.assertEqual(Path(media[0]["source"]).read_bytes(), out.read_bytes())
+
+    def test_edge_and_adjacent_targets_do_not_produce_a_page_high_connector(self):
+        args = {**self.args, "marks": [
+            {"box": [230, 0, 324, 38], "label": "Choose a provider"},
+            {"box": [338, 0, 480, 38], "label": "Model"},
+        ]}
+        ok, result = self.ops(args, [], self.ctx)
+        self.assertTrue(ok, result)
+        from PIL import Image
+        with Image.open(json.loads(result)["path"]) as image:
+            self.assertEqual(image.crop((0, 130, 480, 280)).getcolors(), [(480 * 150, (255, 255, 255))])
+
+    def test_labels_and_arrows_leave_nearby_controls_intact(self):
+        from PIL import Image, ImageDraw
+        from naiba.vision.annotation import annotate_image
+
+        for background, ink in (("white", "#BDCBDA"), ("#182130", "#8899AA")):
+            with self.subTest(background=background):
+                panel = Image.new("RGB", (1120, 720), background)
+                draw = ImageDraw.Draw(panel)
+                for box in [(395, 348, 653, 402), (395, 423, 877, 476), (395, 498, 652, 550)]:
+                    draw.rounded_rectangle(box, radius=9, outline=ink, width=2)
+                draw.line([(619, 521), (626, 528), (633, 521)], fill=ink, width=3)
+                draw.line((265, 271, 1036, 271), fill=ink)
+                panel.save(self.source)
+                result = annotate_image(str(self.source), [
+                    {"box": [395, 348, 653, 402], "label": "API"},
+                    {"box": [395, 423, 877, 476], "label": "Model"},
+                ])
+                self.assertEqual(result.size, panel.size)
+                for area in ((390, 491, 660, 555), (265, 269, 1036, 274)):
+                    self.assertEqual(result.crop(area).tobytes(), panel.crop(area).tobytes())
+                # 右侧留白能容纳标签，箭头水平指回模型框。
+                self.assertNotEqual(result.getpixel((895, 449)), panel.getpixel((895, 449)))
+
+    def test_no_clear_space_uses_outside_legend(self):
+        from PIL import Image, ImageDraw
+        from naiba.vision.annotation import annotate_image
+
+        panel = Image.new("RGB", (320, 200), "white")
+        draw = ImageDraw.Draw(panel)
+        for y in range(0, 200, 2):
+            draw.line((0, y, 319, y), fill="black")
+        panel.save(self.source)
+        result = annotate_image(str(self.source), [{"box": [98, 75, 195, 117], "label": "Test"}])
+        self.assertGreater(result.height, panel.height)
+        self.assertEqual(result.crop((0, 124, 320, 200)).tobytes(), panel.crop((0, 124, 320, 200)).tobytes())
+
+    def test_invalid_annotations_never_write_partial_files(self):
+        for change in (
+            {"marks": []}, {"marks": self.args["marks"] * 5},
+            {"marks": [{"box": [2, 2, 2, 4], "label": "empty"}]},
+            {"marks": [{"box": [0, 0, 10.5, 20], "label": "float"}]},
+            {"marks": [{"box": [0, 0, 11, 12], "label": " "}]},
+            {"region": "1,2,3"}, {"region": "0,0,1000,2000"},
+            {"region": "100,40,220,200"}, {"paths": [str(self.source)]},
+        ):
+            with self.subTest(change=change):
+                ok, error = self.ops({**self.args, **change}, [], self.ctx)
+                self.assertFalse(ok)
+                self.assertIn("annotate", error)
+        self.assertEqual(list(self.workspace.iterdir()), [])
+
+    def test_wrong_directory_uses_only_recorded_source_filename(self):
+        from naiba.core.attachments import media_candidates_from_messages
+
+        dated = self.source.parent / "2026-12-30" / self.source.name
+        dated.parent.mkdir()
+        dated.write_bytes(_png_bytes((640, 340)))
+        # uploads 根目录下另有同名文件。看图产生的副本也会沿用原图的展示名。
+        copy = self.source.with_name("copy_buttons.png")
+        copy.write_bytes(self.original)
+        messages = [
+            {"role": "user", "metadata": {"attachments": [{"path": str(dated)}] * 2}},
+            {"role": "assistant", "metadata": {"tool_runs": [
+                {"media": [{"source": str(copy), "name": dated.name}]},
+            ]}},
+        ]
+        self.ctx["annotation_candidates"] = lambda: media_candidates_from_messages(messages)
+        ok, result = self.ops({**self.args, "image": "/mnt/data/buttons.png"}, [], self.ctx)
+        self.assertTrue(ok, result)
+        self.assertEqual(json.loads(result)["size"], [640, 340])
+
+    def test_wrong_path_cannot_guess_or_choose_between_namesakes(self):
+        other = self.workspace / self.source.name
+        other.write_bytes(self.original)
+        outside = self.root / self.source.name
+        outside.write_bytes(self.original)
+        for raw, paths, error in (
+            ("/mnt/data/buttons.png", [], "找不到"),
+            ("/mnt/data/buttons.png", [outside], "找不到"),
+            ("/mnt/data/buttons.png", [self.source, other], "同名"),
+            ("/mnt/data/button.png", [self.source], "找不到"),
+            (str(outside), [self.source], "获准读取"),
+        ):
+            with self.subTest(raw=raw, paths=paths):
+                self.ctx["annotation_candidates"] = lambda: [{"source": str(p), "kind": "image"} for p in paths]
+                ok, result = self.ops({**self.args, "image": raw}, [], self.ctx)
+                self.assertFalse(ok)
+                self.assertIn(error, result)
+        self.assertEqual(list(self.workspace.iterdir()), [other])
+
+    def test_valid_path_does_not_load_attachment_list(self):
+        self.ctx["annotation_candidates"] = lambda: self.fail("原路径有效时不应查历史附件")
+        ok, result = self.ops(self.args, [], self.ctx)
+        self.assertTrue(ok, result)
+
+    def test_source_must_be_in_read_scope(self):
+        outside = self.root / "outside.png"
+        outside.write_bytes(self.original)
+        ok, message = self.ops({**self.args, "image": str(outside)}, [], self.ctx)
+        self.assertFalse(ok)
+        self.assertIn("获准读取", message)
+        self.assertEqual(list(self.workspace.iterdir()), [])
 
 
 if __name__ == "__main__":

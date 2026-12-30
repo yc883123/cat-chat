@@ -74,6 +74,7 @@ class EventContractTests(unittest.TestCase):
         default = default_run_context()
         self.assertEqual(default["interaction_mode"], "craft")
         self.assertEqual(default["depth"], 0)
+        self.assertIsNone(default["annotation_candidates"])
         self.assertEqual(validate_run_context(default), [])
         self.assertEqual(validate_run_context({}), [])
         # 非法键必须被标记（防新增裸键逃逸）。

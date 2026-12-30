@@ -705,10 +705,10 @@ def vision_analyze_load_variant(spec: ToolSpec | dict[str, Any]) -> ToolSpec:
 
 
 def build_vision_tool_specs() -> list[ToolSpec]:
-    """声明视觉工具（单入口重构）：vision_analyze（唯一识图入口）+ vision_image_ops（PIL 三合一）。
+    """声明视觉工具：vision_analyze（识图入口）+ vision_image_ops（Pillow 图像处理）。
 
     vision_analyze 由会话固化层按模型能力换形态（分析/装载），此处为「分析」形态基定义；
-    vision_image_ops 为本地图像计算（colors/crop/pixel_diff），不依赖视觉后端。
+    vision_image_ops 为本地图像计算，不依赖视觉后端。
     执行逻辑在 ``vision_runtime.VisionRouter``。
     """
     return [
@@ -724,16 +724,28 @@ def build_vision_tool_specs() -> list[ToolSpec]:
         ToolSpec(
             name="vision_image_ops",
             description=(
-                "图像处理（本地计算，不依赖视觉模型）：op=colors/crop/pixel_diff 分别提取主色与占比、"
-                "按像素框裁剪（返回裁剪图路径）、逐像素对比（返回差异率与热力图路径）。"
+                "本地图像处理：colors 取色，crop 裁剪，pixel_diff 逐像素比较，annotate 在单图上画框、箭头和编号说明。"
+                "裁剪、标注和差异热图均返回新图路径。"
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "op": {"type": "string", "enum": ["colors", "crop", "pixel_diff"], "description": "操作类型", "default": "colors"},
+                    "op": {"type": "string", "enum": ["colors", "crop", "pixel_diff", "annotate"], "description": "操作类型", "default": "colors"},
                     "paths": {"type": "array", "items": {"type": "string"}, "description": "图片文件路径列表"},
                     "image": _string("单张图片路径（paths 的简写）"),
-                    "region": _string("像素框 x1,y1,x2,y2（op=crop 用）"),
+                    "region": _string("原图像素框 x1,y1,x2,y2；crop 必填，annotate 可选局部放大"),
+                    "marks": {
+                        "type": "array",
+                        "description": "annotate 必填，1–8 处。box 为裁剪前原图像素 [左,上,右,下]，label 为 1–24 字说明",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "box": {"type": "array", "items": {"type": "integer"}},
+                                "label": {"type": "string"},
+                            },
+                            "required": ["box", "label"],
+                        },
+                    },
                     "original": _string("原图路径（op=pixel_diff 用）"),
                     "rebuilt": _string("对比图路径（op=pixel_diff 用）"),
                     "threshold": {"type": "integer", "description": "差异阈值 0-255（op=pixel_diff 用）", "default": 16},

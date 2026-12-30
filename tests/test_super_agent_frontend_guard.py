@@ -31,20 +31,53 @@ def _js() -> str:
     return (ROOT / "public/js/28-super-agent.js").read_text(encoding="utf-8")
 
 
-def _super_agent_css() -> str:
-    css = _css()
+def _super_agent_css(css: str) -> str:
+    # 主段里的 .pill、.zone-tag 等没有模块前缀；段外仍要检查侧栏、弹窗和主题覆盖。
     start = css.index(CSS_MARKER)
-    return css[start:]
+    end = css.index("/* ============", start + len(CSS_MARKER))
+    scoped = re.compile(
+        r"\.super-agent\b|\.sa-|\.content-zone\b|#superAgent|#sidebarSuperAgentNav\b|"
+        r"\[data-app-view=['\"]super-agent['\"]\]"
+    )
+
+    def select_rule(match: re.Match) -> str:
+        if start <= match.start(2) < end or scoped.search(match[1]):
+            return match[0]
+        return "\n" * match[0].count("\n")
+
+    # 保留偏移和源码行号。匹配最内层规则，包含 @media / @container 内的多行选择器。
+    css = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m[0]), css, flags=re.S)
+    return re.sub(r"([^{}]+)(\{[^{}]*\})", select_rule, css)
 
 
 class SuperAgentStyleGuard(unittest.TestCase):
+    def test_style_scope_keeps_shared_overrides_but_not_unrelated_swatches(self):
+        css = "\n".join([
+            ".super-agent-thread { font-size: 11px; }",
+            CSS_MARKER,
+            ".zone-tag { background: #fff; }",
+            "/* ============ 其他模块 ============ */",
+            "/* .super-agent-view */ .uistyle-swatch { background: #fafafa; font-size: 9px; }",
+            "@media (max-width: 760px) {",
+            "  .other,",
+            "  #superAgentView .item { background-color: #fefefe; }",
+            "  .sa-dialog { font-size: 10px; }",
+            "}",
+        ])
+        selected = _super_agent_css(css).splitlines()
+        self.assertIn(".super-agent-thread", selected[0])
+        self.assertIn("background: #fff", selected[2])
+        self.assertEqual(selected[4].strip(), "")
+        self.assertIn("background-color: #fefefe", selected[7])
+        self.assertIn("font-size: 10px", selected[8])
+
     def test_no_undefined_panel_variable(self):
         # `var(--panel, #fff)` 是未定义变量：深色主题下兜底成白色造成白底浅字（A07 根因）。
         self.assertNotIn("var(--panel", _css(), "styles.css 不得再使用未定义的 --panel 变量")
 
     def test_no_opaque_light_hardcoded_background_in_super_agent_block(self):
         offenders = []
-        for line_number, line in enumerate(_super_agent_css().splitlines(), start=1):
+        for line_number, line in enumerate(_super_agent_css(_css()).splitlines(), start=1):
             for declaration in re.finditer(r"background(?:-color)?:\s*([^;]+);", line):
                 for color in re.findall(r"#[0-9a-fA-F]{3,8}\b", declaration.group(1)):
                     body = color[1:]
@@ -68,7 +101,7 @@ class SuperAgentStyleGuard(unittest.TestCase):
 
     def test_font_size_floor_11px_in_super_agent_block(self):
         offenders = []
-        for line_number, line in enumerate(_super_agent_css().splitlines(), start=1):
+        for line_number, line in enumerate(_super_agent_css(_css()).splitlines(), start=1):
             for match in re.finditer(r"font-size:\s*([\d.]+)px", line):
                 if float(match.group(1)) < 11:
                     offenders.append(f"行 {line_number}：{match.group(0)} → {line.strip()[:140]}")

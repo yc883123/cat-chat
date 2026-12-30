@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.7.0-beta
-  RELEASE_TAG: v5.7.0-beta
+  RELEASE_VERSION: 5.7.1-beta
+  RELEASE_TAG: v5.7.1-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.7.0-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.7.1-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.7.0-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.7.1-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -238,11 +238,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.7.0 Beta release
+      - name: Publish 5.7.1 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.7.0 Beta
+          name: Cat Chat 5.7.1 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -252,15 +252,9 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.7.0 Beta：织书台试写开篇、拆书匠分集创作、工作台思考强度与贴签匠图片反推
-            - 织书台可以从一句话完善创意、试写第一章。确认目录后，保留的开篇原文登记为第一章，可以接着写第二章。
-            - 拆书匠支持原创剧本、小说改编和已有剧本编辑。可从织书台或拆书匠选取已保存的稿件，核对每集出处，单独改写、锁定、调序、合并或导出。
-            - 创作助手支持选区改稿、对照原文、审稿定位和切换历史版本。候选采用前不替换当前稿；原稿有变化时先提示核对。
-            - 工作台可按模型选择思考强度，默认跟随模型，重试沿用提交时的设置。并发打标的打标员和监督员可分别设置，造梦机只对剧本转提示词生效。
-            - 贴签匠新增「图片反推」。可先试一张、手改正文，再批量补齐。获得文件夹读写权限后可保存到原图旁，默认跳过已有正文；也可另存 TXT 或导出 ZIP。
-            - 图片反推按当前页面逐张处理。写入失败可只重试保存；刷新或关页前请保存或导出未写入的正文。
-            - 现在可以把对话里的提示词按列表或空行拆分，发到造梦机批量生成。导入不调用模型，也不会自动开始生成。替换待导入内容前会先询问。
-            - 造梦机可点选正文、时长和分辨率对应的参数，参数清单没变时沿用原来的选择。移除造梦机助手、七个专用工具和「对话参数」，旧会话保留历史消息，改用默认助手回答。
-            - 发布测试每分钟记录一次线程调用栈，方便定位哪项测试长时间没有进展。
-            - 修复新作品尚未做连贯性检查时读取不存在报告的问题。设定或大纲在其他设备更新后，本机草稿保留供对照。
-            Cat Chat 5.7.0 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.7.1 Beta：五套界面搭配、写作首页与续写、内置 Agent 网络请求
+            - 「设置 → 外观」新增石墨极简、暖纸书卷、苔雾青绿、冰川雾蓝、曜石留白五套界面搭配。选择保存在当前浏览器，电脑、平板和手机的布局也做了调整。
+            - 升级后，拆书匠和织书台在当前浏览器各展示一次新版首页。上次打开的作品排在「最近创作」首位，点「继续写」回到原处。只看首页就离开，下次仍会恢复原稿。
+            - 开启壁纸或角色皮肤时，新版写作区会随亮暗模式显示一整块半透明毛玻璃，让正文和标签更清楚。关闭背景图后保持原样。
+            - 六个内置 Agent 默认可发 HTTP 请求。新对话使用新权限，已有对话沿用原工具，个人定制的工具清单和审批规则不变。
+            Cat Chat 5.7.1 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。

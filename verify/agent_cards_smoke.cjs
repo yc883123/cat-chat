@@ -250,11 +250,13 @@ async function waitForCardCount(page, expected, timeout = 15000) {
         && (preset.tools || []).every((name) => list.includes(name)));
       const hit = exact(tools);
       if (hit) return hit.name;
-      // 与前端 displayScopeMatch 同口径：「预设 + 指名出卡（show_media）」显示成「原名 + 指名出卡」。
-      // 这是**只影响显示**的识别；卡片高亮与覆盖确认仍走精确匹配，所以下面还要按精确值判高亮。
+      // 仅补显示后缀，卡片高亮和覆盖确认仍走精确匹配。
       if (!tools.includes('show_media')) return `自定义 · ${tools.length} 个工具`;
-      const base = exact(tools.filter((name) => name !== 'show_media'));
-      return base ? `${base.name} + 指名出卡` : `自定义 · ${tools.length} 个工具`;
+      const rest = tools.filter((name) => name !== 'show_media');
+      const base = exact(rest);
+      if (base) return `${base.name} + 指名出卡`;
+      const preset = rest.includes('http_request') && exact(rest.filter((name) => name !== 'http_request'));
+      return preset ? `${preset.name} + 指名出卡 + 网络请求` : `自定义 · ${tools.length} 个工具`;
     };
     check('每张卡片都在 Skill 下方显示工具集标签',
       cards.agents.every((card) => card.tools.startsWith('工具集：')), JSON.stringify(cards.agents.map((card) => card.tools)));

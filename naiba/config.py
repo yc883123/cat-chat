@@ -771,10 +771,10 @@ def default_config() -> dict[str, Any]:
 # 三条硬约束（守门见 tests/test_builtin_agents.py，改这里必读）：
 #   1. 全部使用**新 id / 新名字**：老三样 general / coding / drama 已退役（定义见
 #      _RETIRED_FACTORY_AGENTS），新内置 id 与它们零冲突，避免升级顶掉老用户改过的同名 Agent；
-#   2. `tool_scope` 一律**显式列工具名**（无 group:*），且与对应 `TOOL_PRESETS` 展开逐项一致。
+#   2. `tool_scope` 一律**显式列工具名**（无 group:*），在对应工具预设上单独加内置能力。
 #      **不要用空数组**：空数组的语义是「不限制」——运行时会放行全部工具（含 MCP 动态工具与
 #      子代理），出厂 Agent 一旦这么写就会随用户接 MCP 而自动扩权；
-#   3. `subagent` / `subagent_spawn` / `register_mcp` / `mcp__*` / `http_request` **一律不入列**
+#   3. `subagent` / `subagent_spawn` / `register_mcp` / `mcp__*` **一律不入列**
 #      （鱼群会烧 token；也不因用户后来接 MCP 而自动扩权）。
 #
 # 出厂 skill_ids 只许引用**随包 Skill**（每个用户装机即有）。非随包的本地 Skill 想挂到内置
@@ -857,12 +857,14 @@ def _tool_preset_scope(preset_id: str) -> list[str]:
     raise KeyError(f"未知工具预设：{preset_id}")
 
 
-# 提示词优化 Agent 的底稿不在任何预设里（只读 + 写稿，8 件）：显式列名，守门按同一份常量比对。
-# 「指名出卡」（show_media）是六样内置 Agent 共同的一项：用户说「把刚才那张图展示出来」时出卡。
+# 内置 Agent 共同附加的工具，不改变通用工具预设、只读模式或已有会话快照。
+_BUILTIN_AGENT_SHARED_TOOLS = ("show_media", "http_request")
+
+# 提示词优化 Agent 的底稿不在任何预设里，显式列名。
 _PROMPTER_SCOPE = [
     "read_file", "list_directory", "search_files", "read_pdf",
     "vision_analyze", "write_file", "edit_file",
-    "show_media",
+    *_BUILTIN_AGENT_SHARED_TOOLS,
 ]
 
 # Skill 助手专用三件套（装 / 拆 / 查）。
@@ -902,11 +904,8 @@ def _built_in_agent_defs() -> list[dict[str, Any]]:
                 "工作区里的说明文档再回答，绝不编造按钮名字。每次回答末尾指出相关功能在软件的哪个页面。"
             ),
             "skill_ids": [_BUNDLED_SKILL_ID["cat-chat-guide"]],
-            # 只读 6 件 + 指名出卡 1 件 = 7 件。show_media **不进** READONLY_TOOLS，
-            # 也不进 TOOL_PRESETS：它只是「把用户明确指名的已有媒体展示出来」这一个动作，
-            # 有本地缓存写入副作用（首次展示可能复制一份到应用媒体目录），
-            # 所以只作为内置 Agent 的显式成员，不随通用预设扩散。
-            "tool_scope": [*_tool_preset_scope("readonly"), "show_media"],
+            # show_media 首次展示可能写入本地缓存，不进 READONLY_TOOLS。
+            "tool_scope": [*_tool_preset_scope("readonly"), *_BUILTIN_AGENT_SHARED_TOOLS],
         },
         {
             "id": "master",
@@ -918,8 +917,7 @@ def _built_in_agent_defs() -> list[dict[str, Any]]:
                 "不确定就直接问，不要猜。"
             ),
             "skill_ids": [],
-            # 长会话 22 件 + 指名出卡 1 件 = 23 件。
-            "tool_scope": [*_tool_preset_scope("longsession"), "show_media"],
+            "tool_scope": [*_tool_preset_scope("longsession"), *_BUILTIN_AGENT_SHARED_TOOLS],
         },
         {
             "id": "director",
@@ -938,8 +936,7 @@ def _built_in_agent_defs() -> list[dict[str, Any]]:
                 _BUNDLED_SKILL_ID["shortdramav2-rh"],
                 _BUNDLED_SKILL_ID["runninghub"],
             ],
-            # ComfyUI 20 件 + 指名出卡 1 件 = 21 件。
-            "tool_scope": [*_tool_preset_scope("comfyui"), "show_media"],
+            "tool_scope": [*_tool_preset_scope("comfyui"), *_BUILTIN_AGENT_SHARED_TOOLS],
         },
         {
             "id": "prompter",
@@ -963,8 +960,7 @@ def _built_in_agent_defs() -> list[dict[str, Any]]:
                 "跑命令时，先说明改动范围，再执行。报错时先读完整报错再改，不要瞎猜乱试。"
             ),
             "skill_ids": [],
-            # 标准 18 件 + 指名出卡 1 件 = 19 件。
-            "tool_scope": [*_tool_preset_scope("standard"), "show_media"],
+            "tool_scope": [*_tool_preset_scope("standard"), *_BUILTIN_AGENT_SHARED_TOOLS],
         },
         {
             "id": "skills",
@@ -978,8 +974,7 @@ def _built_in_agent_defs() -> list[dict[str, Any]]:
                 "修改已有 Skill 的文件前，先说明要改哪几个文件、改什么。"
             ),
             "skill_ids": [],
-            # 标准 18 件 + 装/拆/查 3 件 + 指名出卡 1 件 = 22 件。
-            "tool_scope": [*_tool_preset_scope("standard"), *_SKILL_MANAGER_TOOLS, "show_media"],
+            "tool_scope": [*_tool_preset_scope("standard"), *_SKILL_MANAGER_TOOLS, *_BUILTIN_AGENT_SHARED_TOOLS],
         },
     ]
 
@@ -1069,6 +1064,14 @@ _BUILTIN_AGENT_NOVEL_TOOLS: dict[str, tuple[str, ...]] = {
     "director": ("novel_outline", "novel_chunks", "novel_split_text"),
     "coder": ("novel_outline", "novel_chunks", "novel_split_text"),
     "skills": ("novel_outline", "novel_chunks", "novel_split_text"),
+}
+
+
+# HTTP 升级前的出厂工具集来自冻结批次，后续调整预设不能改变这里的判据。
+_BUILTIN_AGENT_PRE_HTTP_SCOPE = {
+    agent_id: frozenset((*baseline, *_BUILTIN_AGENT_NEW_TOOLS[agent_id],
+                         *_BUILTIN_AGENT_NOVEL_TOOLS.get(agent_id, ())))
+    for agent_id, baseline in _BUILTIN_AGENT_BASELINE_SCOPE.items()
 }
 
 
@@ -1808,6 +1811,7 @@ class ConfigStore:
         # 排在退役清理之后：先清掉残留的老三样，避免它们的 id 与内置 id 撞车时白干活。
         self._migrate_builtin_agent_new_tools()
         self._migrate_builtin_agent_novel_tools()
+        self._migrate_builtin_agent_http_request()
         tools = self.data.get("agent_tools")
         # run_command 已并入 pwsh：历史默认集里保存的是 run_command（而非 pwsh）。
         # 先统一映射死工具名，避免升级后通用 Agent 静默丢失命令执行能力。
@@ -1979,6 +1983,19 @@ class ConfigStore:
             changed.append(agent_id)
         if changed:
             print(f"[config] Built-in Agents 补齐拆书匠工具：{', '.join(changed)}")
+
+    def _migrate_builtin_agent_http_request(self) -> None:
+        """只给原出厂工具集补一次 HTTP，避免用户取消勾选后下次启动又被打开。"""
+        if self.data.get("builtin_agent_http_migrated"):
+            return
+        for agent in self.data.get("agents") or []:
+            if not isinstance(agent, dict):
+                continue
+            previous = _BUILTIN_AGENT_PRE_HTTP_SCOPE.get(str(agent.get("id") or ""))
+            scope = agent.get("tool_scope")
+            if previous and isinstance(scope, list) and set(scope) == previous:
+                agent["tool_scope"] = [*scope, "http_request"]
+        self.data["builtin_agent_http_migrated"] = True
 
     def _migrate_retired_factory_agents(self) -> None:
         """清掉老用户配置里**从没被碰过**的历史出厂 Agent（通用 / 编程 / 短剧）。
@@ -2223,7 +2240,7 @@ class ConfigStore:
                 if key not in {
                     "access_token", "providers", "mcp_servers",
                     "temperature", "max_tokens", "context_size", "conversation_prompt_presets",
-                    "tool_sets", "local_deploy",
+                    "tool_sets", "local_deploy", "builtin_agent_http_migrated",
                 }
             }
             result["resolved_workspace_dir"] = str(self.resolve_workspace_dir())

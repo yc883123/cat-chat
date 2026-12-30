@@ -348,6 +348,33 @@ class BuiltInAgentNewToolsMigrationTests(unittest.TestCase):
         self.assertEqual(self._scope(store, "agent_0123456789ab"), mine_scope,
                          "自定义 Agent 一个字都不许动")
 
+    def test_http_upgrade_only_extends_unchanged_factory_scopes_once(self) -> None:
+        from naiba.config import built_in_agents
+
+        old = [{**agent, "tool_scope": [t for t in agent["tool_scope"] if t != "http_request"]}
+               for agent in built_in_agents()]
+        store = self._store({"agents": old})
+        for agent in old:
+            with self.subTest(agent=agent["id"]):
+                self.assertEqual(self._scope(store, agent["id"]), [*agent["tool_scope"], "http_request"])
+        store.upsert_agent(old[0])  # 升级后手动取消网络请求。
+        self.assertEqual(self._scope(self._store(), old[0]["id"]), old[0]["tool_scope"])
+
+    def test_http_upgrade_preserves_custom_tools_and_existing_grants(self) -> None:
+        from naiba.config import built_in_agents
+
+        agents = built_in_agents()
+        agents[0]["tool_scope"].remove("http_request")
+        agents[0]["tool_scope"].remove("read_file")
+        agents[1]["tool_scope"].remove("http_request")
+        agents[1]["tool_scope"].append("web_search")
+        agents.append({**agents[2], "id": "custom", "built_in": False,
+                       "tool_scope": [t for t in agents[2]["tool_scope"] if t != "http_request"]})
+        self._store({"agents": agents})
+        store = self._store()
+        for agent in agents:
+            self.assertEqual(self._scope(store, agent["id"]), agent["tool_scope"])
+
     def test_migration_is_idempotent_across_reloads(self) -> None:
         from naiba.config import _BUILTIN_AGENT_BASELINE_SCOPE
 

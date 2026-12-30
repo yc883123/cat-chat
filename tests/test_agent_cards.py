@@ -1135,18 +1135,20 @@ class ToolScopeDisplayLabelTests(unittest.TestCase):
         body = js[js.index(marker):]
         return body[: body.index("\n}")]
 
-    def test_display_match_strips_only_show_media(self):
+    def test_display_match_keeps_legacy_and_new_builtin_labels(self):
         fn = self._fn("function displayScopeMatch(scope)")
-        self.assertIn("SHOW_MEDIA_TOOL", fn, "只认 show_media 这一件（不是任意工具）")
         self.assertIn("raw.filter((name) => name !== SHOW_MEDIA_TOOL)", fn)
-        self.assertIn("+ ${SHOW_MEDIA_LABEL}", fn, "命中后显示成「原名 + 指名出卡」")
-        self.assertIn("matchToolScope(raw.filter", fn, "去件之后仍走同一套精确匹配")
+        self.assertIn("if (base) return", fn)
+        self.assertIn("+ ${SHOW_MEDIA_LABEL}`", fn, "原有工具集标签不变")
+        self.assertIn("withoutMedia.includes('http_request')", fn)
+        self.assertIn("+ ${SHOW_MEDIA_LABEL} + 网络请求", fn)
 
     def test_display_match_requires_exact_base(self):
-        """去掉 show_media 之后必须**整套**命中，多余/缺失一件都不算。"""
+        """去掉显式附加项后，仍必须整套命中。"""
         fn = self._fn("function displayScopeMatch(scope)")
-        self.assertIn("const base = matchToolScope(", fn)
-        self.assertIn("if (!base) return null;", fn)
+        self.assertIn("const base = matchToolScope(withoutMedia)", fn)
+        self.assertIn("matchToolScope(withoutMedia.filter((name) => name !== 'http_request'))", fn)
+        self.assertIn("if (!preset) return null;", fn)
 
     def test_exact_match_is_not_relaxed(self):
         body = self._fn("export function matchToolScope(scope)")

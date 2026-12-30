@@ -351,14 +351,47 @@ class BuiltInAgentNewToolsMigrationTests(unittest.TestCase):
     def test_http_upgrade_only_extends_unchanged_factory_scopes_once(self) -> None:
         from naiba.config import built_in_agents
 
-        old = [{**agent, "tool_scope": [t for t in agent["tool_scope"] if t != "http_request"]}
+        old = [{**agent, "tool_scope": [t for t in agent["tool_scope"] if t not in ("http_request", "vision_image_ops")]}
                for agent in built_in_agents()]
         store = self._store({"agents": old})
         for agent in old:
             with self.subTest(agent=agent["id"]):
-                self.assertEqual(self._scope(store, agent["id"]), [*agent["tool_scope"], "http_request"])
+                self.assertEqual(self._scope(store, agent["id"]), [*agent["tool_scope"], "http_request", "vision_image_ops"])
         store.upsert_agent(old[0])  # 升级后手动取消网络请求。
         self.assertEqual(self._scope(self._store(), old[0]["id"]), old[0]["tool_scope"])
+
+    def test_image_ops_upgrade_matches_only_previous_builtin_scopes_once(self) -> None:
+        from naiba.config import _BUILTIN_AGENT_PRE_IMAGE_OPS_SCOPE, built_in_agents
+
+        previous = [{**agent, "tool_scope": [t for t in agent["tool_scope"] if t != "vision_image_ops"]}
+                    for agent in built_in_agents()]
+        self.assertEqual({a["id"]: set(a["tool_scope"]) for a in previous}, _BUILTIN_AGENT_PRE_IMAGE_OPS_SCOPE)
+        store = self._store({"builtin_agent_http_migrated": True, "agents": previous})
+        self.assertNotIn("builtin_agent_image_ops_migrated", store.public())
+        for agent in previous:
+            with self.subTest(agent=agent["id"]):
+                self.assertEqual(self._scope(store, agent["id"]), [*agent["tool_scope"], "vision_image_ops"])
+        store.upsert_agent(previous[0])  # 手动取消后，即便工具集恰好等于上一版出厂值也不再补齐。
+        reloaded = self._store()
+        self.assertEqual(self._scope(reloaded, previous[0]["id"]), previous[0]["tool_scope"])
+        self.assertEqual(self._scope(reloaded, previous[1]["id"]).count("vision_image_ops"), 1)
+
+    def test_image_ops_upgrade_keeps_custom_and_narrowed_scopes(self) -> None:
+        from naiba.config import built_in_agents
+
+        agents = built_in_agents()
+        for agent in agents[:4]:
+            agent["tool_scope"].remove("vision_image_ops")
+        agents.append({**agents[0], "id": "custom", "built_in": False, "tool_scope": list(agents[0]["tool_scope"])})
+        agents[0]["tool_scope"].remove("http_request")
+        agents[1]["tool_scope"].append("web_search")
+        agents[2]["tool_scope"].remove("read_file")
+        agents[3]["tool_scope"] = []
+        self._store({"agents": agents, "builtin_agent_http_migrated": True})
+        store = self._store()
+        for agent in agents:
+            with self.subTest(agent=agent["id"]):
+                self.assertEqual(self._scope(store, agent["id"]), agent["tool_scope"])
 
     def test_http_upgrade_preserves_custom_tools_and_existing_grants(self) -> None:
         from naiba.config import built_in_agents

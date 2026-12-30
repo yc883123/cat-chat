@@ -50,6 +50,7 @@ async function cardSnapshot(page) {
         name: card.querySelector('.agent-card-name')?.textContent.trim() || '',
         meta: card.querySelector('.agent-card-meta')?.textContent.trim() || '',
         tools: card.querySelector('.agent-card-tools')?.textContent.trim() || '',
+        toolsFit: card.querySelector('.agent-card-tools')?.scrollWidth <= card.querySelector('.agent-card-tools')?.clientWidth + 1,
         prompt: card.querySelector('.agent-card-prompt')?.textContent.trim() || '',
         badges: [...card.querySelectorAll('.agent-card-badge, .agent-card-tag')].map((el) => el.textContent.trim()),
         hasDelete: Boolean(card.querySelector('[data-agent-delete]')),
@@ -202,6 +203,9 @@ async function waitForCardCount(page, expected, timeout = 15000) {
     check('出厂内置 6 样齐全且排在最前',
       JSON.stringify(agentIds.slice(0, BUILT_IN_ORDER.length)) === JSON.stringify(BUILT_IN_ORDER),
       JSON.stringify(agentIds));
+    check('六个内置 Agent 的工具集各启用一次处理图片',
+      BUILT_IN_ORDER.every((id) => bootstrap.agents.find((a) => a.id === id)?.tool_scope?.filter((tool) => tool === 'vision_image_ops').length === 1),
+      JSON.stringify(agentIds));
     const builtInWithEmoji = (bootstrap.agents || [])
       .filter((agent) => agent.built_in)
       .every((agent) => String(agent.avatar || '').length <= 8 && !String(agent.avatar || '').endsWith('.webp'));
@@ -255,14 +259,22 @@ async function waitForCardCount(page, expected, timeout = 15000) {
       const rest = tools.filter((name) => name !== 'show_media');
       const base = exact(rest);
       if (base) return `${base.name} + 指名出卡`;
-      const preset = rest.includes('http_request') && exact(rest.filter((name) => name !== 'http_request'));
-      return preset ? `${preset.name} + 指名出卡 + 网络请求` : `自定义 · ${tools.length} 个工具`;
+      const hasHttp = rest.includes('http_request');
+      const remaining = rest.filter((name) => name !== 'http_request');
+      const preset = hasHttp && exact(remaining);
+      if (preset) return `${preset.name} + 指名出卡 + 网络请求`;
+      const imageBase = remaining.includes('vision_image_ops') && exact(remaining.filter((name) => name !== 'vision_image_ops'));
+      if (imageBase) return `${imageBase.name} + 指名出卡、${hasHttp ? '网络请求、' : ''}处理图片`;
+      return `自定义 · ${tools.length} 个工具`;
     };
     check('每张卡片都在 Skill 下方显示工具集标签',
       cards.agents.every((card) => card.tools.startsWith('工具集：')), JSON.stringify(cards.agents.map((card) => card.tools)));
     check('工具集标签与后端 tool_scope 对应的预设名逐张一致',
       cards.agents.every((card) => card.tools === `工具集：${expectedLabel(agentById.get(card.id)?.tool_scope)}`),
       JSON.stringify(cards.agents.map((card) => [card.id, card.tools, expectedLabel(agentById.get(card.id)?.tool_scope)])));
+    check('内置 Agent 的工具集摘要完整显示',
+      cards.agents.filter((card) => BUILT_IN_ORDER.includes(card.id)).every((card) => card.toolsFit),
+      JSON.stringify(cards.agents.filter((card) => !card.toolsFit).map((card) => card.id)));
     check('默认 Agent 不再带高亮类（is-default）',
       cards.agents.every((card) => !card.className.includes('is-default')),
       JSON.stringify(cards.agents.map((card) => card.className)));

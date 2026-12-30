@@ -6,7 +6,7 @@
 
 这份测试钉死四条对外承诺（改 `naiba/config.py` 的出厂清单前必读）：
 1. **id 与顺序**：`tutor / master / director / prompter / coder / skills`，tutor 恒第一；
-2. **工具档**：六个内置 Agent 默认都有指名出卡和网络请求，且**绝不含**
+2. **工具档**：六个内置 Agent 默认都有指名出卡、网络请求和处理图片，且**绝不含**
    subagent / subagent_spawn / register_mcp / mcp__ 前缀
    （空 scope 的语义是"不限制"，会把上面这些都放行，所以逐项比对是必须的）；
 3. **出厂 Skill 绑定只许引用随包 Skill**：用真实 `skills/` 目录重算 id 比对，改名/挪目录即红；
@@ -186,16 +186,38 @@ class BuiltInAgentScopeTests(unittest.TestCase):
     """工具档：与预设一致 + 不含越权工具。"""
 
     def test_scope_matches_tool_preset(self) -> None:
-        """六个内置 scope 逐项等于对应预设、专用工具和两个共同附加项。"""
+        """六个内置 scope 逐项等于对应预设、专用工具和共同附加项。"""
         agents = {agent["id"]: agent for agent in built_in_agents()}
-        shared = {SHOW_MEDIA, "http_request"}
+        shared = {SHOW_MEDIA, "http_request", "vision_image_ops"}
         for agent_id, preset_id in PRESET_BACKED.items():
             with self.subTest(agent=agent_id, preset=preset_id):
                 self.assertEqual(set(agents[agent_id]["tool_scope"]),
                                  _preset_tools(preset_id) | EXTRA_SCOPE[agent_id] | shared)
         self.assertEqual(set(agents["skills"]["tool_scope"]),
                          _preset_tools("standard") | SKILL_MANAGER_TOOLS | shared)
-        self.assertEqual(set(agents["prompter"]["tool_scope"]), PROMPTER_SCOPE | {"http_request"})
+        self.assertEqual(set(agents["prompter"]["tool_scope"]), PROMPTER_SCOPE | shared)
+
+    def test_image_ops_only_enabled_in_new_writable_sessions(self) -> None:
+        from unittest.mock import Mock
+        from naiba.run.session import bake_session_tool_ids, resolve_allowed_tools
+
+        app = Mock()
+        app.storage.message_count.return_value = 0
+        app.tool_registry.readonly_mcp_tools.return_value = []
+        for agent in built_in_agents():
+            with self.subTest(agent=agent["id"]):
+                fresh = bake_session_tool_ids(app, {"id": "new"}, agent)
+                self.assertEqual(fresh.count("vision_image_ops"), 1)
+                for mode, kind in (("craft", "main"), ("plan", "main"), ("craft", "aux")):
+                    tools = resolve_allowed_tools(app, mode, agent, False, enabled_tool_ids=fresh, conv_kind=kind)
+                    self.assertEqual("vision_image_ops" in tools, (mode, kind) == ("craft", "main"))
+                    self.assertIn("vision_analyze", tools)
+                frozen = [t for t in fresh if t != "vision_image_ops"]
+                old = bake_session_tool_ids(app, {"id": "old", "enabled_tool_ids": frozen}, agent)
+                self.assertEqual(old, frozen)
+                self.assertNotIn("vision_image_ops", resolve_allowed_tools(app, "craft", agent, False, enabled_tool_ids=old))
+        for preset_id in ("readonly", "standard", "longsession", "comfyui"):
+            self.assertNotIn("vision_image_ops", _preset_tools(preset_id))
 
     def test_http_request_only_applies_to_new_agent_sessions(self) -> None:
         from unittest.mock import Mock
@@ -271,8 +293,8 @@ class BuiltInAgentScopeTests(unittest.TestCase):
 
     def test_scope_counts_match_plan(self) -> None:
         """个数是对外说明（教程/手册会写"N 件"），与计划书 §3.1/§3.2 逐项对齐。"""
-        # 六个内置 Agent 在原有工具集上各加一项 http_request，工具预设不变。
-        expected = {"tutor": 11, "master": 27, "director": 25, "prompter": 9, "coder": 23, "skills": 26}
+        # 内置 Agent 额外启用图片处理，通用工具预设不变。
+        expected = {"tutor": 12, "master": 28, "director": 26, "prompter": 10, "coder": 24, "skills": 27}
         for agent in built_in_agents():
             with self.subTest(agent=agent["id"]):
                 self.assertEqual(len(agent["tool_scope"]), expected[agent["id"]])

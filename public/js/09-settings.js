@@ -3921,8 +3921,8 @@ export function matchToolPreset() {
   return matchToolScope(state.agentFormToolScope);
 }
 
-// 仅显示时识别预设外的「指名出卡」和「网络请求」。精确匹配仍优先，
-// 卡片高亮、覆盖确认和删除工具集的引用判定不能忽略这两项。
+// 仅显示时识别内置 Agent 的附加工具。精确匹配仍优先，
+// 卡片高亮、覆盖确认和删除工具集的引用判定不能忽略这些工具。
 const SHOW_MEDIA_TOOL = 'show_media';
 const SHOW_MEDIA_LABEL = '指名出卡';
 
@@ -3934,10 +3934,15 @@ function displayScopeMatch(scope) {
   const withoutMedia = raw.filter((name) => name !== SHOW_MEDIA_TOOL);
   const base = matchToolScope(withoutMedia);
   if (base) return { ...base, name: `${base.name} + ${SHOW_MEDIA_LABEL}` };
-  if (!withoutMedia.includes('http_request')) return null;
-  const preset = matchToolScope(withoutMedia.filter((name) => name !== 'http_request'));
-  if (!preset) return null;
-  return { ...preset, name: `${preset.name} + ${SHOW_MEDIA_LABEL} + 网络请求` };
+  const hasHttp = withoutMedia.includes('http_request');
+  const rest = hasHttp ? withoutMedia.filter((name) => name !== 'http_request') : withoutMedia;
+  const preset = hasHttp && matchToolScope(rest);
+  if (preset) return { ...preset, name: `${preset.name} + ${SHOW_MEDIA_LABEL} + 网络请求` };
+  if (!rest.includes('vision_image_ops')) return null;
+  const imageBase = matchToolScope(rest.filter((name) => name !== 'vision_image_ops'));
+  if (!imageBase) return null;
+  const extras = hasHttp ? `${SHOW_MEDIA_LABEL}、网络请求、处理图片` : `${SHOW_MEDIA_LABEL}、处理图片`;
+  return { ...imageBase, name: `${imageBase.name} + ${extras}` };
 }
 
 // 某个工具集（Agent 的 tool_scope）对应的名称：预设名 → 我的工具集名 → 未限制 / 自定义。

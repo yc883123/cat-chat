@@ -3088,6 +3088,7 @@ html[data-theme="dark"] .settings-dialog .skill-admin-detail.is-sheet-open {
 .agent-card-avatar-emoji { display: grid; place-items: center; background: var(--surface-2); font-size: 13px; line-height: 1; }
 .agent-card-meta { color: var(--muted); font-size: 11.5px; }
 .agent-card-tools { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card:has(.agent-card-tag) .agent-card-tools { white-space: normal; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 .agent-card-prompt { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent-card-foot { display: flex; align-items: center; gap: 6px; margin-top: auto; }
 .agent-card-tag { padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 11px; }

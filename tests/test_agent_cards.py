@@ -1142,13 +1142,17 @@ class ToolScopeDisplayLabelTests(unittest.TestCase):
         self.assertIn("+ ${SHOW_MEDIA_LABEL}`", fn, "原有工具集标签不变")
         self.assertIn("withoutMedia.includes('http_request')", fn)
         self.assertIn("+ ${SHOW_MEDIA_LABEL} + 网络请求", fn)
+        self.assertIn("rest.includes('vision_image_ops')", fn)
+        self.assertIn("${SHOW_MEDIA_LABEL}、网络请求、处理图片", fn)
 
     def test_display_match_requires_exact_base(self):
         """去掉显式附加项后，仍必须整套命中。"""
         fn = self._fn("function displayScopeMatch(scope)")
         self.assertIn("const base = matchToolScope(withoutMedia)", fn)
-        self.assertIn("matchToolScope(withoutMedia.filter((name) => name !== 'http_request'))", fn)
-        self.assertIn("if (!preset) return null;", fn)
+        self.assertIn("withoutMedia.filter((name) => name !== 'http_request')", fn)
+        self.assertIn("hasHttp && matchToolScope(rest)", fn)
+        self.assertIn("matchToolScope(rest.filter((name) => name !== 'vision_image_ops'))", fn)
+        self.assertIn("if (!imageBase) return null;", fn)
 
     def test_exact_match_is_not_relaxed(self):
         body = self._fn("export function matchToolScope(scope)")

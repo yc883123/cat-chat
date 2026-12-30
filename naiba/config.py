@@ -858,7 +858,7 @@ def _tool_preset_scope(preset_id: str) -> list[str]:
 
 
 # 内置 Agent 共同附加的工具，不改变通用工具预设、只读模式或已有会话快照。
-_BUILTIN_AGENT_SHARED_TOOLS = ("show_media", "http_request")
+_BUILTIN_AGENT_SHARED_TOOLS = ("show_media", "http_request", "vision_image_ops")
 
 # 提示词优化 Agent 的底稿不在任何预设里，显式列名。
 _PROMPTER_SCOPE = [
@@ -1072,6 +1072,12 @@ _BUILTIN_AGENT_PRE_HTTP_SCOPE = {
     agent_id: frozenset((*baseline, *_BUILTIN_AGENT_NEW_TOOLS[agent_id],
                          *_BUILTIN_AGENT_NOVEL_TOOLS.get(agent_id, ())))
     for agent_id, baseline in _BUILTIN_AGENT_BASELINE_SCOPE.items()
+}
+
+
+# 5.7.2 的内置工具集；不从当前预设反推，避免日后扩展时误改定制配置。
+_BUILTIN_AGENT_PRE_IMAGE_OPS_SCOPE = {
+    agent_id: tools | {"http_request"} for agent_id, tools in _BUILTIN_AGENT_PRE_HTTP_SCOPE.items()
 }
 
 
@@ -1812,6 +1818,7 @@ class ConfigStore:
         self._migrate_builtin_agent_new_tools()
         self._migrate_builtin_agent_novel_tools()
         self._migrate_builtin_agent_http_request()
+        self._migrate_builtin_agent_image_ops()
         tools = self.data.get("agent_tools")
         # run_command 已并入 pwsh：历史默认集里保存的是 run_command（而非 pwsh）。
         # 先统一映射死工具名，避免升级后通用 Agent 静默丢失命令执行能力。
@@ -1996,6 +2003,19 @@ class ConfigStore:
             if previous and isinstance(scope, list) and set(scope) == previous:
                 agent["tool_scope"] = [*scope, "http_request"]
         self.data["builtin_agent_http_migrated"] = True
+
+    def _migrate_builtin_agent_image_ops(self) -> None:
+        """只给保留旧出厂工具集的内置 Agent 补一次图片处理，保留用户后续取消。"""
+        if self.data.get("builtin_agent_image_ops_migrated"):
+            return
+        for agent in self.data.get("agents") or []:
+            if not isinstance(agent, dict):
+                continue
+            previous = _BUILTIN_AGENT_PRE_IMAGE_OPS_SCOPE.get(str(agent.get("id") or ""))
+            scope = agent.get("tool_scope")
+            if previous and isinstance(scope, list) and set(scope) == previous:
+                agent["tool_scope"] = [*scope, "vision_image_ops"]
+        self.data["builtin_agent_image_ops_migrated"] = True
 
     def _migrate_retired_factory_agents(self) -> None:
         """清掉老用户配置里**从没被碰过**的历史出厂 Agent（通用 / 编程 / 短剧）。
@@ -2240,7 +2260,7 @@ class ConfigStore:
                 if key not in {
                     "access_token", "providers", "mcp_servers",
                     "temperature", "max_tokens", "context_size", "conversation_prompt_presets",
-                    "tool_sets", "local_deploy", "builtin_agent_http_migrated",
+                    "tool_sets", "local_deploy", "builtin_agent_http_migrated", "builtin_agent_image_ops_migrated",
                 }
             }
             result["resolved_workspace_dir"] = str(self.resolve_workspace_dir())

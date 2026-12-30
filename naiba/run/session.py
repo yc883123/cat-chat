@@ -143,9 +143,10 @@ def resolve_allowed_tools(
         # RunContext 也从不置位 show_media_intent。这里显式移除，避免「工具声明在、
         # 调用必然 intent_required」的形态被写进模型可见的工具数组。
         # 单独授权工具同理：计划期不产生副作用，快照里带着也不放行。
+        # 准备阶段只读：图片处理会另存文件，即便会话已启用也不向模型提供。
         allowed_tools = [
             tool for tool in allowed_tools
-            if tool != "show_media" and tool not in _OPT_IN_TOOLS_SET
+            if tool != "show_media" and tool not in VISION_WRITING_TOOLS and tool not in _OPT_IN_TOOLS_SET
         ]
     # 互斥归一放在最后：**这一处就保证运行时绝不相同组双开**（无论工具集来自
     # 固化集、Agent scope 还是旧逻辑的兜底并集）。见 MUTUALLY_EXCLUSIVE_TOOL_GROUPS。

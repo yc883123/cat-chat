@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 
 _COLORS = ("#1A54BE", "#7C37B9", "#006E58", "#B44116", "#AC235D", "#006685", "#6A5710", "#394A69")
@@ -67,52 +67,85 @@ def annotate_image(path: str, marks: Any, region: str | None = None) -> Image.Im
 
 
 _Arrow = tuple[int, int, int, int]  # 箭头尖端、标签连接点
+_DETAIL_LIMIT = 8  # RGB 单通道相对局部均值的偏差，容忍渐变和轻微压缩噪点
 
 
-def _ink(image: Image.Image, rect: _Box) -> float:
-    # 只看候选小块，统计明显偏离底色的像素占比。亮底、暗底都可用，忽略轻微压缩噪点。
-    bins = image.crop(rect).convert("L").histogram()
-    background = bins.index(max(bins))
-    return 1 - sum(bins[max(0, background - 12):background + 13]) / sum(bins)
+def _detail(image: Image.Image, rect: _Box) -> int:
+    # 只检查候选小块；按最明显的局部笔画判断，避免细边框、小图标被大块底色稀释。
+    patch = image.crop(rect).convert("RGB")
+    diff = ImageChops.difference(patch, patch.filter(ImageFilter.BoxBlur(2)))
+    return max(high for _, high in diff.getextrema())
+
+
+def _free(image: Image.Image, rect: _Box, occupied: list[_Box]) -> bool:
+    return _inside(rect, (0, 0, *image.size)) and not any(_overlap(rect, b) for b in occupied)
 
 
 def _place_label(image: Image.Image, box: _Box, w: int, h: int, gap: int, pad: int,
                  occupied: list[_Box]) -> tuple[_Box, _Arrow] | None:
     x1, y1, x2, y2 = box
     cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-    best, best_score = None, 0.12
+    best, best_score = None, _DETAIL_LIMIT
+    # 箭尖与框之间多留一条线宽，避开紧挨按钮的工具栏边框。
+    tip = pad + pad // 2
     # 长控件的中间可能正对另一行的下拉框，也试试偏左、偏右的落点。
     for x in dict.fromkeys((cx, x2 - (x2 - x1) // 5, x1 + (x2 - x1) // 5)):
-        left = max(pad, min(x - w // 2, image.width - w - pad))
         positions = [
-            (left, y2 + gap, (x, y2 + pad, x, y2 + gap)),
-            (left, y1 - gap - h, (x, y1 - pad, x, y1 - gap)),
+            (x - w // 2, y2 + gap, (x, y2 + tip, x, y2 + gap)),
+            (x - w // 2, y1 - gap - h, (x, y1 - tip, x, y1 - gap)),
         ]
         if x == cx:
             positions.extend([
-                (x2 + gap, cy - h // 2, (x2 + pad, cy, x2 + gap, cy)),
-                (x1 - gap - w, cy - h // 2, (x1 - pad, cy, x1 - gap, cy)),
+                (x2 + gap, cy - h // 2, (x2 + tip, cy, x2 + gap, cy)),
+                (x1 - gap - w, cy - h // 2, (x1 - tip, cy, x1 - gap, cy)),
             ])
         for left, top, arrow in positions:
-            rect = (left, top, left + w, top + h)
-            padded = (left - pad, top - pad, left + w + pad, top + h + pad)
-            if not _inside(padded, (0, 0, *image.size)) or any(_overlap(padded, b) for b in occupied):
-                continue
             tx, ty, ex, ey = arrow
-            shaft = ((tx - pad, min(ty, ey), tx + pad, max(ty, ey)) if tx == ex
-                     else (min(tx, ex), ty - pad, max(tx, ex), ty + pad))
-            if not _inside(shaft, (0, 0, *image.size)) or any(_overlap(shaft, b) for b in occupied):
+            # Pillow 绘制包含右、下端点，裁剪和碰撞检测则是半开区间。
+            shaft = ((tx - pad, min(ty, ey), tx + pad + 1, max(ty, ey) + 1) if tx == ex
+                     else (min(tx, ex), ty - pad, max(tx, ex) + 1, ty + pad + 1))
+            if not _free(image, shaft, occupied):
                 continue
-            score = max(_ink(image, rect), _ink(image, shaft))
-            if score < best_score:
-                best, best_score = (rect, arrow, shaft), score
+            shaft_detail = _detail(image, shaft)
+            if shaft_detail >= best_score:
+                continue
+            # 箭头仍指向按钮，只横移说明，让开标题、图标或旁边的另一条标注。
+            starts = (left, x - h // 2, x - w + h // 2) if tx == ex else (left,)
+            for start in starts:
+                if tx == ex:
+                    start = max(pad, min(start, image.width - w - pad - 1))
+                    if not start + pad <= tx <= start + w - pad:
+                        continue
+                rect = (start, top, start + w + 1, top + h + 1)
+                padded = (start - pad, top - pad, rect[2] + pad, rect[3] + pad)
+                if not _free(image, padded, occupied):
+                    continue
+                score = max(_detail(image, rect), shaft_detail)
+                if score < best_score:
+                    best, best_score = (rect, arrow, shaft), score
+                if best_score == 0:
+                    break
         if best_score == 0:
             break
     if best is None:
         return None
     rect, arrow, shaft = best
     occupied.extend((rect, shaft))
-    return rect, arrow
+    return (rect[0], rect[1], rect[2] - 1, rect[3] - 1), arrow
+
+
+def _place_number(image: Image.Image, box: _Box, radius: int, pad: int,
+                  occupied: list[_Box]) -> tuple[int, int] | None:
+    # 图外说明只配贴近框外的编号；四周都拥挤时保留框和图例，不在控件上强画。
+    x1, y1, x2, y2 = box
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    offset = radius + pad
+    for x, y in ((cx, y1 - offset), (cx, y2 + offset), (x2 + offset, cy), (x1 - offset, cy)):
+        rect = (x - radius, y - radius, x + radius + 1, y + radius + 1)
+        if _free(image, rect, occupied) and _detail(image, rect) < _DETAIL_LIMIT:
+            occupied.append(rect)
+            return x, y
+    return None
 
 
 def _draw_marks(image: Image.Image, boxes: list[_Box], labels: list[str]) -> Image.Image:
@@ -121,28 +154,41 @@ def _draw_marks(image: Image.Image, boxes: list[_Box], labels: list[str]) -> Ima
     font = _font(size, labels)
     line = max(2, size // 6)
     pad = line * 2
+    # 贴边裁剪时，向外补足画框的几像素，不把线移进按钮里。
+    left = max(0, line - min(b[0] for b in boxes))
+    top = max(0, line - min(b[1] for b in boxes))
+    right = max(0, max(b[2] for b in boxes) + line - image.width)
+    bottom = max(0, max(b[3] for b in boxes) + line - image.height)
+    if left or top or right or bottom:
+        image = ImageOps.expand(image, (left, top, right, bottom), fill="white")
+        boxes = [(x1 + left, y1 + top, x2 + left, y2 + top) for x1, y1, x2, y2 in boxes]
     widths = [round(font.getlength(text)) + 2 * size + pad for text in labels]
     width = max(image.width, max(widths) + 2 * pad)
     height = image.height
-    gap = size * 2
-    occupied = list(boxes)
+    frames = [(x1 - line, y1 - line, x2 + line, y2 + line) for x1, y1, x2, y2 in boxes]
+    occupied = frames.copy()
     placements = []
     for box, w in zip(boxes, widths):
-        placement = _place_label(image, box, w, size + 2 * pad, gap, pad, occupied)
+        placement = _place_label(image, box, w, size + 2 * pad, size * 2, pad, occupied)
+        if placement is None:
+            # 工具栏上下常只有一行留白；缩短引线，仍为箭头和框线留足距离。
+            placement = _place_label(image, box, w, size + 2 * pad, 4 * pad, pad, occupied)
         if placement is None:
             # 没有合适的空位时用图外编号说明，不让引线横穿正文。
             placement = ((pad, height + pad, pad + w, height + size + 3 * pad), None)
             height += size + 4 * pad
         placements.append(placement)
 
+    if "A" in image.getbands():
+        background = Image.new("RGB", image.size, "white")
+        background.paste(image, mask=image.getchannel("A"))
+        image = background
     canvas = Image.new("RGB", (width, height), "white")
-    canvas.paste(image, mask=image.getchannel("A") if "A" in image.getbands() else None)
+    canvas.paste(image)
     draw = ImageDraw.Draw(canvas)
-    for i, (box, (rect, arrow), label) in enumerate(zip(boxes, placements, labels)):
+    for i, ((x1, y1, x2, y2), (rect, arrow), label) in enumerate(zip(frames, placements, labels)):
         color = _COLORS[i]
-        x1, y1, x2, y2 = box
-        frame = (max(0, x1 - line), max(0, y1 - line), min(width - 1, x2 + line), min(height - 1, y2 + line))
-        draw.rounded_rectangle(frame, radius=min(size, (y2 - y1) // 2), outline=color, width=line)
+        draw.rounded_rectangle((x1, y1, x2 - 1, y2 - 1), radius=line, outline=color, width=line)
         if arrow:
             tx, ty, ex, ey = arrow
             if tx == ex:
@@ -155,13 +201,22 @@ def _draw_marks(image: Image.Image, boxes: list[_Box], labels: list[str]) -> Ima
             draw.line([(ex, ey), base], fill=color, width=line)
             draw.polygon([(tx, ty), *wings], fill=color)
         else:
-            dot = (min(x1 + size, width - size), min(y1 + size, height - size))
-            draw.circle(dot, size // 2 + 1, fill=color)
-            draw.text(dot, str(i + 1), font=font, fill="white", anchor="mm")
+            radius = size // 2 + 1
+            dot = _place_number(image, boxes[i], radius, pad, occupied)
+            if dot is not None:
+                draw.circle(dot, radius, fill=color)
+                draw.text(dot, str(i + 1), font=font, fill="white", anchor="mm")
         draw.rounded_rectangle(rect, radius=pad, fill="white", outline=color, width=1)
         cy = (rect[1] + rect[3]) // 2
         badge = rect[0] + pad + size // 2
         draw.circle((badge, cy), size // 2 + 1, fill=color)
         draw.text((badge, cy), str(i + 1), font=font, fill="white", anchor="mm")
         draw.text((badge + size, cy), label, font=font, fill=color, anchor="lm")
+    # 相邻按钮可能共边。只还原外框侵入其他目标的交叠区域，不依赖标注顺序。
+    for i, frame in enumerate(frames):
+        for j, box in enumerate(boxes):
+            if i != j and _overlap(frame, box):
+                overlap = (max(frame[0], box[0]), max(frame[1], box[1]),
+                           min(frame[2], box[2]), min(frame[3], box[3]))
+                canvas.paste(image.crop(overlap), overlap)
     return canvas

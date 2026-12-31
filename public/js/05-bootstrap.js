@@ -6,7 +6,8 @@ import { $, $$, api, initializeAppearance, setAppView, setServerStatus, state, s
 import { loadTasks, startTaskSync } from "./06-tasks-plans.js";
 import { populateModels, renderAgents, renderUpdateStatus, startUpdatePoll as startFastUpdatePoll } from "./07-models-agents.js";
 import { loadConversationPromptPresets, loadConversations, openConversation, restoreSidebarWidth, setSidebarScrollToActive, startConversationSync, syncCurrentConversation } from "./08-conversations.js";
-import { loadProviderPresets, migrateLegacyToolTemplates, populateAppearanceSettings, populateRuntimeSettings, populateSearchSettings, populateSkillSizeSetting, populateVisionSettings, renderAgentManager, renderMcp, renderProviders, renderSkills, startMcpPoll } from "./09-settings.js";
+import { loadProviderPresets, migrateLegacyToolTemplates, populateAppearanceSettings, populateRuntimeSettings, populateSearchSettings, populateSkillSizeSetting, populateVisionSettings, renderAgentManager, renderAgentSkillPicker, renderMcp, renderProviders, renderSkills, startMcpPoll } from "./09-settings.js";
+import { renderInputMirror } from "./13-skill-refs.js";
 import { loadStarterPrompts } from "./12-chat-input.js";
 import { restoreStudioViewFromPrefs } from "./22-navigation.js";
 import { maybeShowOnboarding } from "./19-onboarding.js";
@@ -25,7 +26,8 @@ export function renderNetworkAccess() {
   const access = state.bootstrap || {};
   const configuredHost = String(access.settings?.host || '0.0.0.0');
   const pendingRestart = Boolean(access.lan_restart_required);
-  const address = access.lan_enabled && access.lan_url
+  const pending = access.deferred?.includes('network');
+  const address = pending ? '正在获取地址' : access.lan_enabled && access.lan_url
     ? access.lan_url
     : (pendingRestart || configuredHost === '127.0.0.1' ? '当前仅本机访问' : '手机访问不可用');
   const reason = pendingRestart
@@ -34,10 +36,52 @@ export function renderNetworkAccess() {
   $('#lanAddress').textContent = address;
   $('#connectionAddress').textContent = access.lan_url || access.local_url || '未检测到可用地址';
   $('#connectionReason').textContent = reason;
-  $('#enableLanActions').hidden = access.lan_enabled || pendingRestart || configuredHost === '0.0.0.0';
+  $('#enableLanActions').hidden = pending || access.lan_enabled || pendingRestart || configuredHost === '0.0.0.0';
   const copyButton = $('#copyAddress');
   copyButton.disabled = !access.lan_enabled || !access.lan_url;
   copyButton.title = copyButton.disabled ? reason : '复制手机访问地址';
+}
+
+// 只补自己的字段。重试、手动重扫或修改 Skill 后，旧请求不能覆盖新目录或用户输入。
+function loadHomeExtras(home, headers) {
+  const read = async path => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try { return await api(path, { headers, signal: controller.signal }); }
+    finally { clearTimeout(timer); }
+  };
+  const originalSkills = home.skills;
+  if (home.deferred?.includes('skills')) {
+    read('/api/bootstrap/skills').then(data => {
+      if (state.bootstrap !== home || home.skills !== originalSkills) return;
+      if (!Array.isArray(data.skills)) throw new Error('Skill 目录响应无效');
+      home.skills = data.skills;
+      home.deferred = home.deferred.filter(key => key !== 'skills');
+      renderSkills($('#skillSearch')?.value || '');
+      if ($('#agentDialog')?.open) renderAgentSkillPicker();
+      renderInputMirror();
+      document.dispatchEvent(new Event('naiba:skills-loaded'));
+    }).catch(error => {
+      if (state.bootstrap !== home || home.skills !== originalSkills) return;
+      home.deferred = home.deferred.filter(key => key !== 'skills');
+      home.skillsUnavailable = true;
+      renderSkills();
+      document.dispatchEvent(new Event('naiba:skills-loaded'));
+      toast('Skill 目录加载失败，可在设置 → Skills 管理中重新扫描');
+      console.debug('[naiba] Skill 目录加载失败:', error.message);
+    });
+  }
+  if (home.deferred?.includes('network')) {
+    read('/api/bootstrap/network').then(access => {
+      if (state.bootstrap === home) Object.assign(home, access);
+    }).catch(() => {
+      home.lan_reason = '暂时无法获取手机访问地址';
+    }).finally(() => {
+      if (state.bootstrap !== home) return;
+      home.deferred = home.deferred.filter(key => key !== 'network');
+      renderNetworkAccess();
+    });
+  }
 }
 
 export async function enableLanAccess() {
@@ -99,12 +143,13 @@ export async function initialize() {
   initializeAppearance();
   restoreSidebarWidth();
   setSidebarScrollToActive(true);
+  const headers = { 'X-Cat-Startup': String(Date.now()) };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    state.bootstrap = await api('/api/bootstrap', { signal: controller.signal });
+    state.bootstrap = await api('/api/bootstrap', { signal: controller.signal, headers });
   } catch (error) {
-    if (controller.signal.aborted) throw new Error('首页数据加载超时');
+    if (controller.signal.aborted) throw new Error(`首页数据加载超时（启动编号 ${headers['X-Cat-Startup']}）`);
     if (state.memberConversationId || ![401, 403].includes(error.status)) throw error;
     state.token = '';
     try {
@@ -149,6 +194,7 @@ export async function initialize() {
   renderProviders();
   renderMcp();
   renderUpdateStatus(state.bootstrap.update || {});
+  loadHomeExtras(state.bootstrap, headers);
   // 会话同步独立启动，快捷提示词、开场白和任务列表的加载不能挡住轮询。
   startConversationSync();
   void loadConversationPromptPresets().catch(error => console.debug('[naiba] 快捷提示词加载失败:', error.message));
@@ -160,7 +206,7 @@ export async function initialize() {
     startTaskSync();
     return;
   }
-  await loadConversations();
+  await loadConversations({ startupHeaders: headers });
   // 上次停在哪个视图（对话 / 工作台）由服务端偏好恢复：放在会话加载之后，
   // 侧栏与各功能页才有数据可渲染；早于会话说不上「回到原处」。
   restoreStudioViewFromPrefs();
@@ -196,4 +242,3 @@ export function startUpdatePoll() {
     } catch (_) { /* 网络抖动时忽略，下一轮重试 */ }
   }, 30000);
 }
-

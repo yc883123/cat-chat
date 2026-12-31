@@ -17,10 +17,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from naiba.core.contracts import (
+    HISTORY_HAS_MORE,
     JOB_RESUMED_FROM_KEY, JOB_RESUMED_INTO_KEY, JOB_WAIT_ACTIVE_STATUSES,
     JOB_WAIT_DEADLINE_SECONDS, JOB_WAIT_MAX_ACTIVE_GLOBAL, JOB_WAIT_MAX_TARGETS,
     JOB_WAIT_STATUSES, TERMINAL_RUN_EVENT_TYPES,
 )
+from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
 from naiba.core.messages import MetadataKeys
 from naiba.core.paths import normalized_path_key
@@ -1580,15 +1582,18 @@ class ChatStorage:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.db_path, timeout=30)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA foreign_keys=ON")
+        connection = None
         try:
+            with startup_step("db_open"):
+                connection = sqlite3.connect(self.db_path, timeout=30)
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("PRAGMA foreign_keys=ON")
             with connection:
                 yield connection
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def _initialize(self) -> None:
         with self._connect() as db:
@@ -1748,6 +1753,15 @@ class ChatStorage:
                 )
         # Schema 创建 + 重启清理完成后，应用尚未执行的版本化迁移。
         self.apply_pending_migrations()
+        # 旧库完成列迁移后才能建索引。否则按游标翻页会反复扫全表排序、统计分支。
+        with self._connect() as db:
+            # 早期便携版可能只有部分列；索引不能阻止旧数据恢复。
+            columns = {row[1] for row in db.execute("PRAGMA table_info(conversations)")}
+            if {"conv_kind", "updated_at", "id"} <= columns:
+                db.execute("CREATE INDEX IF NOT EXISTS idx_conversations_recent "
+                           "ON conversations(conv_kind, updated_at DESC, id DESC)")
+            if "branched_from_id" in columns:
+                db.execute("CREATE INDEX IF NOT EXISTS idx_conversations_branch ON conversations(branched_from_id)")
         # Keep legacy data repair idempotent after the schema reaches v1.
         # Older builds may have written rows after the version was recorded.
         self._repair_legacy_model_keys()
@@ -2013,7 +2027,8 @@ class ChatStorage:
             )
         return self.get_conversation(conversation_id, include_messages=False)
 
-    def list_conversations(self, mode: str | None = None) -> list[dict[str, Any]]:
+    def list_conversations(self, mode: str | None = None, *, limit: int | None = None,
+                           before: tuple[int, str] | None = None) -> list[dict[str, Any]]:
         columns = (
             "id, title, conv_kind, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, "
             "lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, "
@@ -2024,15 +2039,20 @@ class ChatStorage:
         )
         # 辅助对话（conv_kind='aux'）是随手开随手关的标签页，不进侧栏会话列表（§3.3 排除规则）。
         with self._connect() as db:
+            params: list[Any] = []
+            sql = f"SELECT {columns} FROM conversations WHERE conv_kind = 'main'"
             if mode:
-                rows = db.execute(
-                    f"SELECT {columns} FROM conversations WHERE mode = ? AND conv_kind = 'main' ORDER BY updated_at DESC",
-                    (mode,),
-                ).fetchall()
-            else:
-                rows = db.execute(
-                    f"SELECT {columns} FROM conversations WHERE conv_kind = 'main' ORDER BY updated_at DESC"
-                ).fetchall()
+                sql += " AND mode = ?"
+                params.append(mode)
+            if before is not None:
+                sql += " AND (updated_at, id) < (?, ?)"
+                params.extend(before)
+            sql += " ORDER BY updated_at DESC"
+            if limit is not None:
+                # 时间戳可相同；游标不依赖上一页末行仍然存在。
+                sql += ", id DESC LIMIT ?"
+                params.append(limit)
+            rows = db.execute(sql, params).fetchall()
             items = [self._conversation_dict(row) for row in rows]
             # 分支计数与「源标题」一次带出（列表里已有全部标题，缺失的才回查一次），
             # 侧栏徽标因此不需要任何额外请求，也不会退化成逐行 COUNT 的 N+1。
@@ -2464,6 +2484,8 @@ class ChatStorage:
         conversation_id: str,
         include_messages: bool = True,
         include_trace: bool = True,
+        *,
+        recent_messages: int | None = None,
     ) -> dict[str, Any] | None:
         """读取会话（含消息）。``include_trace=False`` 跳过 trace 的 hydrate——
 
@@ -2503,11 +2525,16 @@ class ChatStorage:
                 self._conversation_titles(db, [source_id]).get(source_id, "") if source_id else ""
             )
             if include_messages:
-                messages = db.execute(
-                    "SELECT id, role, content, metadata, trace_hash, created_at FROM messages "
-                    "WHERE conversation_id = ? ORDER BY created_at, rowid",
-                    (conversation_id,),
-                ).fetchall()
+                sql = ("SELECT id, role, content, metadata, trace_hash, created_at FROM messages "
+                       "WHERE conversation_id = ? ORDER BY created_at")
+                if recent_messages is None:
+                    messages = db.execute(sql + ", rowid", (conversation_id,)).fetchall()
+                else:
+                    # 只供首页展示预览；正常打开、模型历史和后续同步始终读取完整会话。
+                    messages = db.execute(sql + " DESC, rowid DESC LIMIT ?",
+                                          (conversation_id, recent_messages + 1)).fetchall()
+                    result[HISTORY_HAS_MORE] = len(messages) > recent_messages
+                    messages = messages[:recent_messages][::-1]
                 # 同一批次内复用 trace blob（长会话里同一份 trace 可能被多条消息引用）。
                 trace_cache: dict[str, str] = {}
                 result["messages"] = [

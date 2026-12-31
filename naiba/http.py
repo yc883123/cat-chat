@@ -31,6 +31,8 @@ from naiba.app import NaibaChatApp
 from naiba.config import tool_catalog_entries, tool_group_entries, tool_preset_entries
 from naiba.core.choices import backfill_turn_choice_groups
 from naiba.core.contracts import (
+    BOOTSTRAP_NETWORK_PATH, BOOTSTRAP_SKILLS_PATH, STARTUP_HEADER,
+    HISTORY_BEFORE, HISTORY_HAS_MORE, HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE,
     COMFYUI_HISTORY_CURSOR_KEY,
     COMFYUI_HISTORY_IDS_KEY,
     COMFYUI_HISTORY_PAGE_SIZE_KEY,
@@ -43,7 +45,7 @@ from naiba.core.conv_files import (
     _conv_file_open,
     _conv_file_save,
 )
-from naiba.core.diagnostics import ensure_utf8_stdio
+from naiba.core.diagnostics import ensure_utf8_stdio, startup_trace
 from naiba.core.exceptions import ActiveRunError
 from naiba.core.http_range import content_range_header, parse_byte_range
 from naiba.core.media_types import MIME_BY_EXT
@@ -65,6 +67,21 @@ _UPLOAD_BODY_LIMIT = 100 * 1024 * 1024
 # 端口被别的 HTTP 服务占用时，健康检查只看 200 会放行，用户会在别人的应用里打字。
 # 该字段是**新增**的，老客户端/冒烟脚本只读 status 不受影响。
 HEALTH_APP_MARKER = "cat-chat"
+
+_STARTUP_STAGES = {
+    "/api/bootstrap": "bootstrap", BOOTSTRAP_NETWORK_PATH: "network",
+    BOOTSTRAP_SKILLS_PATH: "skills", "/api/migration/health": "migration",
+    "/api/imaging/stats": "cache", "/api/conversations": "conversations",
+}
+
+
+def _history_page_size(query: dict[str, list[str]]) -> int | None:
+    if HISTORY_PAGE_SIZE not in query:
+        return None
+    size = int(query[HISTORY_PAGE_SIZE][0])
+    if not 1 <= size <= HISTORY_MAX_PAGE_SIZE:
+        raise ValueError("invalid history page size")
+    return size
 
 # Windows 专用套接字选项（其它平台没有这个名字；Windows 上取值是 **-5**，
 # 所以判"可用性"必须用 `is None`，不能拿符号当哨兵——踩过）。
@@ -251,6 +268,22 @@ class RequestHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/") and not self._authorized(parsed):
             self._json({"error": "访问口令无效"}, HTTPStatus.UNAUTHORIZED)
             return
+        stage = _STARTUP_STAGES.get(path)
+        attempt = self.headers.get(STARTUP_HEADER, '')
+        if not re.fullmatch(r'[0-9]{1,16}', attempt):
+            attempt = ''
+        if attempt and path.startswith('/api/conversations/'):
+            stage = 'first_turn' if path.endswith('/first_turn') else 'conversation'
+        if stage:
+            # 只记录已鉴权的读取。包住序列化和写入，断开连接也在 finally 中保存计时。
+            paths = getattr(self.app, 'paths', None)
+            with startup_trace(getattr(paths, 'data_dir', None), stage, attempt):
+                self._dispatch_get(parsed)
+        else:
+            self._dispatch_get(parsed)
+
+    def _dispatch_get(self, parsed: urllib.parse.ParseResult) -> None:
+        path = parsed.path
         if path == "/api/system/resources":
             self._json(self.app.api_system_resources())
         elif path == "/api/storage/stats":
@@ -273,9 +306,13 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(*self.app.api_usage_stats(query))
         elif path == "/api/imaging/stats":
             # 分目录字节数 + 每个 scope 最近一次清理的如实回报（含 unreachable/error）。
-            self._json(self.app.api_imaging_stats())
+            self._json(self.app.shared_startup_read("cache", self.app.api_imaging_stats))
         elif path == "/api/bootstrap":
-            self._json(self.app.bootstrap())
+            self._json(self.app.shared_startup_read("bootstrap", self.app.bootstrap))
+        elif path == BOOTSTRAP_NETWORK_PATH:
+            self._json(self.app.shared_startup_read("network", self.app.bootstrap_network))
+        elif path == BOOTSTRAP_SKILLS_PATH:
+            self._json({"skills": self.app.shared_startup_read("skills", self.app._skills_payload)})
         elif path == "/api/update":
             self._json(self.app.updater.status())
         elif path == "/api/update/notes":
@@ -460,9 +497,24 @@ class RequestHandler(BaseHTTPRequestHandler):
             job = self.app.jobs.get(job_id)
             self._json(job or {"error": "Job 不存在"}, HTTPStatus.OK if job else HTTPStatus.NOT_FOUND)
         elif path == "/api/conversations":
-            query = urllib.parse.parse_qs(parsed.query)
+            query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
             mode = query.get("mode", [None])[0]
-            self._json({"conversations": self.app.storage.list_conversations(mode=mode)})
+            try:
+                size = _history_page_size(query)
+                before = None
+                if HISTORY_BEFORE in query:
+                    stamp, key = query[HISTORY_BEFORE][0].split(':', 1)
+                    if not size or not key or not 0 <= int(stamp) < 2**63:
+                        raise ValueError
+                    before = (int(stamp), key)
+            except ValueError:
+                self._json({"error": "会话分页参数无效"}, HTTPStatus.BAD_REQUEST)
+                return
+            if size is None:
+                self._json({"conversations": self.app.storage.list_conversations(mode=mode)})
+            else:
+                rows = self.app.storage.list_conversations(mode=mode, limit=size + 1, before=before)
+                self._json({"conversations": rows[:size], HISTORY_HAS_MORE: len(rows) > size})
         elif path == "/api/aux-chats":
             # 辅助对话列表：页面重载后恢复标签（计划-辅助对话 §3.3）。
             self._json(*self.app.api_list_aux_chats())
@@ -557,8 +609,16 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(info or {}, HTTPStatus.OK)
         elif path.startswith("/api/conversations/"):
             conversation_id = path.rsplit("/", 1)[-1]
-            inbox_only = urllib.parse.parse_qs(parsed.query).get('member_queue_only') == ['1']
-            conversation = self.app.storage.get_conversation(conversation_id, include_messages=not inbox_only, include_trace=False)
+            query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            inbox_only = query.get('member_queue_only') == ['1']
+            try:
+                size = _history_page_size(query)
+            except ValueError:
+                self._json({"error": "消息分页参数无效"}, HTTPStatus.BAD_REQUEST)
+                return
+            options = {"recent_messages": size} if size and not inbox_only else {}
+            conversation = self.app.storage.get_conversation(conversation_id, include_messages=not inbox_only,
+                                                             include_trace=False, **options)
             if inbox_only and conversation:
                 self._json({key:conversation.get(key) for key in ('id','conv_kind','member_queue')})
                 return
@@ -673,7 +733,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         elif path == "/api/mcp/status/light":
             self._json({"servers": self.app.mcp.lightweight_status()})
         elif path == "/api/migration/health":
-            self._json(self.app.migration_health())
+            self._json(self.app.shared_startup_read("migration", self.app.migration_health))
         elif path == "/api/studio/catalog":
             # 工作台（Studio）预设目录：只读，返回索引摘要（条目明细走 /items）。
             self._json(*self.app.studio.api_catalog_summary())

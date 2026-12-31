@@ -1029,8 +1029,7 @@ function bindNavigation() {
   $('#openSuperAgent')?.addEventListener('click', () => void openSuperAgentView());
   $('#openSettings').addEventListener('click', () => {
     $('#settingsDialog').showModal();
-    loadStorageStats();
-    refreshImageCacheSize();
+    if ($('.settings-nav button.active')?.dataset.settingsTab === 'runtime') refreshRuntimeStats();
     // 内置背景清单：懒加载一次（后端首次访问时幂等生成到 data/backgrounds/）。
     void loadChatBackgroundPresets();
   });
@@ -3172,6 +3171,11 @@ export function renderInstalledSkills(skills) {
   lastInstalledSkills = skills || [];
   if (state.bootstrap) {
     state.bootstrap.skills = lastInstalledSkills;
+    state.bootstrap.skillsUnavailable = false;
+    if (state.bootstrap.deferred?.includes('skills')) {
+      state.bootstrap.deferred = state.bootstrap.deferred.filter(key => key !== 'skills');
+      document.dispatchEvent(new Event('naiba:skills-loaded'));
+    }
     const available = new Set(lastInstalledSkills.map((skill) => skill.id));
     state.selectedSkills = state.selectedSkills.filter((id) => available.has(id));
     localStorage.setItem('naibaChatSkillIds', JSON.stringify(state.selectedSkills));
@@ -3650,7 +3654,7 @@ export function renderDataMigration({ preserveInput = false } = {}) {
     : (configured || m.data_dir || '-');
   const skillsDirs = Array.isArray(m.resolved_skills_dirs) ? m.resolved_skills_dirs : [];
   $('#migrationSkillsDir').textContent = skillsDirs.length ? skillsDirs.join('；') : '-';
-  $('#migrationHealthy').textContent = m.healthy === true ? '✓ 健康' : (m.healthy === false ? '✗ 异常' : '-');
+  $('#migrationHealthy').textContent = m.healthy === true ? '✓ 健康' : (m.healthy === false ? '✗ 异常' : '未检查');
   $('#migrationApplied').textContent = Array.isArray(m.applied_versions)
     ? (m.applied_versions.length ? m.applied_versions.join(', ') : '无')
     : '-';
@@ -3720,13 +3724,25 @@ export async function applyAndMigrateDataDir() {
   }
 }
 
+let migrationRead = null;
 export async function loadDataMigrationHealth() {
+  const home = state.bootstrap;
+  if (!home || migrationRead === home) return;
+  const previous = home.data_migration;
+  migrationRead = home;
+  renderDataMigration({ preserveInput: Boolean($('#dataDir')?.value) });
+  $('#migrationHealthy').textContent = '检查中…';
   try {
     const m = await api('/api/migration/health');
-    state.bootstrap.data_migration = m;
-    renderDataMigration();
+    if (state.bootstrap !== home || home.data_migration !== previous) return;
+    home.data_migration = m;
+    renderDataMigration({ preserveInput: true });
   } catch (error) {
+    if (state.bootstrap !== home || home.data_migration !== previous) return;
+    $('#migrationHealthy').textContent = '检查失败';
     toast(`读取迁移状态失败：${error.message}`);
+  } finally {
+    if (migrationRead === home) migrationRead = null;
   }
 }
 
@@ -3741,6 +3757,11 @@ export async function backupData() {
   } catch (error) {
     $('#migrationMessage').textContent = '备份失败：' + error.message;
   }
+}
+
+function refreshRuntimeStats() {
+  void loadStorageStats();
+  void refreshImageCacheSize();
 }
 
 export function switchSettingsTab(name) {
@@ -3762,6 +3783,7 @@ export function switchSettingsTab(name) {
     syncAppearanceControls();
   }
   if (name === 'agent') renderAgentManager();
+  if (name === 'runtime') refreshRuntimeStats();
   if (name === 'skills') loadInstalledSkills(false);
   if (name === 'mcp') loadMcpServers();
   if (name === 'usage') { refreshUsagePricingBadge(); loadUsageStats(); }

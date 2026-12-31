@@ -72,7 +72,41 @@ function checkGuard() {
   assert.deepEqual(load('',0),[0,true]);
 }
 
-checkGraph().then(() => {
+async function checkHistoryPages() {
+  const requests = [];
+  const state = { conversations: [{id: 'b'}], conversationId: 'a' };
+  const context = { state, isConversationOpenCurrent: () => true, conversationOpenGeneration: () => 1,
+    conversationModelGeneration: () => 0, mergeConversationModelSelection: item => item,
+    api: url => new Promise((resolve, reject) => requests.push({url, resolve, reject})),
+    renderSidebar() {}, renderComposerWorkspace() {}, toast: assert.fail };
+  const source = read('js/08-conversations.js');
+  vm.runInNewContext(source.slice(source.indexOf('let listRevision'), source.indexOf('export function formatRelativeTime'))
+    .replace('export async function', 'async function'), context);
+  const first = {conversations:[{id:'a', updated_at:10}], has_more:true};
+  const load = () => context.loadConversations({startupHeaders:{'X-Cat-Startup':'1'}});
+  const one = load();
+  requests.shift().resolve(first); await one;
+  const old = requests.shift();
+  assert.match(old.url, /before=10%3Aa/);
+  const two = load();
+  requests.shift().resolve(first); await two;
+  state.conversations[0].title = 'edited';
+  old.resolve({conversations:[{id:'stale'}]});
+  requests.shift().resolve({conversations:[{id:'a', title:'old'}, {id:'b'}]});
+  await new Promise(setImmediate);
+  assert.deepEqual(Array.from(state.conversations, row => row.id), ['a', 'b']);
+  assert.equal(state.conversations[0].title, 'edited');
+  const three = load(); requests.shift().resolve(first); await three;
+  state.conversations = [{id:'new'}];
+  requests.shift().reject(new Error('offline page'));
+  await new Promise(setImmediate);
+  requests.shift().resolve({conversations:[{id:'a'}, {id:'b'}, {id:'new'}]});
+  await new Promise(setImmediate);
+  assert.deepEqual(Array.from(state.conversations, row => row.id), ['new', 'b']);
+}
+
+checkGraph().then(async () => {
+  await checkHistoryPages();
   for (const value of ['{','null','{}','123']) checkStorage(value);
   checkBindings();
   checkGuard();

@@ -1640,6 +1640,14 @@ export function renderMessages(messages) {
   const editResume = prepareEditRerender(list, switched);
   const keepScroll = !switched && !stickToBottom;
   const previousScrollTop = container.scrollTop;
+  // 首屏只读最近一段时，完整历史会从前面补进来；不能沿用截短数组的下标，
+  // 否则第二次渲染会一次性把上千轮全部建立为 DOM。
+  const oldStart = Number(state.renderStart) || 0;
+  const anchorId = !switched && state.messages?.[oldStart]?.id;
+  if (anchorId && list.length > state.messages.length && list[oldStart]?.id !== anchorId) {
+    const shifted = list.findIndex(item => item.id === anchorId);
+    if (shifted >= 0) state.renderStart = shifted;
+  }
   const wantedStart = switched ? initialRenderStart(list) : clampTurnStart(list, Number(state.renderStart) || 0);
   state.messages = list;
   state.messagesConversationId = String(state.conversationId || '');
@@ -2040,5 +2048,3 @@ export function initTurnRail() {
   new MutationObserver(scheduleTurnRail).observe(container, { childList: true });
   scheduleTurnRail();
 }
-
-

@@ -1298,12 +1298,12 @@ export async function api(path, options = {}) {
   try {
     response = await fetch(path, { ...options, headers });
   } catch (error) {
-    setServerStatus(false);
+    if (!path.startsWith('/api/bootstrap/')) setServerStatus(false);
     throw error;
   }
   setServerStatus(true);
   const payload = await response.json().catch(error => {
-    if (response.ok && path === '/api/bootstrap') throw error;
+    if (response.ok && (path === '/api/bootstrap' || options.headers?.['X-Cat-Startup'] || options.signal?.aborted)) throw error;
     return {};
   });
   if (!response.ok) {

@@ -22,6 +22,21 @@ import threading  # noqa: F401  (供 run_context 键类型引用；协议成员�
 REASONING_EFFORTS_FIELD = "reasoning_efforts"
 REASONING_CAPABILITY_FIELDS = frozenset({"options", "source", "preset", "model"})
 
+# 首页只取聊天必需的数据。null 表示未检查/未统计，不能当成异常或零字节。
+# 局域网探测与 Skill 目录各自补读，设置页沿用 migration/health、imaging/stats。
+BOOTSTRAP_DEFERRED = "deferred"
+BOOTSTRAP_SKILLS_PATH = "/api/bootstrap/skills"
+BOOTSTRAP_NETWORK_PATH = "/api/bootstrap/network"
+# Web 文档内的目录就绪通知和本地失败状态，不随 HTTP 或 Run 落库。
+BOOTSTRAP_SKILLS_READY_EVENT = "naiba:skills-loaded"
+BOOTSTRAP_SKILLS_UNAVAILABLE = "skillsUnavailable"
+STARTUP_HEADER = "X-Cat-Startup"
+# 只在首页首次打开时请求最近一页；不传参数的调用仍得到完整历史。
+HISTORY_PAGE_SIZE = "page_size"
+HISTORY_HAS_MORE = "has_more"
+HISTORY_BEFORE = "before"
+HISTORY_MAX_PAGE_SIZE = 200
+
 # Crew sessions retain full messages independently of finite SuperAgent threads.
 CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False, "cross_group": False}
 # collaboration_presets stores only id/name, ordered CREW_MEMBER_FIELDS and rules.

@@ -42,6 +42,8 @@ def get_lan_ip() -> str | None:
         pass
     finally:
         sock.close()
+    if candidates and _is_usable_lan_ipv4(candidates[0]):
+        return candidates[0]
     try:
         candidates.extend(socket.gethostbyname_ex(socket.gethostname())[2])
     except OSError:
@@ -156,5 +158,4 @@ def network_access_status(host: str, port: int) -> dict[str, Any]:
         "lan_reason": "",
         "local_url": local_url,
     }
-
 

@@ -18,6 +18,7 @@ import threading
 import time
 import webbrowser
 import zipfile
+from concurrent.futures import Future
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Iterable
@@ -51,10 +52,12 @@ from naiba.llm.runtime import ModelRuntime, ModelServiceUnreachable
 from naiba.mcp import MCPRegistry
 from naiba.paths import PathContext, default_path_context
 from naiba.core.contracts import (
+    BOOTSTRAP_DEFERRED,
     CONVERSATION_BATCH_ACTIONS,
     CONVERSATION_BATCH_MAX_IDS,
     NEW_CONVERSATION_DEFAULT_FIELDS,
 )
+from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
 from naiba.plans import PlanManager
 from naiba.run.manager import ConversationRunManager
@@ -274,6 +277,8 @@ class NaibaChatApp:
         self._paths = paths or default_path_context()
         # 公开访问别名（同对象引用：rebind_data_dir 会就地更新字段）
         self.paths = self._paths
+        self._startup_lock = threading.Lock()
+        self._startup_reads: dict[str, Future] = {}
         self.system_resources = SystemResources()
         # 冻结版首次启动：从 EXE 相邻旧目录迁移配置与数据到 %LOCALAPPDATA%\NaibaChat。
         initial_data_dir = self._paths.data_dir.resolve()
@@ -934,38 +939,74 @@ class NaibaChatApp:
             self.config = ConfigStore(self._paths.config_path, paths=self._paths)
         return report
 
+    def shared_startup_read(self, name: str, read):
+        """重试、多个窗口只共享同一时刻的只读操作。完成即丢弃，不跨配置变更缓存。"""
+        with self._startup_lock:
+            pending = self._startup_reads.get(name)
+            if pending is None:
+                current = self._startup_reads[name] = Future()
+        if pending is not None:
+            with startup_step("shared_wait"):
+                return pending.result()
+        try:
+            result = read()
+            current.set_result(result)
+            return result
+        except BaseException as exc:
+            current.set_exception(exc)
+            raise
+        finally:
+            with self._startup_lock:
+                del self._startup_reads[name]
+
+    def bootstrap_network(self) -> dict[str, Any]:
+        with startup_step("lan_probe"):
+            return network_access_status(self.listener_host, int(self.config.data["port"]))
+
     def bootstrap(self) -> dict[str, Any]:
-        access = network_access_status(
-            getattr(self, "listener_host", str(self.config.data.get("host", "0.0.0.0"))),
-            int(self.config.data["port"]),
-        )
+        # 这里不打开 SQLite、不遍历文件树、不做 DNS。资料检查只在设置页或迁移后执行。
+        with startup_step("config"):
+            settings = self.config.public()
+        with startup_step("models"):
+            providers = self.config.public_providers()
+            profiles = self.config.model_profiles()
+            default_key = self.config.default_model_key()
+        with startup_step("mcp_state"):
+            servers = self.mcp.states()
+        with startup_step("update_state"):
+            update = self.updater.status()
+        with startup_step("agents"):
+            agents = self.config.public_agents()
+            defaults = built_in_agents()
         return {
-            "settings": self.config.public(),
-            "providers": self.config.public_providers(),
-            "model_profiles": self.config.model_profiles(),
-            "default_model_key": self.config.default_model_key(),
-            "skills": self._skills_payload(),
-            "mcp_servers": self.mcp.states(),
-            "agents": self.config.public_agents(),
+            "settings": settings,
+            "providers": providers,
+            "model_profiles": profiles,
+            "default_model_key": default_key,
+            BOOTSTRAP_DEFERRED: ["skills", "network"],
+            "skills": [],
+            "mcp_servers": servers,
+            "agents": agents,
             "default_agent_id": self.config.default_agent_id(),
             "agent_defaults": {
                 agent["id"]: {
                     "system_prompt": agent["system_prompt"], "skill_ids": agent["skill_ids"],
                     "tool_scope": agent["tool_scope"], "tool_opt_ins": agent.get("tool_opt_ins", []),
                 }
-                for agent in built_in_agents()
+                for agent in defaults
             },
             "tool_sets": self.config.get_tool_sets(),
             "workspaces": self.config.data.get("workspaces", []),
-            # 缓存字节数分目录透出（uploads / generated 各删各的）：`image_cache_bytes`
-            # 保留为两者之和，旧前端不受影响。
-            **self._cache_bytes_payload(),
+            "image_cache_bytes": None,
+            "uploads_cache_bytes": None,
+            "generated_cache_bytes": None,
             # 媒体扩展名与分桶上限的唯一来源（core/media_types.py）：前端不再各写
             # 一份正则，消除"前后端名单漂移"导致的产物静默消失/破图。
             "media_exts": media_exts_payload(),
-            **access,
+            "local_url": f"http://127.0.0.1:{int(self.config.data['port'])}",
+            "lan_enabled": False, "lan_url": "", "lan_reason": "正在获取地址",
             "lan_restart_required": str(self.config.data.get("host", "0.0.0.0")) != self.listener_host,
-            "update": self.updater.status(),
+            "update": update,
             "data_location": {
                 "is_frozen": bool(getattr(sys, "frozen", False)),
                 "data_dir": str(self._paths.data_dir),
@@ -973,8 +1014,12 @@ class NaibaChatApp:
                 "exe_dir": str(self._paths.exe_dir),
                 "migration": self.data_migration,
             },
-            "data_migration": self.migration_health(),
-            "resolved_workspace_dir": str(self.config.resolve_workspace_dir()),
+            "data_migration": {
+                "healthy": None, "data_dir": str(self._paths.data_dir),
+                "configured_data_dir": settings["resolved_data_dir"],
+                "restart_required": settings["resolved_data_dir"] != str(self._paths.data_dir),
+            },
+            "resolved_workspace_dir": settings["resolved_workspace_dir"],
             "proxy_state": net_io.proxy_state(),
         }
 
@@ -1011,7 +1056,8 @@ class NaibaChatApp:
 
     def migration_health(self) -> dict[str, Any]:
         """返回数据库版本、健康状态、已应用迁移与备份位置。"""
-        integrity = self.storage.check_integrity()
+        with startup_step("integrity_check"):
+            integrity = self.storage.check_integrity()
         version = self.storage.get_user_version()
         return {
             "db_version": version,
@@ -2722,20 +2768,22 @@ class NaibaChatApp:
             return {"error": f"保存覆盖层失败：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR
         return {"ok": True, "skill_id": skill_id, "override": entry}, HTTPStatus.OK
 
-    def _prune_skill_overrides(self) -> None:
+    def _prune_skill_overrides(self, skills: list[dict[str, Any]]) -> None:
         """扫描后清理已不存在的 skill_id 残留条目（失败不阻断）。"""
         prune = getattr(self.skill_overrides, "prune_missing", None)
         if not callable(prune):
             return
         try:
-            prune({str(item.get("id") or "") for item in self.catalog.scan()})
+            prune({str(item.get("id") or "") for item in skills})
         except Exception:  # noqa: BLE001 - 残留清理是尽力而为
             logger.exception("清理 Skill 覆盖层残留失败")
 
     def _skills_payload(self) -> list[dict[str, Any]]:
         """scan + 残留覆盖层清理（bootstrap 时机调用一次，不在每轮 chat 扫描上挂钩）。"""
-        skills = self.catalog.scan()
-        self._prune_skill_overrides()
+        with startup_step("skills_scan"):
+            skills = self.catalog.scan()
+        with startup_step("skills_prune"):
+            self._prune_skill_overrides(skills)
         return skills
 
     def _install_dir(self, body: dict[str, Any]) -> None:
@@ -3073,10 +3121,12 @@ class NaibaChatApp:
     # ---- 缓存清理（uploads / generated 分开；自动路径异步、手动路径同步） ----
 
     def _cache_bytes_payload(self) -> dict[str, int]:
-        """缓存字节数（分目录 + 合计）：bootstrap 与 /api/settings 共用同一份口径。"""
+        """缓存字节数（分目录 + 合计），仅供设置和显式统计使用。"""
         data_dir = self._paths.data_dir
-        uploads_bytes = cache_scope_bytes(data_dir, SCOPE_UPLOADS)
-        generated_bytes = cache_scope_bytes(data_dir, SCOPE_GENERATED)
+        with startup_step("uploads"):
+            uploads_bytes = cache_scope_bytes(data_dir, SCOPE_UPLOADS)
+        with startup_step("generated"):
+            generated_bytes = cache_scope_bytes(data_dir, SCOPE_GENERATED)
         return {
             "image_cache_bytes": uploads_bytes + generated_bytes,
             "uploads_cache_bytes": uploads_bytes,
@@ -4093,5 +4143,4 @@ class NaibaChatApp:
 
 
 APP: NaibaChatApp
-
 

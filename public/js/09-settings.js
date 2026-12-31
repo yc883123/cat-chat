@@ -465,6 +465,11 @@ export function setChatBackgroundStatus(message, isError = false) {
 
 export function updateSkillSummary() {
   const fixedCount = currentAgentFixedSkillIds().length;
+  if (state.bootstrap.deferred?.includes('skills') || state.bootstrap.skillsUnavailable) {
+    $('#skillCount').textContent = '—';
+    $('#skillsSummary').textContent = state.bootstrap.skillsUnavailable ? '目录加载失败，请在设置中重新扫描' : '正在读取 Skill 目录…';
+    return;
+  }
   // 只填数字：按钮自带「Skill」文字标签（此前填「Skill N」→ 顶栏显示「Skill 8 Skill」）。
   $('#skillCount').textContent = String(state.bootstrap.skills.length);
   $('#skillPolicyHint').textContent = '点某个 Skill 那一行，就会把它填进输入框；第一条消息发出后固定下来，整个会话有效，中途手输 /技能名 同样全程有效。固化 Skill 加在系统提示词里，优先级更高、更不容易丢失细节；追加 Skill 只加在会话消息末尾，容易丢失细节';
@@ -1254,7 +1259,10 @@ export async function deleteProvider(providerId) {
   try {
     await api(`/api/providers/${encodeURIComponent(providerId)}`, { method: 'DELETE' });
     const data = await api('/api/bootstrap');
-    state.bootstrap = { ...state.bootstrap, ...data };
+    // 不用精简首页的占位值冲掉异步加载的目录、网络地址和检查结果。
+    for (const key of ['providers', 'model_profiles', 'default_model_key', 'settings', 'agents', 'default_agent_id']) {
+      if (key in data) state.bootstrap[key] = data[key];
+    }
     const providerKeys = [provider.model_key].filter(Boolean);
     invalidateModelCatalogs(providerKeys);
     notifyProvidersChanged(providerKeys);
@@ -1720,12 +1728,21 @@ export function formatBytes(bytes) {
    只有 /api/imaging/stats 会带 `cache_clean`（最近一次清理的如实回报）。 */
 export function renderCacheSizes(payload) {
   const data = payload || {};
+  if (data.uploads_cache_bytes == null || data.generated_cache_bytes == null) {
+    for (const id of ['uploadsCacheSize', 'generatedCacheSize', 'imageCacheSize']) {
+      const el = $(`#${id}`);
+      if (el) el.textContent = '—';
+    }
+    return;
+  }
   const uploads = Number(data.uploads_cache_bytes || 0);
   const generated = Number(data.generated_cache_bytes || 0);
   const total = data.image_cache_bytes !== undefined
     ? Number(data.image_cache_bytes || 0)
     : uploads + generated;
   state.bootstrap.image_cache_bytes = total;
+  state.bootstrap.uploads_cache_bytes = uploads;
+  state.bootstrap.generated_cache_bytes = generated;
   if ($('#uploadsCacheSize')) $('#uploadsCacheSize').textContent = formatBytes(uploads);
   if ($('#generatedCacheSize')) $('#generatedCacheSize').textContent = formatBytes(generated);
   if ($('#imageCacheSize')) $('#imageCacheSize').textContent = formatBytes(total);
@@ -6369,5 +6386,3 @@ export function bindModelOverrideDialog() {
     });
   }
 }
-
-

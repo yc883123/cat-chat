@@ -27,22 +27,67 @@ export function isConversationOpenCurrent(generation, id = null) {
   ));
 }
 
-export async function loadConversations() {
+let listRevision = 0;
+export async function loadConversations({ startupHeaders = null } = {}) {
   if (state.memberConversationId) return; // Run completion reloads the bound detail separately.
+  const revision = ++listRevision;
   const generation = conversationOpenGeneration();
   const modelGenerations = new Map(state.conversations.map(item => [item.id, conversationModelGeneration(item.id)]));
-  const result = await api('/api/conversations');
-  if (!isConversationOpenCurrent(generation)) return;
+  const result = startupHeaders
+    ? await api('/api/conversations?page_size=100', { headers: startupHeaders })
+    : await api('/api/conversations');
+  if (revision !== listRevision || !isConversationOpenCurrent(generation)) return;
   state.conversations = result.conversations.map(item => mergeConversationModelSelection(item, modelGenerations.get(item.id) || 0));
   renderSidebar();
+  const oldest = result.has_more ? result.conversations.at(-1) : null;
   if (!state.conversationId && state.conversations.length) {
-    await openConversation(state.conversations[0].id, { expectedGeneration: generation });
+    await openConversation(state.conversations[0].id, { expectedGeneration: generation, startupHeaders });
   } else if (!state.conversations.length) {
     state.firstTurnInfo = null;
     renderMessages([]);
     renderPermissionModeSwitch();
   }
   renderComposerWorkspace();
+  if (oldest && revision === listRevision) {
+    void completeSidebar(result.conversations, revision, startupHeaders, modelGenerations);
+  }
+}
+
+// 首屏后分批取其余会话，不为每一页重复排序、绘制整个侧栏。只追加缺项，保留期间的
+// 详情、收藏、改名和新建；刷新列表则旧任务整批作废。取页失败回退一次完整读取。
+async function completeSidebar(firstPage, revision, headers, modelGenerations) {
+  let last = firstPage.at(-1);
+  const older = [];
+  try {
+    while (revision === listRevision) {
+      const cursor = encodeURIComponent(`${last.updated_at}:${last.id}`);
+      const page = await api(`/api/conversations?page_size=200&before=${cursor}`, { headers });
+      older.push(...page.conversations);
+      if (!page.has_more) break;
+      const next = page.conversations.at(-1);
+      if (!next || next.id === last.id) throw new Error('会话分页未前进');
+      last = next;
+    }
+  } catch (_) {
+    if (revision !== listRevision) return;
+    try {
+      const data = await api('/api/conversations', { headers });
+      older.length = 0;
+      for (const item of data.conversations) older.push(item);
+    } catch (_) {
+      if (revision === listRevision) toast('部分历史会话加载失败，请重新加载页面');
+      return;
+    }
+  }
+  if (revision !== listRevision) return;
+  // 已从首批删除的会话不能被回退读取复活；前一次初始化读过的其余会话仍要补回。
+  const seen = new Set([...firstPage, ...state.conversations].map(item => item.id));
+  for (const item of older) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    state.conversations.push(mergeConversationModelSelection(item, modelGenerations.get(item.id) || 0));
+  }
+  renderSidebar();
 }
 
 export function formatRelativeTime(ts) {
@@ -1443,7 +1488,7 @@ export async function createConversation(workspaceGroup = '', workspaceDir = '',
   return true;
 }
 
-export async function openConversation(id, { expectedGeneration = null, recoverRun = true } = {}) {
+export async function openConversation(id, { expectedGeneration = null, recoverRun = true, startupHeaders = null } = {}) {
   if (expectedGeneration !== null && !isConversationOpenCurrent(expectedGeneration)) return false;
   if (state.memberConversationId && id !== state.memberConversationId) return false;
   const generation = beginConversationNavigation(id);
@@ -1470,8 +1515,9 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
     if (!isConversationOpenCurrent(generation)) return false;
     const modelGeneration = conversationModelGeneration(id);
     [conversation, firstTurn] = await Promise.all([
-      api(`/api/conversations/${id}`),
-      api(`/api/conversations/${id}/first_turn`).catch(() => null),
+      startupHeaders ? api(`/api/conversations/${id}?page_size=60`, { headers: startupHeaders })
+        : api(`/api/conversations/${id}`),
+      api(`/api/conversations/${id}/first_turn`, { headers: startupHeaders || {} }).catch(() => null),
     ]);
     if (state.memberConversationId && (conversation.id !== id || conversation.conv_kind !== 'crew_member')) {
       throw new Error('成员会话归属不匹配');
@@ -1532,10 +1578,13 @@ export async function openConversation(id, { expectedGeneration = null, recoverR
   state.deepReasoningEnabled = Boolean(Number(conversation.deep_reasoning_enabled || 0));
   state.reasoningEffort = conversation.reasoning_effort || (state.deepReasoningEnabled ? 'medium' : 'auto');
   updateDeepReasoningButton();
-  state.conversationSnapshot = conversationSnapshot(conversation);
+  // 首屏预览不是完整快照。交给同一条有时限、有导航代次和本机流保护的同步链补全；
+  // 即使这次失败，下次轮询仍会重试，绝不把预览拼进模型历史。
+  state.conversationSnapshot = conversation.has_more ? '' : conversationSnapshot(conversation);
   document.dispatchEvent(new CustomEvent('naiba:conversation-changed', { detail: { id } }));
   if (recoverRun) await resumeConversationRun(id, { openGeneration: generation });
   if (!isConversationOpenCurrent(generation, id)) return false;
+  if (conversation.has_more) void syncCurrentConversation(startupHeaders);
   closeSidebar();
   return true;
 }
@@ -1554,7 +1603,7 @@ export function conversationSnapshot(conversation) {
 
 const CONVERSATION_SYNC_TIMEOUT_MS = 15000;
 
-export async function syncCurrentConversation() {
+export async function syncCurrentConversation(startupHeaders = null) {
   if (state.syncInFlight || !state.conversationId || (state.abortController && !state.memberConversationId)) return;
   if (document.visibilityState === 'hidden' || window.frameElement?.hidden) return;
   state.syncInFlight = true;
@@ -1572,16 +1621,19 @@ export async function syncCurrentConversation() {
       }, CONVERSATION_SYNC_TIMEOUT_MS);
     });
     const conversation = await Promise.race([
-      api(`/api/conversations/${id}${inboxOnly ? '?member_queue_only=1' : ''}`, { signal: controller.signal }),
+      api(`/api/conversations/${id}${inboxOnly ? '?member_queue_only=1' : ''}`, { signal: controller.signal, headers: startupHeaders || {} }),
       timeout,
     ]);
     if (!isConversationOpenCurrent(generation, id)) return;
     if (inboxOnly) { renderMemberQueue(conversation.member_queue || []); return; }
-    if (state.abortController) return;
+    if (state.abortController || conversation.id !== id || !Array.isArray(conversation.messages)) return;
     const snapshot = conversationSnapshot(conversation);
     if (snapshot === state.conversationSnapshot) return;
     const index = state.conversations.findIndex((item) => item.id === id);
-    if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...conversation };
+    if (index >= 0) {
+      state.conversations[index] = { ...state.conversations[index], ...conversation };
+      delete state.conversations[index].has_more;
+    }
     state.conversationTodos ||= {};
     state.conversationTodos[id] = Array.isArray(conversation.todos) ? conversation.todos : [];
     renderSidebar();
@@ -2339,4 +2391,3 @@ export function currentAgentFixedSkillIds() {
 export function effectiveSkillIds() {
   return [...new Set(currentAgentFixedSkillIds())];
 }
-

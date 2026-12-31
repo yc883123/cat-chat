@@ -16,8 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sys
+import threading
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, Callable
 
 # 前缀缓存诊断总开关：默认关闭。需要调试时改为 True（或设 NAIBA_DEBUG_CACHE=1）。
@@ -30,6 +36,56 @@ PERMISSION_DEBUG_ON = False
 STREAM_DEBUG_ON = False
 
 StatusCallback = Callable[[dict[str, Any]], None] | None
+
+
+# 每个 HTTP 请求各用一份计时。只记录代码指定的阶段名、耗时和异常类型；
+# 不写请求 URL、会话 ID、正文、配置、路径或异常消息。响应结束后才触盘。
+_startup_steps: ContextVar[dict[str, int] | None] = ContextVar("startup_steps", default=None)
+_startup_file_lock = threading.Lock()
+
+
+def startup_elapsed(name: str, started: float) -> None:
+    steps = _startup_steps.get()
+    if steps is not None:
+        steps[name] = steps.get(name, 0) + round((time.perf_counter() - started) * 1000)
+
+
+@contextmanager
+def startup_step(name: str):
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        startup_elapsed(name, started)
+
+
+@contextmanager
+def startup_trace(data_dir: Path | None, stage: str, attempt: str = ""):
+    steps: dict[str, int] = {}
+    token = _startup_steps.set(steps)
+    started = time.perf_counter()
+    status = "ok"
+    try:
+        yield
+    except Exception as exc:
+        status = type(exc).__name__
+        raise
+    finally:
+        startup_elapsed("total", started)
+        _startup_steps.reset(token)
+        try:
+            line = json.dumps({"at": int(time.time()), "attempt": attempt, "stage": stage,
+                               "status": status, "ms": steps}, separators=(",", ":"))
+            logging.getLogger("naiba.startup").info("%s", line)
+            if data_dir is not None:
+                path = data_dir / "startup.log"
+                with _startup_file_lock:
+                    if path.exists() and path.stat().st_size >= 256 * 1024:
+                        path.replace(data_dir / "startup.log.1")
+                    with path.open("a", encoding="utf-8") as stream:
+                        stream.write(line + "\n")
+        except Exception:  # 诊断不可改变响应，也不可覆盖原异常。
+            logging.getLogger("naiba.startup").debug("启动计时写入失败")
 
 
 def _cache_debug_enabled() -> bool:

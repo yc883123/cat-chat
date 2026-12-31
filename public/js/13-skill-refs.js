@@ -297,6 +297,23 @@ export function prefillPresetSkillsInComposer(conversation) {
   const agent = (state.bootstrap?.agents || []).find((a) => a.id === agentId);
   const presetIds = new Set((agent?.skill_ids || []).map(String));
   if (!presetIds.size) return;
+  // 文件系统慢时用户可能已经开始输入；仅在同一空白新会话且输入未变化时补预设。
+  if (state.bootstrap?.deferred?.includes('skills')) {
+    const home = state.bootstrap;
+    const cleanup = new AbortController();
+    const cancel = () => cleanup.abort();
+    const options = { once: true, signal: cleanup.signal };
+    input.addEventListener('input', cancel, options);
+    document.addEventListener('naiba:conversation-changed', cancel, options);
+    document.addEventListener('naiba:skills-loaded', () => {
+      cancel();
+      if (state.bootstrap === home && state.conversationId === conversation.id && !input.value
+          && !state.abortController && !state.messages?.length && $('#agentSelect')?.value === agentId) {
+        prefillPresetSkillsInComposer(conversation);
+      }
+    }, options);
+    return;
+  }
   const skills = skillList().filter((s) => presetIds.has(String(s.id)));
   if (!skills.length) return;
   input.value = skills.map((s) => '/' + (s.ref || s.name)).join(' ') + ' ';

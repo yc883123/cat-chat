@@ -334,9 +334,17 @@ class JobRegistry:
     def _set_status(self, job_id: str, status: str, **fields: Any) -> None:
         with self._state_lock(job_id):
             current = self.app.storage.get_background_task(job_id)
-            if current and (current.get("status") in JOB_TERMINAL or
-                            (current.get("cancel_requested") and status in JOB_ACTIVE)):
-                return
+            if current:
+                if current.get("cancel_requested") and status in JOB_ACTIVE:
+                    return
+                # start_registered 复用原 ID 重启中断的本地验收，只有这次正式启动
+                # 可以离开 interrupted。迟到的进度通知不能复活已结束的任务。
+                if current.get("status") in JOB_TERMINAL:
+                    from naiba.core.contracts import GOAL_LOCAL_CHECK_KIND
+
+                    if not (current["status"] == "interrupted" and current.get("kind") == GOAL_LOCAL_CHECK_KIND
+                            and status == "running" and fields.get("started")):
+                        return
             self.app.storage.update_job(job_id, status=status, **fields)
             self._emit(job_id, {"type": "job_status", "status": status, **fields})
 

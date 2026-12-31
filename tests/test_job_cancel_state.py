@@ -141,6 +141,20 @@ class JobCancelStateTests(unittest.TestCase):
         self.assertFalse(event.is_set())
         self.assertFalse(self.storage.get_background_task(job_id)["cancel_requested"])
 
+    def test_interrupted_local_check_can_restart_but_progress_cannot_revive_it(self) -> None:
+        from naiba.core.contracts import GOAL_LOCAL_CHECK_KIND
+
+        job_id = self._job(kind=GOAL_LOCAL_CHECK_KIND, status="interrupted")
+        self.registry._set_status(job_id, "running", current_step="迟到的进度")
+        self.assertEqual(self.registry.get(job_id)["status"], "interrupted")
+        self.registry._set_status(job_id, "running", started=True)
+        self.assertEqual(self.registry.get(job_id)["status"], "running")
+        self.registry._finish(job_id, "completed", result={"ok": True})
+        self.assertEqual(self.registry.get(job_id)["status"], "completed")
+        other = self._job(kind="shell", status="interrupted")
+        self.registry._set_status(other, "running", started=True)
+        self.assertEqual(self.registry.get(other)["status"], "interrupted")
+
     def test_stop_timeout_watchdog_forces_terminal(self) -> None:
         job_id = self._job()
         self._register_worker(job_id)

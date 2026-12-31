@@ -108,6 +108,39 @@ class JobCancelStateTests(unittest.TestCase):
         row = self.storage.get_background_task(job_id)
         self.assertEqual(row["status"], "cancelled", "停止请求之后的收尾必须落在 cancelled")
 
+    def test_worker_can_finish_immediately_when_signalled(self) -> None:
+        job_id = self._job(kind="subagent")
+        event = self._register_worker(job_id)
+
+        def finish_on_signal():
+            # 精确复现 worker 刚收到信号就正常 return 的顺序，不依赖 sleep 和机器速度。
+            row = self.storage.get_background_task(job_id)
+            self.assertEqual(row["status"], "stopping")
+            self.assertTrue(row["cancel_requested"])
+            self.registry._finish(job_id, "completed", result={"partial": True})
+
+        with mock.patch.object(event, "set", side_effect=finish_on_signal) as signal, \
+             mock.patch.object(self.registry, "_schedule_stop_watchdog"):
+            self.registry.cancel(job_id, owner=self.conversation["id"])
+            signal.assert_called_once_with()
+        row = self.storage.get_background_task(job_id)
+        self.assertEqual(row["status"], "cancelled")
+        self.assertTrue(row["cancel_requested"])
+        self.assertTrue(row["finished_at"])
+        self.assertEqual(row["result"], {"partial": True})
+        self.registry._finish(job_id, "completed")
+        events = self.storage.list_run_events(job_id, 0)
+        self.assertEqual([e["status"] for e in events if e["type"] == "job_finished"], ["cancelled"])
+
+    def test_finish_wins_before_cancel_and_no_signal_is_sent(self) -> None:
+        job_id = self._job(kind="subagent")
+        event = self._register_worker(job_id)
+        self.registry._finish(job_id, "completed", result={"ok": True})
+        self.registry._set_status(job_id, "running", current_step="迟到的进度")
+        self.assertEqual(self.registry.cancel(job_id)["status"], "completed")
+        self.assertFalse(event.is_set())
+        self.assertFalse(self.storage.get_background_task(job_id)["cancel_requested"])
+
     def test_stop_timeout_watchdog_forces_terminal(self) -> None:
         job_id = self._job()
         self._register_worker(job_id)

@@ -39,6 +39,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+from weakref import WeakValueDictionary
 
 from naiba import net as net_io
 from naiba.core.exceptions import TaskCancelled
@@ -269,6 +270,7 @@ class JobRegistry:
         self.app = app
         self.bus = getattr(app, "event_bus", None) or EventBus(app)
         self._lock = threading.RLock()
+        self._state_locks = WeakValueDictionary()
         self._cancel: dict[str, threading.Event] = {}
         self._threads: dict[str, threading.Thread] = {}
         # 由 app 接线注入：运行子 Agent 的函数 (job_id, spec, cancel, sink) -> None
@@ -323,21 +325,32 @@ class JobRegistry:
             "origin_run_id": str(job.get("origin_run_id") or ""),
         }
 
+    def _state_lock(self, job_id: str):
+        # 只串行同一作业的状态读改写；不拿注册表全局锁等 SQLite。最后一个持有者
+        # 或等待者离开后锁可回收，避免为每个历史作业永久保留一个锁。
+        with self._lock:
+            return self._state_locks.setdefault(job_id, threading.RLock())
+
     def _set_status(self, job_id: str, status: str, **fields: Any) -> None:
-        current = self.app.storage.get_background_task(job_id)
-        if current and current.get("cancel_requested") and status in JOB_ACTIVE:
-            return
-        self.app.storage.update_job(job_id, status=status, **fields)
-        self._emit(job_id, {"type": "job_status", "status": status, **fields})
+        with self._state_lock(job_id):
+            current = self.app.storage.get_background_task(job_id)
+            if current and (current.get("status") in JOB_TERMINAL or
+                            (current.get("cancel_requested") and status in JOB_ACTIVE)):
+                return
+            self.app.storage.update_job(job_id, status=status, **fields)
+            self._emit(job_id, {"type": "job_status", "status": status, **fields})
 
     def _finish(self, job_id: str, status: str, error: str = "", result: dict[str, Any] | None = None, detail: dict[str, Any] | None = None) -> None:
-        current = self.app.storage.get_background_task(job_id)
-        if current and current.get("cancel_requested") and status != "cancelled":
-            status = "cancelled"
-            error = error or "用户取消"
-        self.app.storage.update_job(
-            job_id, status=status, error=error, result=result or {}, detail=detail, finished=True
-        )
+        with self._state_lock(job_id):
+            current = self.app.storage.get_background_task(job_id)
+            if current and current.get("status") in JOB_TERMINAL:
+                return
+            if current and current.get("cancel_requested") and status != "cancelled":
+                status = "cancelled"
+                error = error or "用户取消"
+            self.app.storage.update_job(
+                job_id, status=status, error=error, result=result or {}, detail=detail, finished=True
+            )
         self._emit(job_id, {"type": "job_finished", "status": status, "error": error, "result": result or {}})
         # 用量台账：subagent 的 usage 事件已由 _subagent_event_sink 原样落 run_events
         # （SkillAgent 每请求重发累计汇总），在统一收口处补记一条。其它 kind
@@ -563,28 +576,26 @@ class JobRegistry:
         return self.get(job_id, owner)
 
     def cancel(self, job_id: str, owner: str | None = None, reason: str | None = None) -> dict[str, Any] | None:
-        job = self.get(job_id, owner)
-        if not job:
-            return None
-        if job["status"] in JOB_TERMINAL:
-            return job
-        event: threading.Event | None = None
-        with self._lock:
-            event = self._cancel.get(job_id)
-        if event:
-            event.set()
-        # cancel_requested 是"停止请求已下发"的持久标记：_set_status 靠它冻结状态，
-        # 否则 worker 的下一次状态更新会把 stopping 打回 running（用户看到的是"停不下来"）。
-        snapshot = self._snapshot(
-            self.app.storage.update_job(
+        with self._state_lock(job_id):
+            job = self.get(job_id, owner)
+            if not job or job["status"] in JOB_TERMINAL:
+                return job
+            # 先提交停止标记再唤醒 worker。它收到信号后可能立即正常返回，
+            # 此时 _finish 必须已经能读到 cancel_requested，不能把取消记成完成。
+            stored = self.app.storage.update_job(
                 job_id,
                 status="stopping",
                 current_step="正在停止",
                 cancel_requested=True,
                 detail={"message": reason or "用户取消"},
             )
-            or {}
-        )
+            if not stored:
+                return None
+            snapshot = self._snapshot(stored)
+            with self._lock:
+                event = self._cancel.get(job_id)
+        if event is not None:
+            event.set()
         # 父任务取消时递归取消所有子任务（级联）
         self._cancel_children(job_id, owner, reason)
         # 只有登记过取消事件的才是 JobRegistry 自己起的 worker；没登记的（如被误传的
@@ -604,23 +615,24 @@ class JobRegistry:
         def watchdog() -> None:
             try:
                 time.sleep(delay)
-                current = self.app.storage.get_background_task(job_id)
-                if not current or str(current.get("status") or "") != "stopping":
-                    return
-                logger.warning(
-                    "Job 停止超时，强制收尾：job=%s kind=%s step=%s",
-                    job_id, current.get("kind"), current.get("current_step"),
-                )
-                detail = current.get("detail") if isinstance(current.get("detail"), dict) else {}
-                detail = dict(detail)
-                detail["message"] = "停止超时，已强制结束"
-                self.app.storage.update_job(
-                    job_id,
-                    status="cancelled",
-                    error="停止超时，已强制结束",
-                    detail=detail,
-                    finished=True,
-                )
+                with self._state_lock(job_id):
+                    current = self.app.storage.get_background_task(job_id)
+                    if not current or str(current.get("status") or "") != "stopping":
+                        return
+                    logger.warning(
+                        "Job 停止超时，强制收尾：job=%s kind=%s step=%s",
+                        job_id, current.get("kind"), current.get("current_step"),
+                    )
+                    detail = current.get("detail") if isinstance(current.get("detail"), dict) else {}
+                    detail = dict(detail)
+                    detail["message"] = "停止超时，已强制结束"
+                    self.app.storage.update_job(
+                        job_id,
+                        status="cancelled",
+                        error="停止超时，已强制结束",
+                        detail=detail,
+                        finished=True,
+                    )
                 self._emit(
                     job_id,
                     {"type": "job_finished", "status": "cancelled", "error": "停止超时，已强制结束"},

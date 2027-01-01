@@ -10,7 +10,7 @@ import { conversationOpenGeneration, isConversationOpenCurrent, createConversati
 import { composerModelChoice, composerModelIsValidated, pendingConversationModelSave, selectedProvider } from "./07-models-agents.js";
 import { attachmentChips, folderChips, folderIndexMetadata, missingAttachmentPaths, renderPendingFiles } from "./10-upload.js";
 import { beginChoiceSubmit, clearCompactionIndicator, closeQuickMessagePanel, commitChoiceSubmit, handleChatEvent, rollbackChoiceSubmit, setBusy } from "./12-chat-input.js";
-import { collapseComposerIfExpanded, hideSkillPopup, parseSkillReferences, renderInputMirror, resizeTextarea, stripSkillReferences } from "./13-skill-refs.js";
+import { collapseComposerIfExpanded, hideSkillPopup, parseSkillReferences, renderInputMirror, resizeTextarea, stripSkillReferences, withoutAgentPresets } from "./13-skill-refs.js";
 import { hideFilePopup } from "./16-file-refs.js";
 import { sendRunInterjection } from "./18-interjections.js";
 import { notifyRunDone } from "./20-sound.js";
@@ -593,7 +593,10 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     if (cardSource) { toast('目标未结束，卡片操作未发送'); return; }
   } else if (guardGoalChat()) return;
   const input = $('#messageInput');
-  const inputText = cardSource ? '' : String(input.value || '').trim();
+  // 无 ID 首发在创建前就读草稿。与进入智能对话时相同，只排除程序插入的 Agent 预设。
+  const draft = cardSource ? '' : String(input.value || '');
+  const inputText = (!state.conversationId && state.chatModePreference === 'smart' && !state.memberConversationId
+    ? withoutAgentPresets(draft) : draft).trim();
   const goalDraftFiles = state.pendingFiles;
   const goalFilesSnapshot = goalMode ? JSON.stringify(state.pendingFiles) : '';
   const buttonText = String(textOverride || '').trim();

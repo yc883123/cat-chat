@@ -140,11 +140,18 @@ export function compactionCardElement(message) {
   const tokenDetail = info.generator === 'local-extract' && info.context_tokens_after > 0
     ? ` · 摘录约 ${Number(info.context_tokens_after).toLocaleString()} tokens`
     : freed ? ` · 约省 ${freed} tokens` : '';
-  // 生成方式如实说明：模型总结 vs 本地抽取（旧版本写入的标记是本地抽取）。
+  // 原生整理保存的是模型检查点，用户看到的工作摘录由本地生成。
+  const native = info.generator === 'responses-v2';
+  const recovery = info.generator === 'local-recovery';
+  const label = native ? '已原生整理 · 本地工作摘录'
+    : recovery ? '已用本地摘录应急恢复，部分细节可能省略'
+      : info.generator === 'local-extract' ? '上下文已本地精简' : '上下文已整理';
   const modelName = String(info.model_name || '');
-  const modelLine = String(info.generator || '') === 'model-summary'
-    ? `这段交接总结由${modelName ? `「${escapeHtml(modelName)}」` : '当前模型'}生成，整理后原样复用、不会每轮重写；`
-    : '这段摘要由本地抽取生成；';
+  const modelLine = native ? '这里显示本地保留的工作摘录，不能查看模型的原生整理内容；'
+    : recovery ? '上下文空间不足，已用本地摘录继续，重要细节请对照原记录核实；'
+      : ['model-summary', 'smart-summary'].includes(info.generator)
+        ? `这段交接总结由${modelName ? `「${escapeHtml(modelName)}」` : '当前模型'}生成，整理后原样复用、不会每轮重写；`
+        : '这段摘要由本地抽取生成；';
   const row = document.createElement('article');
   row.className = 'message-row compaction-card';
   row.dataset.messageId = message.id || '';
@@ -152,7 +159,7 @@ export function compactionCardElement(message) {
   row.innerHTML = `
     <details class="compaction-details">
       <summary class="compaction-summary">
-        <span class="compaction-label">${info.generator === 'local-extract' ? '上下文已本地精简' : '上下文已整理'}${time ? ` · ${escapeHtml(time)}` : ''}</span>
+        <span class="compaction-label">${label}${time ? ` · ${escapeHtml(time)}` : ''}</span>
         <span class="compaction-meta">${region ? `较早的 ${region} 条消息` : '较早消息'}${tokenDetail}</span>
       </summary>
       <div class="compaction-body">${escapeHtml(summary) || '（摘要为空）'}</div>
@@ -318,14 +325,16 @@ export function messageElement(message, temporary = false, {
     const display = mediaView || metadata;
     const activity = Array.isArray(display.activity) ? display.activity : [];
     // 自定义头像：用该 Agent 的会话把默认「AI」圆标换成上传的图片（已中心裁切成正方形）。
-    const avatarUrl = crewAuthor ? agentAvatarSrc(crewAuthor) : currentAgentAvatarUrl();
-    const avatarEmoji = crewAuthor ? agentAvatarEmoji(crewAuthor) : currentAgentAvatarEmoji();
+    // 智能主对话固定使用出厂身份，不能把专业模式的自定义称呼或头像套到它身上。
+    const smartAuthor = !crewAuthor && !auxConversationId && state.smartConversation;
+    const avatarUrl = crewAuthor ? agentAvatarSrc(crewAuthor) : smartAuthor ? '' : currentAgentAvatarUrl();
+    const avatarEmoji = crewAuthor ? agentAvatarEmoji(crewAuthor) : smartAuthor ? '' : currentAgentAvatarEmoji();
     const avatarHtml = avatarUrl
       ? `<img class="message-avatar message-avatar-img" src="${escapeHtml(avatarUrl)}" alt="">`
       : (avatarEmoji
         ? `<div class="message-avatar message-avatar-emoji">${escapeHtml(avatarEmoji)}</div>`
         : '<div class="message-avatar">AI</div>');
-    const agentName = crewAuthor?.name || currentAgentName();
+    const agentName = smartAuthor ? '全能助手' : crewAuthor?.name || currentAgentName();
     // 交接卡（assign/return/history）：作者名给卡片左侧身份用；成员名按拍板只显示 ID。
     const cardOptions = { genui: allowGenui, authorName: agentName };
     const activityHtml = activity.length ? activityMarkup(activity, cardOptions) : '';
@@ -848,8 +857,8 @@ function askBranchAgentChoice({ sourceAgentName } = {}) {
   }
   if (list) {
     list.innerHTML = [
-      '保持当前 Agent：新会话沿用已固化的工具集，前缀缓存继续命中，但会话内不能再换 Agent。',
-      '更换 Agent：新会话不固化工具集，发送前可在输入区重新选 Agent，这一轮历史需重新缓存。',
+      '保持当前 Agent：沿用原来的工具和权限，有利于复用缓存。要选其他 Agent，请选「更换 Agent」。',
+      '更换 Agent：新分支使用专业模式。发送前可在顶栏选择 Agent，这一轮历史需重新缓存。',
     ].map((line) => `<li>${escapeHtml(line)}</li>`).join('');
   }
   return new Promise((resolve) => {
@@ -895,7 +904,7 @@ export async function branchMessage(row) {
   const generation = beginConversationNavigation(sourceId);
   // 选择必须在 API 调用之前：取消 = 不产生新会话（否则会留下一个用户没打算要的分支）。
   const sourceConversation = state.conversations.find((c) => c.id === sourceId);
-  const sourceAgentName = String(
+  const sourceAgentName = state.smartConversation ? '全能助手' : String(
     (state.bootstrap?.agents || []).find(
       (a) => String(a.id) === String(sourceConversation?.agent_id || ''),
     )?.name || '',
@@ -909,7 +918,7 @@ export async function branchMessage(row) {
     });
     const newConversation = result.conversation || {};
     const branch = result.branch_message || {};
-    const successText = choice === 'reset' ? '已分支到新会话，发送前可在输入区更换 Agent' : '已从该消息分支到新会话';
+    const successText = choice === 'reset' ? '已分支到专业对话，发送前可在顶栏更换 Agent' : '已从该消息分支到新会话';
     // 成员页刻意保持只读（操作区只有复制），不提供分支入口。这里只做兜底：
     // 万一将来误把按钮放回成员壳，也不能把分支会话开进 iframe 里。
     if (state.memberConversationId) {

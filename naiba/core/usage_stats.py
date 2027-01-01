@@ -1,4 +1,4 @@
-"""API 用量 Σ 与费用计算（纯常量 + 纯函数，无 IO，符合 core 分层）。
+"""API 用量、费用计算和整理结算旁路。记录由 app 回调完成。
 
 两条口径，**统计与圆环 deliberately 分家**：
 
@@ -16,7 +16,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+from naiba.core.contracts import NETWORK_SEND_COUNT_KEY, RETRY_USAGE_KEY, UsageObservation
+
+logger = logging.getLogger("naiba.usage")
 
 # 单价语义：每百万 tokens 的价格。三个档位键与 provider.pricing 字段一一对应。
 PRICING_KEYS = ("input_per_million", "cached_input_per_million", "output_per_million")
@@ -35,8 +40,114 @@ _TOKENS_SUM_KEYS = (
 def _non_negative_int(value: Any) -> int:
     try:
         return max(0, int(value or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _token_total(row: dict[str, Any]) -> int:
+    return (_non_negative_int(row.get("total_tokens"))
+            or _non_negative_int(row.get("input_tokens")) + _non_negative_int(row.get("output_tokens")))
+
+
+def _count(value: Any) -> bool:
+    return type(value) is int and value >= 0
+
+
+def usage_model_key(profile: dict[str, Any]) -> str:
+    provider_id = profile.get("id") or profile.get("provider_id")
+    return str(profile.get("model_key") or (f"{profile.get('kind') or 'online'}:{provider_id}" if provider_id else ""))
+
+
+def reported_usage(usage: Any) -> bool:
+    return isinstance(usage, dict) and any(
+        _count(usage.get(key)) for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "reasoning_tokens")
+    )
+
+
+def cache_reported(usage: dict[str, Any]) -> bool:
+    return usage.get("cache_reported") is not False and _count(usage.get("cached_tokens"))
+
+
+def event_billing(event: Any) -> dict[str, Any] | None:
+    """同一事件的新累计账本优先；旧事件只接受可结算的累计明细或顶层值。"""
+    if not isinstance(event, dict) or event.get("type") not in ("usage", "usage_observation"):
+        return None
+    billing = event.get("billing")
+    if (reported_usage(billing) and _count(billing.get("requests")) and billing["requests"] > 0
+            and isinstance(billing.get("detail"), dict)):
+        return billing
+    usage = event.get("usage")
+    if event["type"] != "usage" or not isinstance(usage, dict) or usage.get("context_estimated"):
+        return None
+    details = usage.get("requests_detail")
+    if details:
+        return usage if isinstance(details, list) and all(reported_usage(item) for item in details) else None
+    if reported_usage(usage) and any(_non_negative_int(usage.get(key)) for key in _TOKENS_SUM_KEYS):
+        return usage
+    return None
+
+
+class UsageMeter:
+    """一个 run 或整理操作的常量大小累计快照；不保存逐次正文、端点或错误。"""
+
+    def __init__(self) -> None:
+        self.tokens = dict.fromkeys(_TOKENS_SUM_KEYS, 0)
+        self.detail = dict.fromkeys(("usage_reported", "usage_unreported", "cache_unreported",
+                                     "failed_requests", "network_unobserved"), 0)
+
+    def add(self, usage: Any, diagnostics: Any, *, failed: bool) -> dict[str, Any] | None:
+        diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+        sends = diagnostics.get(NETWORK_SEND_COUNT_KEY)
+        retries = diagnostics.get(RETRY_USAGE_KEY)
+        reports = [row for row in retries if reported_usage(row)] if isinstance(retries, list) else []
+        if reported_usage(usage):
+            reports.append(usage)
+        if (_count(sends) and not sends) or (not reports and not _count(sends)):
+            return None  # 门禁拒发、发送前失败或根本没有观测来源。
+        self.tokens["requests"] += 1
+        detail = self.detail
+        detail["failed_requests"] += int(failed)
+        if _count(sends):
+            detail[NETWORK_SEND_COUNT_KEY] = detail.get(NETWORK_SEND_COUNT_KEY, 0) + sends
+            detail["network_retries"] = detail.get("network_retries", 0) + max(0, sends - 1)
+            detail["usage_unreported"] += max(0, sends - len(reports))
+        else:
+            detail["network_unobserved"] += 1
+        for row in reports:
+            detail["usage_reported"] += 1
+            detail["cache_unreported"] += int(not cache_reported(row))
+            if _count(row.get("reasoning_tokens")):
+                detail["reasoning_tokens"] = detail.get("reasoning_tokens", 0) + row["reasoning_tokens"]
+            for key in ("input_tokens", "output_tokens"):
+                self.tokens[key] += _non_negative_int(row.get(key))
+            if cache_reported(row):
+                self.tokens["cached_tokens"] += row["cached_tokens"]
+            self.tokens["total_tokens"] += _token_total(row)
+        return {**self.tokens, "detail": dict(detail)}
+
+
+def compaction_billing(attempts: list[UsageObservation]) -> dict[str, Any] | None:
+    meter = UsageMeter()
+    result = None
+    for attempt in attempts:
+        # 此处的 input_tokens 是发送前的估算，只有 actual_input_tokens 来自供应商。
+        usage = {**attempt, "input_tokens": attempt.get("actual_input_tokens")}
+        failed = attempt.get("reason") not in ("accepted", "completed", "success", "ok", None, "")
+        result = meter.add(usage, attempt, failed=failed) or result
+    return result
+
+
+def record_compaction_usage(app: Any, *, conversation_id: str, profile: dict[str, Any],
+                            attempts: list[UsageObservation], run_id: str = "", operation_id: str = "",
+                            generator: str = "summary") -> None:
+    """同一操作以同一 operation_id 传累计 attempts 重记。旁路失败不能中断摘要。"""
+    recorder = getattr(app, "record_compaction_usage", None)
+    if callable(recorder):
+        try:
+            recorder(conversation_id=conversation_id, profile=profile, attempts=attempts,
+                     run_id=run_id, operation_id=operation_id, generator=generator)
+        except Exception as exc:
+            logger.warning("整理用量未记录（%s）", type(exc).__name__)
 
 
 def tokens_from_summary(summary: Any) -> dict[str, int]:
@@ -57,12 +168,16 @@ def tokens_from_summary(summary: Any) -> dict[str, int]:
             if key == "requests":
                 result[key] = len(details)
                 continue
+            if key == "total_tokens":
+                result[key] = sum(_token_total(item) for item in details if isinstance(item, dict))
+                continue
             result[key] = sum(
                 _non_negative_int(item.get(key)) for item in details if isinstance(item, dict)
             )
     else:
         for key in _TOKENS_SUM_KEYS:
             result[key] = _non_negative_int(summary.get(key))
+        result["total_tokens"] = result["total_tokens"] or result["input_tokens"] + result["output_tokens"]
     result["uncached_tokens"] = max(0, result["input_tokens"] - result["cached_tokens"])
     return result
 

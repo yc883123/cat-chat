@@ -24,6 +24,7 @@ import time
 import unittest
 from http import HTTPStatus
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -93,6 +94,89 @@ class RecordTests(UsageStatsBase):
         self.app.record_run_usage(run_id)
         self.assertEqual(self.storage.usage_stats(0)["totals"]["turns"], 1)
 
+    def test_long_run_uses_last_valid_cumulative_event_not_first_page(self) -> None:
+        run_id = self._make_run(snapshot={"model_key": "online:x"})
+        first = {"input_tokens": 11, "output_tokens": 1, "cached_tokens": 2}
+        last = {"input_tokens": 22, "output_tokens": 3, "cached_tokens": 4}
+        self.storage.append_run_event(run_id, {"type": "usage", "usage": _summary(first)})
+        with self.storage._connect() as db:
+            db.executemany(
+                "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) VALUES(?,?,?,?,?)",
+                ((run_id, n, "delta", '{"type":"delta"}', 1) for n in range(2, 2200)),
+            )
+        self.storage.append_run_event(run_id, {"type": "usage", "usage": _summary(first, last)})
+        for invalid in ({}, {"requests_detail": [None]}, {"context_estimated": True, "input_tokens": 999}, None):
+            self.storage.append_run_event(run_id, {"type": "usage", "usage": invalid})
+        with self.storage._connect() as db:
+            db.execute("UPDATE run_events SET payload='{' WHERE run_id=? AND sequence=2204", (run_id,))
+        with patch.object(self.storage, "list_run_events", side_effect=AssertionError("不应回放正文")):
+            self.app.record_run_usage(run_id, message_id="original")
+        # 旧适配器没有专门查询，也必须越过多页。重放不能把历史记录冲进新时间窗。
+        with patch.object(self.storage, "latest_run_usage", None), patch("naiba.app.time.time", return_value=10):
+            self.app.record_run_usage(run_id)
+        totals = self.storage.usage_stats(0)["totals"]
+        self.assertEqual((totals["turns"], totals["requests"], totals["input_tokens"],
+                          totals["output_tokens"], totals["cached_tokens"]), (1, 2, 33, 4, 6))
+        with self.storage._connect() as db:
+            row = db.execute("SELECT * FROM usage_records WHERE run_id=?", (run_id,)).fetchone()
+        self.assertEqual(row["message_id"], "original")
+        self.assertGreater(row["created_at"], 10000)
+
+    def test_separate_compaction_redacts_estimates_counts_sends_and_replays(self) -> None:
+        from naiba.core.usage_stats import record_compaction_usage
+
+        run_id = self._make_run(snapshot={"model_key": "online:base"})
+        self.app.record_run_usage(run_id, usage=_summary({"input_tokens": 100, "output_tokens": 5}))
+        args = dict(conversation_id=self.conversation["id"], run_id=run_id, operation_id="test-operation",
+                    generator="smart-summary", profile={"kind": "online", "id": "summary", "model": "fixture",
+                                                        "api_key": "private-secret"})
+        attempts = [{"input_tokens": 99999, "reason": "context_overflow", "network_send_count": 2,
+                     "error": "private-error", "endpoint": "private-host"}]
+        record_compaction_usage(self.app, **args, attempts=attempts)
+        attempts.append({"input_tokens": 88888, "actual_input_tokens": 30, "output_tokens": 4,
+                         "cached_tokens": 0, "network_send_count": 1, "reason": "accepted"})
+        for rows in (attempts, attempts, attempts[:1]):
+            record_compaction_usage(self.app, **args, attempts=rows)
+        record_compaction_usage(self.app, **{**args, "operation_id": "gate"},
+                                attempts=[{"reason": "request_send_rejected", "network_send_count": 0}])
+        totals = self.storage.usage_stats(0)["totals"]
+        self.assertEqual((totals["turns"], totals["requests"], totals["input_tokens"], totals["output_tokens"]),
+                         (1, 3, 130, 9))
+        api, status = self.app.api_usage_stats({"days": ["1"], "model_key": ["online:summary"]})
+        self.assertEqual(status, HTTPStatus.OK)
+        row, = api["by_kind"]
+        self.assertEqual(row["kind"], "compaction")
+        for key, expected in {"requests": 2, "network_send_count": 3, "network_retries": 1,
+                              "usage_reported": 1, "usage_unreported": 2, "failed_requests": 1,
+                              "cache_unreported": 0, "input_tokens": 30, "output_tokens": 4}.items():
+            self.assertEqual(row[key], expected, key)
+            self.assertEqual(api["by_provider"][0][key], expected, key)
+        with self.storage._connect() as db:
+            rows = db.execute("SELECT * FROM usage_records WHERE kind='compaction'").fetchall()
+        record, = rows
+        self.assertNotIn("private-", json.dumps(dict(record)))
+        self.assertEqual(json.loads(record["detail"])["source_run_id"], run_id)
+        self.assertEqual(self.storage.list_run_events(run_id), [], "独立整理不得发聊天 usage 事件")
+
+    def test_subagent_no_usage_or_failed_send_counts_once_without_parent_charge(self) -> None:
+        from naiba.core.usage_stats import UsageMeter
+
+        meter = UsageMeter()
+        run_id = self._make_run(kind="subagent", snapshot={"model_key": "online:child"})
+        self.assertIsNone(meter.add({}, {}, failed=True))
+        first = meter.add({}, {"network_send_count": 2}, failed=True)
+        self.storage.append_run_event(run_id, {"type": "usage_observation", "billing": first})
+        self.app.record_run_usage(run_id)
+        self.assertEqual(self.storage.usage_stats(0)["totals"]["usage_reported"], 0)
+        billed = meter.add({"input_tokens": 12, "output_tokens": 3}, {}, failed=True)
+        self.storage.append_run_event(run_id, {"type": "usage_observation", "billing": billed})
+        for _ in range(2):
+            self.app.record_run_usage(run_id)
+        child, = self.storage.usage_stats(0)["by_kind"]
+        self.assertEqual((child["kind"], child["requests"], child["network_send_count"], child["network_unobserved"]),
+                         ("subagent", 2, 2, 1))
+        self.assertEqual((child["total_tokens"], child["usage_reported"], child["cache_unreported"]), (15, 1, 1))
+
     def test_dimensions_from_snapshot_and_task_row(self) -> None:
         run_id = self._make_run(snapshot={"model_key": "online:x", "model_name": "mm"})
         self.storage.append_run_event(run_id, {"type": "usage", "usage": _summary(
@@ -140,6 +224,25 @@ class RecordTests(UsageStatsBase):
         self.assertEqual(stats["totals"]["turns"], 1)
         self.assertEqual(stats["totals"]["requests"], 2)
         self.assertEqual(stats["totals"]["input_tokens"], 50)
+
+    def test_restart_recovers_only_usage_for_silent_chat_and_subagent(self) -> None:
+        from naiba.run.chat import ConversationRunMixin
+
+        child = self.storage.create_conversation(title="子任务")
+        for kind, conv in (("chat", self.conversation), ("subagent", child)):
+            job = self.storage.create_run(conv["id"], "probe", {"id": "a", "name": "Agent"},
+                                          {"model_key": "online:x"}, kind=kind)
+            self.storage.append_run_event(job["id"], {"type": "usage", "usage": _summary(
+                {"input_tokens": 18, "output_tokens": 2})})
+        self.app.storage = ChatStorage(Path(self.tmp.name) / "chat.db")
+        mixin = ConversationRunMixin()
+        mixin.app = self.app
+        for _ in range(2):
+            self.assertEqual(mixin.recover_interrupted_runs(), 0)
+        stats = self.app.storage.usage_stats(0)
+        self.assertEqual({r["kind"] for r in stats["by_kind"]}, {"chat", "subagent"})
+        self.assertEqual(stats["totals"]["input_tokens"], 36)
+        self.assertEqual(self.app.storage.message_count(self.conversation["id"]), 0)
 
     def test_interrupted_recovery_rerecord_is_idempotent(self) -> None:
         """中断恢复补记走同一函数：事件还在 run_events 里，幂等。"""

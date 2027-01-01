@@ -216,11 +216,12 @@ class LongRunCompactionPressureTests(unittest.TestCase):
         self.assertEqual((workspace / LEDGER).read_bytes(), b"started\n", "premature completion or repeated write")
         self.assertFalse(any(row["metadata"].get("compaction") for row in rows), "first-turn tools are not past history")
         self.assertTrue(all(sum(m.get("content") == prompt for m in body["messages"]) == 1 for body in fake.chat))
+        stats = app.storage.usage_stats(0)
         return {"fake": fake, "events": events, "assistant": assistant, "rows": rows, "trace": trace,
                 "status": app.runs.get(run_id)["status"], "summaries": summaries, "checks": view_checks,
                 "checkpoint": app.storage.get_context_checkpoint(run_id), "groups": len(executions),
                 "ledger_sha256": hashlib.sha256((workspace / LEDGER).read_bytes()).hexdigest(),
-                "usage_totals": app.storage.usage_stats(0)["totals"]}
+                "usage_totals": stats["totals"], "usage_by_kind": {r["kind"]: r for r in stats["by_kind"]}}
 
     def assert_pressure(self, observed):
         fake = observed["fake"]
@@ -289,8 +290,27 @@ class LongRunCompactionPressureTests(unittest.TestCase):
         usage = observed["assistant"]["metadata"]["usage"]
         self.assertEqual((usage["requests"], usage["input_tokens"], usage["context_tokens"]),
                          (len(fake.chat), 90, 103))
-        self.assertEqual(observed["usage_totals"]["requests"], len(fake.chat))
-        self.assertEqual(observed["usage_totals"]["input_tokens"], 90 * len(fake.chat))
+        totals = observed["usage_totals"]
+        by_kind = observed["usage_by_kind"]
+        self.assertEqual(set(by_kind), {"chat", "compaction"})
+        chat, hidden = by_kind["chat"], by_kind["compaction"]
+        self.assertEqual(chat["requests"], len(fake.chat))
+        self.assertEqual(chat["network_send_count"], len(fake.chat))
+        self.assertEqual(hidden["requests"], attempts)
+        self.assertEqual(hidden["network_send_count"], len(fake.hidden))
+        self.assertEqual(hidden["network_retries"], len(fake.hidden) - attempts)
+        self.assertEqual(hidden["failed_requests"], sum(s != "accepted" for s in fake.summary_replies))
+        reported = sum(s not in ("tool-and-text", "shape") for s in fake.summary_replies)
+        self.assertEqual(hidden["usage_reported"], reported)
+        self.assertEqual(hidden["usage_unreported"], len(fake.hidden) - reported)
+        self.assertEqual(totals["turns"], 1)
+        self.assertEqual(totals["requests"], len(fake.chat) + attempts)
+        self.assertEqual(totals["network_send_count"], len(fake.requests))
+        for key, formal, summary in (("input_tokens", 90, 27001), ("output_tokens", 13, 401),
+                                     ("total_tokens", 103, 27402)):
+            self.assertEqual(chat[key], formal * len(fake.chat))
+            self.assertEqual(hidden[key], summary * reported)
+            self.assertEqual(totals[key], formal * len(fake.chat) + summary * reported)
         return results
 
     def report(self, scenario, observed):
@@ -359,6 +379,12 @@ class LongRunCompactionPressureTests(unittest.TestCase):
                     self.assertTrue(observed["assistant"]["metadata"]["partial"])
                     error, = [e for e in observed["events"] if e["type"] == "error"]
                     self.assertIn("synthetic permanent failure", error["message"])
+                    charged = observed["usage_by_kind"]["chat"]
+                    self.assertEqual((charged["requests"], charged["network_send_count"], charged["usage_unreported"],
+                                      charged["failed_requests"], charged["input_tokens"]), (5, 5, 1, 1, 4 * 90))
+                    self.assertEqual(observed["assistant"]["metadata"]["usage"]["context_tokens"], 103)
+                    self.assertEqual(len([e for e in observed["events"] if e["type"] == "usage"]), 4)
+                    self.assertEqual(len([e for e in observed["events"] if e["type"] == "usage_observation"]), 1)
                 self.report(f"B2-{scenario}", observed)
 
     def test_b3_tool_and_length_failures_recover_without_polluting_chat(self):

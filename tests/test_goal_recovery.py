@@ -149,13 +149,14 @@ class GoalRecoveryTests(unittest.TestCase):
         }
         for name, result in outcomes.items():
             with self.subTest(outcome=name):
-                cycle = goal_runtime.GoalCycle(self.app.goals, {"checkpoint": {}, "conversation_id": self.cid},
+                cycle = goal_runtime.GoalCycle(self.app.goals, {"checkpoint": {}, "conversation_id": self.cid, "run_id": "goal-cycle"},
                     {"model_key": "online:goal-fixture", "model_name": "goal-fixture"})
                 events = []
                 cycle.event = events.append
                 cycle.save = Mock()
 
                 def summarize(*args, **kwargs):
+                    self.assertEqual((kwargs["conversation_id"], kwargs["run_id"]), (self.cid, "goal-cycle"))
                     kwargs["on_started"]()
                     kwargs["on_started"]()
                     self.assertEqual([event["action"] for event in events], ["started"],

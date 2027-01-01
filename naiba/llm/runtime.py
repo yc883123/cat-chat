@@ -18,12 +18,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from naiba import net as net_io
-from naiba.core.contracts import MODEL_SESSION_SCOPE_OPTION
+from naiba.core.contracts import (
+    MODEL_SESSION_SCOPE_OPTION, NATIVE_COMPACTION_ITEM, NATIVE_COMPACTION_OPTION,
+    NETWORK_SEND_COUNT_KEY, OBSERVE_NETWORK_SENDS_OPTION, RETRY_USAGE_KEY, USAGE_CURRENT_REPORT,
+)
 from naiba.llm import thinking as thinking_module
-from naiba.llm.protocols import ProtocolMixins
+from naiba.llm.protocols import ProtocolMixins, native_compaction_scope
 from naiba.llm.stream import (
     ContextOverflowError,
     EmptyModelStreamError,
+    NativeCompactionError,
     StreamMixins,
     StreamTotalTimeout,
     _STREAM_SOURCE_LABELS,
@@ -31,10 +35,11 @@ from naiba.llm.stream import (
     is_context_overflow,
 )
 from naiba.core.diagnostics import (
+    _cache_debug_enabled,
     _debug_complete_marker,
-    _debug_payload_dump,
     _debug_wire_digest,
-    _sanitize_payload,
+    capture_provider_usage,
+    failed_payload_fingerprint,
 )
 
 logger = logging.getLogger("naiba.model_runtime")
@@ -115,8 +120,6 @@ _FINISH_REASON = threading.local()
 # Opt-in server-side controls, never serialized into a provider payload.
 # Counts are NetIO dispatches (including transport failures), not upstream
 # receipts, billing requests, or strategy attempts. Absence means unobserved.
-NETWORK_SEND_COUNT_KEY = "network_send_count"
-OBSERVE_NETWORK_SENDS_OPTION = "observe_network_sends"
 BEFORE_REQUEST_SEND_OPTION = "before_request_send"
 
 
@@ -642,23 +645,17 @@ def _dump_failed_payload(
     payload: Any,
     reason: str,
 ) -> None:
-    """把失败请求体落盘（超长字符串截断），供复现定位。
-
-    payload 只含请求正文——API Key 在请求头里，不会落盘；超长字段（base64 图片、
-    超大工具结果）由 ``_sanitize_payload`` 压成 ``<str:N>…`` 占位，文件总量再设硬上限。
-    落盘失败只记日志，绝不影响主流程。
-    """
+    """失败取证只存请求指纹和计数；URL、错误回显和任意长度的正文都不落盘。"""
     try:
         dump_dir = os.environ.get("NAIBA_ERROR_DUMP_DIR") or os.getcwd()
         dump_path = Path(dump_dir) / ERROR_DUMP_FILENAME
         text = json.dumps(
             {
                 "ts": datetime.now().isoformat(timespec="seconds"),
-                "endpoint": endpoint,
                 "status": status_code,
                 "reason": reason,
-                "detail": detail,
-                "payload": _sanitize_payload(payload, limit=ERROR_DUMP_STRING_LIMIT),
+                "detail_chars": min(len(detail), ERROR_DUMP_STRING_LIMIT),
+                "payload": failed_payload_fingerprint(payload),
             },
             ensure_ascii=False,
             indent=1,
@@ -666,12 +663,10 @@ def _dump_failed_payload(
         if len(text.encode("utf-8")) > ERROR_DUMP_MAX_BYTES:
             text = text[:ERROR_DUMP_MAX_BYTES] + "\n…<落盘内容超过上限，已截断>"
         dump_path.write_text(text, encoding="utf-8")
-    except OSError:
-        logger.error(
-            "失败请求体落盘失败：endpoint=%s status=%s", endpoint, status_code, exc_info=True,
-        )
+    except (OSError, TypeError, ValueError):
+        logger.error("失败请求指纹未能写入（HTTP %s）", status_code)
         return
-    logger.error("失败请求体已落盘：%s（HTTP %s，%s）", dump_path, status_code, reason)
+    logger.error("失败请求指纹已保存（HTTP %s，%s）", status_code, reason)
 
 # 所有出站 HTTP/HTTPS 统一走 net_io 入口：外部请求按「运行设置 → 代理」策略路由
 # （关闭代理=强制直连；开启=使用手动代理地址；未填地址时按设置回退系统代理），
@@ -789,16 +784,24 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         options: dict[str, Any],
         status: StatusCallback | None = None,
     ) -> str:
-        # Clear only the new side channel before validation or waiting for the
-        # local lock can fail. Keep existing diagnostics/usage behavior intact.
+        # 观察必须早于参数检查/等待本地锁：新请求失败时不借用上一笔用量。
+        observe_usage = options.get(OBSERVE_NETWORK_SENDS_OPTION) is True or options.get(BEFORE_REQUEST_SEND_OPTION) is not None
+        if observe_usage:
+            self.last_usage = {}
         previous_diagnostics = self.last_diagnostics
-        if NETWORK_SEND_COUNT_KEY in previous_diagnostics:
-            del previous_diagnostics[NETWORK_SEND_COUNT_KEY]
+        if NETWORK_SEND_COUNT_KEY in previous_diagnostics or RETRY_USAGE_KEY in previous_diagnostics:
+            previous_diagnostics.pop(NETWORK_SEND_COUNT_KEY, None)
+            previous_diagnostics.pop(RETRY_USAGE_KEY, None)
             self.last_diagnostics = previous_diagnostics
         # 按 profile.kind 路由，禁止在线/本地跨模式 fallback。
         kind = str(profile.get("kind") or "").strip().lower()
         request_format = str(profile.get("request_format") or "openai_chat").strip().lower()
-        _debug_complete_marker(kind, request_format, messages, status)
+        if NATIVE_COMPACTION_OPTION in options:
+            # 即便校验或连接失败，整理尝试也不能计入上一轮用量或携带上一轮思考。
+            self.last_usage = {}
+            self.last_finish_reason = self.last_reasoning = self.last_reasoning_id = ""
+        elif not any(NATIVE_COMPACTION_ITEM in item for item in messages):
+            _debug_complete_marker(kind, request_format, messages, status)
         if not kind:
             # 旧 profile 未携带 kind 时按请求格式推断，保持兼容。
             kind = "local" if request_format in LOCAL_REQUEST_FORMATS else "online"
@@ -852,14 +855,22 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
             self._set_local_holder(holder_label)
         total_started = time.perf_counter()
         try:
-            content, reasoning, reasoning_id, usage = self._complete_online(
-                profile, messages, options, effective_status, diagnostics
-            )
+            with capture_provider_usage(diagnostics if observe_usage else None):
+                content, reasoning, reasoning_id, usage = self._complete_online(
+                    profile, messages, options, effective_status, diagnostics
+                )
+        except NativeCompactionError as exc:
+            self.last_usage = exc.usage
+            self.last_finish_reason = exc.finish_reason
+            raise
         finally:
             lock.release()
             if is_local:
                 self._clear_local_holder(holder_label)
             diagnostics["total_ms"] = round((time.perf_counter() - total_started) * 1000, 1)
+            report = diagnostics.pop(USAGE_CURRENT_REPORT, None)
+            if report:
+                self.last_usage = report  # 空正文等后续校验失败仍可能有计费回执。
             self.last_diagnostics = diagnostics
         # DeepSeek thinking mode REQUIRES assistant reasoning_content to be passed
         # back on every tool-call message ("The reasoning_content in the thinking
@@ -1323,12 +1334,19 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         status: StatusCallback | None = None,
         diagnostics: dict[str, Any] | None = None,
     ) -> tuple[str, str, str, dict[str, int]]:
+        compaction_scope = native_compaction_scope(profile)
+        compaction_result = options.get(NATIVE_COMPACTION_OPTION)
+        if NATIVE_COMPACTION_OPTION in options:
+            if not compaction_scope or options.get("stream") is not True:
+                raise ValueError("原生压缩仅适用于已显式启用该能力的流式 Responses 模型")
+            if not isinstance(compaction_result, dict) or compaction_result:
+                raise ValueError("原生压缩结果容器必须是空字典")
         # Internal opt-in evidence channel; never added to a provider payload.
         # A done event is authoritative even when content == "". Consumers must
         # not substitute cleaned content or reasoning when it is empty.
         raw_content = (
             _RawContentCapture(options["raw_content_sink"])
-            if "raw_content_sink" in options else None
+            if compaction_result is None and "raw_content_sink" in options else None
         )
         base_url = str(profile.get("base_url") or "").rstrip("/")
         model = str(profile.get("model") or "").strip()
@@ -1423,13 +1441,12 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 ModelRuntime._content_text(item.get("content"))
                 for item in messages if item.get("role") == "system"
             )
-            payload = {
-                "model": model,
-                "input": ModelRuntime._responses_input([
-                    item for item in messages if item.get("role") != "system"
-                ]),
-                "stream": stream_enabled,
-            }
+            inputs = ModelRuntime._responses_input(
+                [item for item in messages if item.get("role") != "system"], compaction_scope=compaction_scope,
+            )
+            if compaction_result is not None:
+                inputs.append({"type": "compaction_trigger"})
+            payload = {"model": model, "input": inputs, "stream": stream_enabled}
             if temperature is not None:
                 payload["temperature"] = temperature
             if max_tokens is not None:
@@ -1600,14 +1617,13 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
         else:
             raise ValueError(f"不支持的在线请求格式：{request_format}")
 
-        _wire_msgs = payload.get("messages")
-        if not isinstance(_wire_msgs, list):
-            _wire_msgs = payload.get("input")
-        if isinstance(_wire_msgs, list):
-            _debug_wire_digest(_wire_msgs, status)
-        else:
-            _debug_wire_digest(messages, status)  # 兜底：任何格式都打原始 messages
-        _debug_payload_dump(payload, status)
+        # 常规截断脱敏仍会露出密文前缀，压缩及其回放都不进入调试包或失败取证。
+        private_wire = compaction_result is not None or (
+            request_format == "codex_responses" and any(item.get("type") == "compaction" for item in payload["input"])
+        )
+        debug_wire = not private_wire and _cache_debug_enabled()
+        previous_wire = None
+        send_index = 0
 
         request = urllib.request.Request(
             endpoint,
@@ -1788,19 +1804,35 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     raise RequestSendRejected("已阻止发送模型请求")
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("任务已取消")
-            if diagnostics is not None:
+            nonlocal send_index
+            send_index += 1
+            if diagnostics is not None and observe_sends:
+                report = diagnostics.pop(USAGE_CURRENT_REPORT, None)
+                if report:
+                    diagnostics.setdefault(RETRY_USAGE_KEY, []).append(report)
                 diagnostics[NETWORK_SEND_COUNT_KEY] = diagnostics.get(NETWORK_SEND_COUNT_KEY, 0) + 1
 
         def open_request(target: urllib.request.Request):
+            nonlocal previous_wire
             from naiba.llm.work_effort import record_request_effort
             if cockpit_session:
                 # Apply to rebuilt retries too, without forwarding the header on redirects.
                 target.add_unredirected_header("session-id", cockpit_session)
-            record_request_effort(payload, current_effort)
-            if observe_sends:
-                return ModelRuntime._urlopen_cancelable(
-                    target, request_timeout, cancel_event, on_send=observe_send,
-                )
+            effort_fields = {k: v for k, v in payload.items() if k != "input"} if private_wire else payload
+            record_request_effort(effort_fields, current_effort)
+            if observe_sends or debug_wire:
+                before = send_index
+                try:
+                    return ModelRuntime._urlopen_cancelable(
+                        target, request_timeout, cancel_event, on_send=observe_send,
+                    )
+                finally:
+                    # on_send 可能在网络线程。回到调用线程再交给事件 sink，失败发包也有指纹。
+                    if debug_wire and send_index > before:
+                        previous_wire = _debug_wire_digest(
+                            target.data, status, send=send_index, previous=previous_wire,
+                            scope=options.get(MODEL_SESSION_SCOPE_OPTION),
+                        )
             return ModelRuntime._urlopen_cancelable(target, request_timeout, cancel_event)
 
         for attempt in range(attempts):
@@ -1903,7 +1935,12 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                             reasoning_break_chars,
                             stream_progress,
                             raw_content,
+                            native_compaction=compaction_result is not None,
+                            private_wire=private_wire,
                         )
+                        if compaction_result is not None:
+                            # 退出响应上下文后再提交；整理没有正文，也不走工具/空流补偿。
+                            break
                         content = ModelRuntime._clean_content(streamed["content"])
                         reasoning = streamed["reasoning"]
                         if not content and not (raw_content is not None and raw_content.parts):
@@ -1959,6 +1996,8 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                         if chunks:
                             result = chunks
                         else:
+                            if private_wire:
+                                raise RuntimeError("Responses 压缩回放未返回有效 JSON") from None
                             preview = raw_response.strip()[:500] or "空响应"
                             raise RuntimeError(
                                 f"在线模型返回的不是 JSON（{content_type or '未知类型'}）：{preview}"
@@ -1979,8 +2018,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     # 注意：在 except 处理块里抛出的异常**不会被同一个 try 的其它 except
                     # 子句接住**，所以这里必须自己拼好用户文案（不能指望下面的统一出口）。
                     # detail 带上完整响应体，供解析后端自报的 n_ctx。
+                    overflow = (ContextOverflowError("上下文窗口不足", window=_window_from_error_detail(raw_body))
+                                if private_wire else ContextOverflowError(detail, detail=raw_body))
                     raise _context_overflow_error(
-                        ContextOverflowError(detail, detail=raw_body),
+                        overflow,
                         profile,
                         is_local=is_local,
                         provider=overflow_source,
@@ -2180,10 +2221,10 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 server_error = 500 <= exc.code < 600
                 # 失败取证：思考回传类 400/422 与全部 5xx 都把请求体落盘（截断后），
                 # 便于复现定位（payload 不含 API Key；仅含对话内容，写本机文件）。
-                if server_error or (
+                if not private_wire and (server_error or (
                     exc.code in {400, 422}
                     and ("reasoning" in str(detail).lower() or "must be passed" in str(detail).lower())
-                ):
+                )):
                     _dump_failed_payload(
                         endpoint,
                         exc.code,
@@ -2223,6 +2264,8 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                     else:
                         time.sleep(delay)
                     continue
+                if private_wire:
+                    raise RuntimeError(f"{target_detail}返回 HTTP {exc.code}（已隐藏压缩请求详情）") from None
                 raise RuntimeError(f"{target_detail}返回 HTTP {exc.code}: {detail}") from exc
             except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
                 reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
@@ -2415,6 +2458,17 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                         1,
                     )
 
+        else:
+            if compaction_result is not None:
+                raise RuntimeError("原生压缩请求未成功完成")
+
+        if compaction_result is not None:
+            compaction_result["item"] = streamed["item"]
+            _record_finish_reason("completed")
+            return "", "", "", streamed["usage"]
+
+        if response_format == "codex_responses":
+            result = ModelRuntime._ordinary_responses_output(result)
         usage = ModelRuntime._online_usage(response_format, result)
         if raw_content is not None:
             raw_content.feed(ModelRuntime._raw_online_content(response_format, result))
@@ -2427,6 +2481,8 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 if raw_content is not None:
                     raw_content.finish()
                 return "接口已返回有效响应", reasoning, "", usage
+            if private_wire:
+                raise RuntimeError("Responses 压缩回放没有有效的回复") from None
             raise
         reasoning_id = ModelRuntime._responses_reasoning_id(response_format, result)
         _record_finish_reason(ModelRuntime._online_finish_reason(response_format, result))

@@ -614,6 +614,50 @@ class ConversationVisionAndTraceMigrationTests(unittest.TestCase):
             self.assertEqual(storage.get_conversation(cid)["chat_supports_images"], 1)
 
 
+class ConversationModeMigrationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "chat.db"
+        self.storage = ChatStorage(self.path)
+
+    def test_fresh_defaults_and_v50_replay_keep_smart_settings_and_usage(self):
+        with self.storage._connect() as db:
+            for table, column, default in (("conversations", "chat_mode", "'pro'"),
+                                           ("conversations", "smart_mcp_tools", "'[]'"),
+                                           ("usage_records", "detail", "'{}'")):
+                columns = {row[1]: tuple(row[2:5]) for row in db.execute(f"PRAGMA table_info({table})")}
+                self.assertEqual(columns[column], ("TEXT", 1, default))
+            db.execute("INSERT INTO usage_records(run_id, created_at, detail) VALUES ('new', 1, ?)",
+                       ('{"network_send_count":2}',))
+        smart = self.storage.create_conversation(chat_mode="smart", enabled_tool_ids=["read_file"],
+                                                 smart_mcp_tools=["mcp__demo__read"])
+        self.storage.set_user_version(49)
+        self.storage.apply_pending_migrations()
+        self.assertEqual(self.storage.get_conversation(smart["id"], include_messages=False), smart)
+        with self.storage._connect() as db:
+            self.assertEqual(db.execute("SELECT detail FROM usage_records").fetchone()[0], '{"network_send_count":2}')
+
+    def test_upgrade_v49_preserves_legacy_agent_tools_history_and_usage(self):
+        old = self.storage.create_conversation(agent_id="master", permission_mode="confirm")
+        self.storage.set_enabled_tool_ids(old["id"], ["read_file", "mcp__demo__read", "reset_context"])
+        self.storage.add_message(old["id"], "user", "保留历史")
+        before = self.storage.get_conversation(old["id"])
+        with self.storage._connect() as db:
+            db.execute("ALTER TABLE conversations DROP COLUMN chat_mode")
+            db.execute("ALTER TABLE conversations DROP COLUMN smart_mcp_tools")
+            db.execute("ALTER TABLE usage_records DROP COLUMN detail")
+            db.execute("INSERT INTO usage_records(run_id, input_tokens, created_at) VALUES ('old', 17, 1)")
+            db.execute("PRAGMA user_version=49")
+        migrated = ChatStorage(self.path)
+        self.assertEqual(migrated.get_user_version(), CURRENT_SCHEMA_VERSION)
+        self.assertEqual(migrated.get_conversation(old["id"]), before)
+        self.assertEqual(migrated.list_conversations()[0]["chat_mode"], "pro")
+        self.assertEqual(migrated.list_conversations()[0]["smart_mcp_tools"], [])
+        with migrated._connect() as db:
+            self.assertEqual(tuple(db.execute("SELECT input_tokens, detail FROM usage_records").fetchone()), (17, "{}"))
+
+
 class GoalMigrationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

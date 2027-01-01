@@ -10,6 +10,7 @@
 // ============================================================
 
 import { $, api, state, toast } from "./01-core.js";
+import { markChatModeFirstVisit } from "./08a-chat-mode.js";
 import { fillProviderPresetGuide, loadProviderPresets, markProviderPresetCards, openModelPickerDialog, providerPresetById, providerPresets, providerPresetMoreText, providerTestSummary, renderProviderPresetGrid, syncModelSelectTrigger, syncSavedProvider } from "./09-settings.js";
 
 // 跳过状态记 localStorage：冻结版 WebView2 已是持久 profile（launcher.py 里 private_mode=False），
@@ -311,7 +312,10 @@ export function dismissOnboarding() {
 
 // 启动时调用：没有可用供应商且没跳过过，才弹向导。
 export async function maybeShowOnboarding() {
-  if (onboardingDismissed() || hasUsableProvider()) return;
+  const configured = hasUsableProvider();
+  const dismissed = onboardingDismissed();
+  markChatModeFirstVisit(configured || (dismissed && state.conversations.length > 0));
+  if (dismissed || configured) return;
   await loadProviderPresets();
   if (!providerPresets().length) return; // 名单拿不到（离线/旧服务）就不弹空窗，走设置手填
   const dialog = $('#onboardingDialog');

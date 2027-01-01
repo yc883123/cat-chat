@@ -1272,17 +1272,26 @@ function formatSpeedPadded(rate) {
   return String(Math.round(rate)).padStart(4, ' ');
 }
 
+function usageCacheKnown(usage) {
+  // 旧消息没有 cache_reported 标志；已明确返回的 0 仍然是实测值。
+  return usage.cache_reported !== false && usage.cached_tokens != null && Number(usage.input_tokens) > 0;
+}
+
 function usageRequestLine(item) {
   const input = Math.max(0, Number(item.input_tokens || 0));
   const output = Math.max(0, Number(item.output_tokens || 0));
   const cached = Math.max(0, Number(item.cached_tokens || 0));
   const total = Math.max(0, Number(item.total_tokens || 0)) || input + output;
-  const rate = input ? (cached / input * 100).toFixed(1) : '0.0';
+  const cacheText = usageCacheKnown(item)
+    ? `<span class="n-rate">${(cached / input * 100).toFixed(1)}%</span>（命中 <span class="n-tok">${cached}</span> / 重算 <span class="n-tok">${Math.max(0, input - cached)}</span>）`
+    : '未上报';
+  const sends = Number(item.network_send_count);
+  const retryText = sends > 1 ? ` · 发送 ${sends} 次（含重试 ${sends - 1} 次）` : '';
   const ms = Number(item.request_ms || 0);
   const speed = requestTokenSpeed(item);
   // 数值列对齐：token %6d / 时长 %3.1f / 命中率 %2.1f / 速率 %4d（CSS 定宽右对齐，无需千分位）。
   const speedHtml = speed === null ? '' : ` · 速率 <span class="n-speed">${formatSpeedPadded(speed)}</span> token/s`;
-  return `<div class="usage-request-line">第 ${Number(item.index || 0)} 次请求：输入 <span class="n-tok">${input}</span> · 输出 <span class="n-tok">${output}</span> · 总 <span class="n-tok">${total}</span> · 命中率 <span class="n-rate">${rate}%</span>（命中 <span class="n-tok">${cached}</span> / 重算 <span class="n-tok">${Math.max(0, input - cached)}</span>）${speedHtml}${ms > 0 ? ` · 耗时 <span class="n-sec">${(ms / 1000).toFixed(1)}</span>s` : ''}</div>`;
+  return `<div class="usage-request-line">第 ${Number(item.index || 0)} 次请求：输入 <span class="n-tok">${input}</span> · 输出 <span class="n-tok">${output}</span> · 总 <span class="n-tok">${total}</span> · 命中率 ${cacheText}${retryText}${speedHtml}${ms > 0 ? ` · 耗时 <span class="n-sec">${(ms / 1000).toFixed(1)}</span>s` : ''}</div>`;
 }
 
 export function usageMarkup(usage, createdAt = null) {
@@ -1298,9 +1307,11 @@ export function usageMarkup(usage, createdAt = null) {
   if (!input && !output && !visualMs && !visionCacheHit) {
     return '<div class="usage-line">Token / 缓存命中率：供应商未返回</div>';
   }
-  const rate = input ? Number(usage.cache_hit_rate ?? (cached / input * 100)).toFixed(1) : '0.0';
   const requests = Math.max(1, Number(usage.requests || 1));
   const miss = Math.max(0, Number(usage.uncached_tokens ?? (input - cached)));
+  const cacheText = usageCacheKnown(usage)
+    ? `${Number(usage.cache_hit_rate ?? (cached / input * 100)).toFixed(1)}%（命中 ${cached} / 重算 ${miss}）`
+    : '未上报';
   const details = Array.isArray(usage.requests_detail) ? usage.requests_detail : [];
   const detailsHtml = details.length
     ? `<button class="usage-toggle-btn" type="button" data-usage-toggle aria-expanded="false" aria-label="查看逐次请求明细">请求明细 <span class="usage-toggle-arrow">▸</span></button><div class="usage-requests" hidden>${details.map((item) => usageRequestLine(item)).join('')}</div>`
@@ -1312,7 +1323,7 @@ export function usageMarkup(usage, createdAt = null) {
     : '';
   // 顶部总结行保持自然文本（不定宽对齐——定宽会让单行数字稀疏）；请求明细表内保留列格式化。
   const tokenLine = (input || output)
-    ? `<div class="usage-line" title="本轮 ${requests} 次模型请求">本轮 ${total} tokens · 输入 ${input} · 输出 ${output} · 缓存命中率 ${rate}%（命中 ${cached} / 重算 ${miss}）${costText}${detailsHtml}</div>`
+    ? `<div class="usage-line" title="本轮 ${requests} 次模型请求">本轮 ${total} tokens · 输入 ${input} · 输出 ${output} · 缓存命中率 ${cacheText}${costText}${detailsHtml}</div>`
     : '';
   const durationMs = Number(performance.total_ms || 0);
   const elapsedMs = Number(usage.elapsed_ms || 0);
@@ -1479,6 +1490,8 @@ export function renderContextUsage() {
 // 上下文提醒阈值（%）：0 = 关闭。取自「设置 → 运行设置」，随每次 usage 刷新重新读取，
 // 因此改完设置无需重启即可生效。
 export function contextWarningPercent() {
+  // 智能主对话由服务端在请求前按预算整理。专业旧会话不随界面偏好更改提醒策略。
+  if (state.smartConversation && !goalIsActive() && !goalDraftEnabled()) return 0;
   const raw = Number(state.bootstrap?.settings?.context_warning_percent ?? 80);
   return Number.isFinite(raw) ? raw : 80;
 }
@@ -1522,7 +1535,7 @@ export function noteContextCompaction(event, row, runId) {
   const notice = contextNotice(event.run_id || runId || state.chatRunId, row);
   const action = event.action;
   if (action === 'hint' || action === 'skipped') {
-    if (notice.action || notice.warned || state.contextAtCeiling) return;
+    if (state.smartConversation || notice.action || notice.warned || state.contextAtCeiling) return;
     notice.action = action;
     if (action === 'skipped') {
       const used = event.limit > 0 ? 100 * event.used / event.limit : 0;
@@ -1636,10 +1649,12 @@ export function resetContextWarningResume() {
 export function updateContextComposerLock(busy = false) {
   const editing = Boolean(state.editingMessageId);
   const editPending = state.messageEditPendingIds?.has(String(state.conversationId || ''));
-  const atCeiling = Boolean(state.contextAtCeiling) && !editing && !editPending;
+  const full = Boolean(state.contextAtCeiling) && !editing && !editPending;
   const goalLocked = goalBlocksChat();          // 目标活跃/状态未知：历史变更入口仍全部隐藏
   const goalDraft = goalDraftEnabled();
   const goalActive = goalIsActive();
+  // 真实满量仍显示恢复入口。智能主对话必须能把下一次发送交给服务端尝试恢复。
+  const atCeiling = full && (!state.smartConversation || goalActive || goalDraft);
   const goalTarget = goalInputGoal();
   const goalAccepts = Boolean(goalTarget) && !goalInputLocked();
   const canCompact = Boolean(state.conversationId) && !busy && !state.chatBusy
@@ -1647,7 +1662,12 @@ export function updateContextComposerLock(busy = false) {
   const localOpen = $('#localCompactOpen');
   if (localOpen) localOpen.disabled = !canCompact;
   const recovery = $('#contextRecovery');
-  if (recovery) recovery.hidden = !atCeiling || !canCompact;
+  if (recovery) {
+    recovery.hidden = !full || !canCompact;
+    if (!recovery.hidden) recovery.querySelector('[role="status"]').textContent = atCeiling
+      ? '上下文已满，精简后可继续对话'
+      : '上下文已满。继续发送时会尝试自动整理，也可先手动精简。';
+  }
   $('#messages')?.classList.toggle('conversation-goal-locked', goalLocked);
   const input = $('#messageInput');
   // 输入区始终可编辑：目标等待/暂停/阻塞时也要能先把草稿写好；提交归属由发送入口校验。
@@ -1726,7 +1746,7 @@ export function updateSendButtonState() {
   } else if (state.messageEditPendingIds?.has(String(state.conversationId || ''))) {
     disabled = true;
     title = '正在应用编辑';
-  } else if (state.contextAtCeiling && !state.editingMessageId) {
+  } else if (state.contextAtCeiling && !state.editingMessageId && (!state.smartConversation || goalActive || goalDraft)) {
     disabled = true;
     title = '上下文已满，可本地精简或开始新会话';
   } else {

@@ -12,6 +12,9 @@ import re
 import urllib.parse
 from typing import Any
 
+from naiba.core.contracts import (
+    NATIVE_COMPACTION_FIELD, NATIVE_COMPACTION_GENERATOR, NATIVE_COMPACTION_ITEM, NativeCompactionItem,
+)
 from naiba.llm import thinking as thinking_module
 
 logger = logging.getLogger("naiba.model_runtime")
@@ -19,6 +22,55 @@ logger = logging.getLogger("naiba.model_runtime")
 # 空 CoT 的工具调用轮必须回传**非空** reasoning_text（DeepSeek Responses + tools + 思考模式，
 # 2026-09-10 实测：空串/不回传都 400，占位文本通过）。常量串保证跨轮字节稳定、利于前缀缓存。
 NO_REASONING_PLACEHOLDER = "(no reasoning content)"
+
+
+def native_compaction_scope(profile: dict[str, Any]) -> str:
+    """绑定实际 Responses 端点、供应商、模型和账号，历史只保存摘要值。"""
+    if (profile.get(NATIVE_COMPACTION_FIELD) is not True
+            or profile.get("request_format") != "codex_responses"
+            or str(profile.get("kind") or "online").strip().lower() != "online"):
+        return ""
+    base_url = str(profile.get("base_url") or "").rstrip("/")
+    model = str(profile.get("model") or "").strip()
+    if not base_url or not model:
+        return ""
+    provider = profile.get("id") or profile.get("provider_id") or profile.get("model_key") or profile.get("name")
+    endpoint = ProtocolMixins._with_endpoint(base_url, "/v1/responses")
+    identity = [NATIVE_COMPACTION_GENERATOR, provider, endpoint, model, str(profile.get("api_key") or "").strip()]
+    return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def native_compaction_item(value: Any) -> NativeCompactionItem | None:
+    """只读取已完成的压缩项。密文保持原字节，不透传服务端附加字段。"""
+    if (not isinstance(value, dict) or value.get("type") != "compaction"
+            or value.get("status", "completed") != "completed" or value.get("error") or value.get("incomplete_details")):
+        return None
+    encrypted = value.get("encrypted_content")
+    if not isinstance(encrypted, str) or not encrypted.strip():
+        return None
+    item: NativeCompactionItem = {"type": "compaction", "encrypted_content": encrypted}
+    item_id = value.get("id")
+    if item_id is not None:
+        if not isinstance(item_id, str) or not item_id.strip():
+            return None
+        item["id"] = item_id
+    return item
+
+
+def _native_compaction_replay(message: dict[str, Any], scope: str) -> NativeCompactionItem | None:
+    # 仅认宿主的历史信封。用户的 type、内容块或其他附加字段不能变成控制项。
+    if (message.keys() != {"role", "content", NATIVE_COMPACTION_ITEM}
+            or message["role"] != "user" or not isinstance(message["content"], str)):
+        return None
+    replay = message[NATIVE_COMPACTION_ITEM]
+    if (not isinstance(replay, dict) or replay.get("scope") != scope
+            or replay.keys() not in ({"item", "scope"}, {"item", "scope", "tokens"})):
+        return None
+    tokens = replay.get("tokens", 0)
+    if type(tokens) is not int or tokens < 0:
+        return None
+    opaque = native_compaction_item(replay["item"])
+    return opaque if opaque == replay["item"] else None
 
 
 class ProtocolMixins:
@@ -175,9 +227,16 @@ class ProtocolMixins:
 
 
     @staticmethod
-    def _responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _responses_input(
+        messages: list[dict[str, Any]], *, compaction_scope: str = "",
+    ) -> list[dict[str, Any]]:
         converted = []
         for item in messages:
+            if compaction_scope and NATIVE_COMPACTION_ITEM in item:
+                opaque = _native_compaction_replay(item, compaction_scope)
+                if opaque is not None:
+                    converted.append(opaque)
+                    continue
             role = str(item.get("role") or "user")
             if role == "tool":
                 converted.append({
@@ -233,6 +292,25 @@ class ProtocolMixins:
             })
         return converted
 
+
+    @staticmethod
+    def _ordinary_responses_output(chunk: Any) -> Any:
+        """普通调用即便收到服务端附带的压缩项，也不交给正文、动作或空流诊断。"""
+        if isinstance(chunk, list):
+            return [ProtocolMixins._ordinary_responses_output(part) for part in chunk]
+        if not isinstance(chunk, dict):
+            return chunk
+        item = chunk.get("item")
+        if isinstance(item, dict) and item.get("type") == "compaction":
+            chunk = {key: value for key, value in chunk.items() if key != "item"}
+        result = chunk.get("response", chunk)
+        output = result.get("output") if isinstance(result, dict) else None
+        if isinstance(output, list):
+            regular = [part for part in output if not (isinstance(part, dict) and part.get("type") == "compaction")]
+            if len(regular) != len(output):
+                filtered = {**result, "output": regular}
+                return filtered if result is chunk else {**chunk, "response": filtered}
+        return chunk
 
     @staticmethod
     def _tool_schemas(tools: Any, request_format: str) -> list[dict[str, Any]]:
@@ -745,20 +823,32 @@ class ProtocolMixins:
                 response_obj = chunk.get("response")
                 if isinstance(response_obj, dict):
                     candidate = response_obj.get("usage")
-            if isinstance(candidate, dict):
+            if request_format == "claude":
+                # message_start 和 message_delta 分别携带输入/缓存和累计输出，按字段覆盖，不累加分片。
+                if not candidate and isinstance(chunk.get("message"), dict):
+                    candidate = chunk["message"].get("usage")
+                if isinstance(candidate, dict):
+                    usage.update(candidate)
+            elif isinstance(candidate, dict):
                 usage = candidate
         if not usage:
             return {}
 
-        def number(*keys: str) -> int:
+        def count(value: Any) -> int | None:
+            if isinstance(value, bool):
+                return None
+            try:
+                n = int(value)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return n if n >= 0 else None
+
+        def number(*keys: str) -> int | None:
             for key in keys:
-                value = usage.get(key)
-                if value is not None:
-                    try:
-                        return max(0, int(value))
-                    except (TypeError, ValueError):
-                        continue
-            return 0
+                n = count(usage.get(key))
+                if n is not None:
+                    return n
+            return None
 
         input_tokens = number(
             "prompt_tokens", "input_tokens", "inputTokens", "promptTokenCount", "inputTokenCount", "prompt_eval_count"
@@ -766,7 +856,11 @@ class ProtocolMixins:
         output_tokens = number(
             "completion_tokens", "output_tokens", "outputTokens", "candidatesTokenCount", "outputTokenCount", "eval_count"
         )
-        total_tokens = number("total_tokens", "totalTokens", "totalTokenCount") or input_tokens + output_tokens
+        total_tokens = number("total_tokens", "totalTokens", "totalTokenCount")
+        if input_tokens is None and output_tokens is None and total_tokens is None:
+            return {}
+        input_tokens, output_tokens = input_tokens or 0, output_tokens or 0
+        total_tokens = total_tokens or input_tokens + output_tokens
         cached_tokens = number(
             "cached_tokens", "cache_read_input_tokens", "cachedContentTokenCount",
             # DeepSeek reports the context-cache prefix hit via its own field.
@@ -779,27 +873,31 @@ class ProtocolMixins:
             openai_usage = billing_usage.get("openai_usage") if isinstance(billing_usage, dict) else None
             prompt_details = openai_usage.get("prompt_tokens_details") if isinstance(openai_usage, dict) else None
             if isinstance(prompt_details, dict):
-                try:
-                    cached_tokens = max(0, int(prompt_details["cached_tokens"]))
-                except (KeyError, TypeError, ValueError):
-                    pass
+                nested = count(prompt_details.get("cached_tokens"))
+                if nested is not None:
+                    cached_tokens = nested
         if request_format == "claude":
             # Anthropic separately reports uncached, cache-created and cache-read input tokens.
-            input_tokens += cached_tokens + number("cache_creation_input_tokens")
+            input_tokens += (cached_tokens or 0) + (number("cache_creation_input_tokens") or 0)
             total_tokens = input_tokens + output_tokens
         for detail_key in ("prompt_tokens_details", "input_tokens_details"):
             details = usage.get(detail_key)
             if isinstance(details, dict):
-                try:
-                    cached_tokens = max(cached_tokens, int(details.get("cached_tokens") or 0))
-                except (TypeError, ValueError):
-                    pass
-        return {
+                nested = count(details.get("cached_tokens"))
+                if nested is not None:
+                    cached_tokens = max(cached_tokens or 0, nested)
+        reasoning_tokens = number("reasoning_tokens", "thoughtsTokenCount")
+        for detail_key in ("completion_tokens_details", "output_tokens_details"):
+            details = usage.get(detail_key)
+            if reasoning_tokens is None and isinstance(details, dict):
+                reasoning_tokens = count(details.get("reasoning_tokens"))
+        from naiba.core.diagnostics import observe_provider_usage
+        return observe_provider_usage({
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
-            "cached_tokens": min(cached_tokens, input_tokens) if input_tokens else cached_tokens,
-        }
+            "cached_tokens": min(cached_tokens or 0, input_tokens) if input_tokens else (cached_tokens or 0),
+        }, cache_reported=cached_tokens is not None, reasoning_tokens=reasoning_tokens)
 
 
     # 各供应商"撞输出上限"的不同写法，统一归一为 "length"（Agent 循环只认这一个截断信号）。

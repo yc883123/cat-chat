@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from naiba.core.contracts import AppContext
+from naiba.core.contracts import AppContext, CHAT_MODE_FIELD, CHAT_MODE_SMART, SMART_CHAT_AGENT_ID
 
 import re
 from typing import Any
@@ -18,8 +18,13 @@ from naiba.vision.runtime import IMAGE_SUFFIXES
 
 # 需要「单独授权」的工具（唯一事实来源在 config.OPT_IN_TOOLS）。这里再导出一次是为了让
 # 本模块的三条放行路径（固化 / 兜底并集 / 快照）读同一份名单——三处各写一遍必然漂移。
-from naiba.config import OPT_IN_TOOLS as _OPT_IN_TOOLS
+from naiba.config import OPT_IN_TOOLS as _OPT_IN_TOOLS, built_in_agents
 _OPT_IN_TOOLS_SET = frozenset(_OPT_IN_TOOLS)
+_SMART_EXCLUDED_TOOLS = _OPT_IN_TOOLS_SET | {"reset_context", "register_mcp"}
+_SMART_AGENT_PROMPT = (
+    "你是 Cat Chat 的全能助手。按需通过发现入口查找并使用技能和 MCP 工具。"
+    "上下文中已有的内容直接复用，不要重复加载。"
+)
 
 
 # 系统工具（除 9 个基础 agent_tools 外，按模式追加到 allowed_tools）。
@@ -185,6 +190,36 @@ def all_tool_names(app: AppContext) -> list[str]:
     ]
 
 
+def _smart_native_tools(tool_ids: list[str]) -> list[str]:
+    return normalize_tool_mutex(list(dict.fromkeys(
+        name for name in tool_ids if isinstance(name, str) and name
+        and name not in _SMART_EXCLUDED_TOOLS and not name.startswith(("mcp__", "dream_"))
+    )))
+
+
+def smart_session_tools(app: AppContext) -> tuple[list[str], list[str]]:
+    """仅创建时取一次：常规工具与用户授权的具体 MCP 名称分开冻结。"""
+    master = app.config.get_agent(SMART_CHAT_AGENT_ID) or {}
+    # 未连接时仍保留明确授权；不从当前在线服务、空 scope 或通配符推导授权。
+    mcp_tools = list(dict.fromkeys(
+        name for name in master.get("tool_scope") or []
+        if isinstance(name, str) and re.fullmatch(r"mcp__[A-Za-z0-9_-]{1,64}__[^\s*?\[\]]+", name)
+    ))
+    return _smart_native_tools(all_tool_names(app)), mcp_tools
+
+
+def smart_chat_agent(conversation: dict[str, Any]) -> dict[str, Any] | None:
+    """只在智能主会话使用出厂身份，不读用户改过的名称、提示、Skill 或单独授权。"""
+    if conversation.get(CHAT_MODE_FIELD) != CHAT_MODE_SMART or conversation.get("conv_kind", "main") != "main":
+        return None
+    master = next(agent for agent in built_in_agents() if agent["id"] == SMART_CHAT_AGENT_ID)
+    return {
+        "id": master["id"], "name": master["name"], "system_prompt": _SMART_AGENT_PROMPT,
+        "skill_ids": [], "tool_opt_ins": [],
+        "tool_scope": _smart_native_tools(conversation.get("enabled_tool_ids") or []),
+    }
+
+
 def new_session_tool_ids(app: AppContext, agent: dict[str, Any]) -> list[str]:
     scope = [str(item) for item in (agent.get('tool_scope') or []) if str(item).strip()]
     baked = [name for name in (scope or all_tool_names(app)) if name not in _OPT_IN_TOOLS_SET]
@@ -197,14 +232,20 @@ def resolve_session_tool_ids(
 ) -> list[str]:
     """固化某会话的启用工具集（会话启动时写死，之后不可改）。
 
-    - 已固化 → 直接返回；
+    - 已固化 → 直接返回；智能会话绝不回退到实时工具表；
     - 旧会话（已有消息、未固化）→ 全部激活（迁移兼容，保持既有行为），但不含 opt-in；
-    - 新会话 → 按当前 Agent 的 tool_scope（空则回退为全量）+ 该 Agent 的 tool_opt_ins。
+    - 新会话或重选 Agent 的分支 → 按当前 Agent 的 tool_scope + tool_opt_ins。
     """
     existing = conversation.get("enabled_tool_ids") or []
+    if conversation.get(CHAT_MODE_FIELD) == CHAT_MODE_SMART:
+        baked = _smart_native_tools(existing)
+        if not baked:
+            raise ValueError("智能对话的工具快照缺失，请新建对话")
+        return baked
     if existing:
         return normalize_tool_mutex([str(item) for item in existing])
-    if app.storage.message_count(str(conversation.get("id") or "")) > 0:
+    # 分支里的复制消息不代表新 Agent 已经执行过；不能据此走旧库的全量回退。
+    if not conversation.get("branched_from_id") and app.storage.message_count(str(conversation.get("id") or "")) > 0:
         baked = all_tool_names(app)
     else:
         baked = new_session_tool_ids(app, agent)
@@ -235,6 +276,9 @@ def enable_conversation_tools(
     conversation = app.storage.get_conversation(conversation_id, include_messages=False)
     if not conversation:
         raise LookupError("对话不存在")
+    if conversation.get(CHAT_MODE_FIELD) == CHAT_MODE_SMART:
+        # 安装 Skill 等入口仍可幂等调用，但不能替换或追加智能会话的声明。
+        return {"enabled_tool_ids": _smart_native_tools(conversation.get("enabled_tool_ids") or []), "added": []}
     agent = app.config.get_agent(str(conversation.get("agent_id") or ""))
     if not agent:
         agent = app.config.get_agent(app.config.default_agent_id()) or {

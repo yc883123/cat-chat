@@ -1298,7 +1298,8 @@ function handleCompactionEvent(event, { setActivity, row, runId }) {
     runtimeStatus?.classList.add('compaction-running');
     if (ring) ring.classList.add('compaction-running');
     showCompactionStatus();
-    setActivity(event.message || '正在整理较早的对话，当前轮会继续…');
+    // 智能模式只在状态栏计时，避免在答复、状态栏和通知里重复提示。
+    setActivity(state.smartConversation ? '' : event.message || '正在整理较早的对话，当前轮会继续…');
     return true;
   }
   if (action === 'compacted' || action === 'failed' || action === 'estimated') {
@@ -1328,7 +1329,21 @@ function handleCompactionEvent(event, { setActivity, row, runId }) {
         context_estimated: false, context_pending: true });
     }
     if (action === 'estimated') return false;
+    if (event.generator === 'local-recovery') {
+      const recovery = '上下文空间不足，已用本地摘录应急恢复。部分细节可能省略，原记录保留，可撤销。';
+      setActivity(recovery);
+      toast(recovery);
+      return false;
+    }
+    if (state.smartConversation) {
+      setActivity('');
+      return false;
+    }
     setActivity('上下文已整理，正在继续本轮…');
+    if (event.generator === 'responses-v2') {
+      toast('模型已完成原生整理，可在整理卡中查看本地工作摘录。');
+      return false;
+    }
     const region = Number(event.region_messages || 0);
     toast(region
       ? `已把较早的 ${region} 条消息整理成摘要，对话继续往下走（完整记录都在）`
@@ -1339,7 +1354,7 @@ function handleCompactionEvent(event, { setActivity, row, runId }) {
 }
 
 function handleContextFullEvent() {
-  // 上下文已达上限：后端已阻止本次请求，立即锁定输入并提示新建对话。
+  // 保留已满的事实和手动精简入口；是否允许下次发送尝试恢复由会话模式决定。
   dismissContextWarning();
   state.contextAtCeiling = true;
   updateContextComposerLock(Boolean(state.chatBusy));

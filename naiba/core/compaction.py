@@ -53,6 +53,7 @@ COMPACT_DEFAULTS: dict[str, Any] = {
     "mode": MODE_AUTO,
     "threshold_percent": 70,
     "retain_turns": 3,
+    "adaptive": False,
     # 8192 而不是 2048：交接材料是**长文档**（实测合格摘要 3862-6650 字），而思考档模型的
     # 推理 token 与正文共用这份输出额度——2048 时思维独白先吃光预算，正文必被切断。
     # 预算本身不计费（只按实际生成量算），给足不会变贵；截断反而要重写一遍。
@@ -599,15 +600,39 @@ def request_summary(
     app: Any, history: list[dict[str, Any]], *, profile: dict[str, Any],
     settings: dict[str, Any], cancel_event: Any = None, attempt_limit: int = MAX_SUMMARY_ATTEMPTS,
     on_started: Any = None, before_request_send: Callable[[], bool | None] | None = None,
+    conversation_id: str = "", run_id: str = "",
 ) -> dict[str, Any]:
     """有界生成完整摘要；工具调用/截断各最多一次恢复，共享 attempts 上限。
 
     before_request_send 只透传给运行时，在每次真实派发前检查；拒发立即终止，
     不进入策略恢复。network_send_count 是派发观测，缺失保持未知。
     """
+    from uuid import uuid4
+    from naiba.core.contracts import RETRY_USAGE_KEY
+    from naiba.core.usage_stats import cache_reported, record_compaction_usage
+
     selected, thinking = summary_profile(profile)
     target = 3500
     attempts: list[dict[str, Any]] = []
+    operation_id = uuid4().hex
+
+    def finish_attempt(reason: str) -> None:
+        attempt.update(reason=reason, elapsed_ms=round((time.monotonic() - started) * 1000))
+        if diagnostics_reset:
+            _record_summary_network_sends(app.models, attempt)
+            diagnostics = getattr(app.models, "last_diagnostics", None)
+            if isinstance(diagnostics, dict) and diagnostics.get(RETRY_USAGE_KEY):
+                attempt[RETRY_USAGE_KEY] = diagnostics[RETRY_USAGE_KEY]
+        usage = getattr(app.models, "last_usage", {}) or {}
+        for key in ("input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"):
+            if type(usage.get(key)) is int and usage[key] >= 0:
+                attempt["actual_input_tokens" if key == "input_tokens" else key] = usage[key]
+        if cache_reported(usage):
+            attempt["cached_tokens"] = usage["cached_tokens"]
+        attempts.append(attempt)
+        record_compaction_usage(app, conversation_id=conversation_id, profile=profile, attempts=attempts,
+                                run_id=run_id, operation_id=operation_id)
+
     recovered = False
     tool_call_recovered = False
     ceiling = effective_summary_budget(settings, selected)
@@ -646,33 +671,18 @@ def request_summary(
             raw = app.models.complete(selected, messages, options)
         except Exception as exc:
             if _is_cancellation(exc, cancel_event):
+                finish_attempt("cancelled")
                 raise TaskCancelled("任务已取消") from exc
-            attempt.update(reason=_failure_category(exc), error=summary_error_detail(exc, profile))
-            if diagnostics_reset:
-                _record_summary_network_sends(app.models, attempt)
-            usage = getattr(app.models, "last_usage", {}) or {}
-            for key in ("input_tokens", "output_tokens", "reasoning_tokens"):
-                if usage.get(key) is not None:
-                    attempt["actual_input_tokens" if key == "input_tokens" else key] = usage[key]
-            attempt["elapsed_ms"] = round((time.monotonic() - started) * 1000)
-            attempts.append(attempt)
+            attempt["error"] = summary_error_detail(exc, profile)
+            finish_attempt(_failure_category(exc))
             return {"summary": "", "reason": f"summary_failed:{type(exc).__name__}",
                     "category": attempt["reason"], "error": attempt["error"], "attempts": attempts}
         if cancel_event is not None and cancel_event.is_set():
+            finish_attempt("cancelled")
             raise TaskCancelled("任务已取消")
         summary = clean_summary(raw)
         finish = _last_finish_reason(app)
-        if diagnostics_reset:
-            _record_summary_network_sends(app.models, attempt)
-        usage = getattr(app.models, "last_usage", {}) or {}
-        attempt.update({"finish_reason": finish, "summary_chars": len(summary),
-                        "elapsed_ms": round((time.monotonic() - started) * 1000)})
-        # 缺失的真实用量保持未知，不以 0 冒充接口实测。
-        for source, destination in (("input_tokens", "actual_input_tokens"),
-                                    ("output_tokens", "output_tokens"),
-                                    ("reasoning_tokens", "reasoning_tokens")):
-            if usage.get(source) is not None:
-                attempt[destination] = usage[source]
+        attempt.update(finish_reason=finish, summary_chars=len(summary))
         ok, reason = validate_summary(summary)
         tool_reason = _summary_tool_call_reason(summary, finish)
         if tool_reason:
@@ -683,8 +693,7 @@ def request_summary(
             attempt["truncation_source"] = "finish_reason"
         elif reason == "summary_truncated":
             attempt["truncation_source"] = "shape"
-        attempt["reason"] = "accepted" if ok else reason
-        attempts.append(attempt)
+        finish_attempt("accepted" if ok else reason)
         if ok:
             return {"summary": summary, "attempts": attempts}
         if reason == "summary_tool_call":
@@ -988,6 +997,7 @@ def compact_conversation(
     force: bool = False,
     on_started: Any = None,
     before_request_send: Callable[[], bool | None] | None = None,
+    run_id: str = "",
 ) -> CompactionResult:
     """整理一次：隐藏总结请求 → 校验 → 写标记。
 
@@ -1032,7 +1042,7 @@ def compact_conversation(
         generated = request_summary(
             app, region_history, profile=profile, settings=settings, cancel_event=cancel_event,
             attempt_limit=MAX_SUMMARY_ATTEMPTS - len(attempts), on_started=on_started,
-            before_request_send=before_request_send,
+            before_request_send=before_request_send, conversation_id=conversation_id, run_id=run_id,
         )
         attempts.extend({**item, "region_messages": len(current_rows)} for item in generated.get("attempts") or [])
         summary = str(generated.get("summary") or "")

@@ -15,6 +15,7 @@ from naiba.core.contracts import (
     MCP_START_TIMEOUT_MS_DEFAULT,
     MCP_START_TIMEOUT_MS_MAX,
     MCP_START_TIMEOUT_MS_MIN,
+    NATIVE_COMPACTION_FIELD,
     NEW_CONVERSATION_DEFAULT_FIELDS,
     NewConversationDefaultSettings,
 )
@@ -3345,11 +3346,13 @@ class ConfigStore:
                         self.data[key] = percent
                     elif key == "auto_compaction":
                         # 白名单校验：未知键拒绝；数值按范围收紧（resolve_settings 再兜底）。
-                        from naiba.core.compaction import VALID_MODES, resolve_settings
+                        from naiba.core.compaction import SETTING_KEYS, VALID_MODES, resolve_settings
                         raw = values[key]
                         if not isinstance(raw, dict):
                             raise ValueError("自动整理设置必须是对象")
-                        allowed = {"mode", "threshold_percent", "retain_turns", "summary_max_tokens"}
+                        if "adaptive" in raw and not isinstance(raw["adaptive"], bool):
+                            raise ValueError("按预算整理必须是布尔值")
+                        allowed = SETTING_KEYS
                         unknown = set(raw) - allowed - {"digest_max_chars", "retain_messages"}
                         if unknown:
                             raise ValueError(f"自动整理设置包含不支持的字段：{', '.join(sorted(unknown))}")
@@ -3700,6 +3703,10 @@ class ConfigStore:
         effort = str(raw_effort or "").strip().lower()
         if effort in EXPANDED_REASONING_EFFORTS and effort not in (cleaned.get("reasoning_efforts") or []):
             raise ValueError(f"单模型思考等级为 {effort} 时，必须同时声明该模型支持 {effort}")
+        if NATIVE_COMPACTION_FIELD in raw:
+            if not isinstance(raw[NATIVE_COMPACTION_FIELD], bool):
+                raise ValueError("native_compaction 必须是布尔值")
+            cleaned[NATIVE_COMPACTION_FIELD] = raw[NATIVE_COMPACTION_FIELD]
         if "supports_images" in raw:
             raw_img = raw.get("supports_images")
             if raw_img in (None, "", "inherit"):
@@ -4868,6 +4875,11 @@ def apply_model_override(profile: dict[str, Any], model_name: str = "") -> dict[
         raw_entry = overrides.get(clean_name)
         if isinstance(raw_entry, dict):
             entry = raw_entry
+    # 仅认当前模型的显式声明，不能从供应商或上一次解析的模型继承。
+    if isinstance(entry.get(NATIVE_COMPACTION_FIELD), bool):
+        resolved[NATIVE_COMPACTION_FIELD] = entry[NATIVE_COMPACTION_FIELD]
+    else:
+        resolved.pop(NATIVE_COMPACTION_FIELD, None)
     if entry:
         raw_cw = entry.get("context_window")
         if raw_cw not in (None, ""):

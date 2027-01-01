@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <script id="startupGuard">
     // 入口及其依赖都可能未执行。恢复按钮不能依赖业务模块。
     window.naibaStartup = (() => {
@@ -159,7 +160,12 @@
            入口放在侧栏顶部，不再占用顶栏的会话操作区。 -->
       <div class="sidebar-mode-row">
         <div class="sidebar-mode-switch" role="group" aria-label="视图">
-          <button class="sidebar-mode-btn active" id="openChatMode" type="button" aria-pressed="true">对话</button>
+          <div class="chat-mode-split">
+            <button class="sidebar-mode-btn active" id="openChatMode" type="button" aria-pressed="true">对话</button>
+            <button class="sidebar-mode-btn" id="chatModeToggle" type="button" popovertarget="chatModeMenu" aria-label="选择对话模式" aria-controls="chatModeMenu" aria-expanded="false" title="选择对话模式">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+          </div>
           <button class="sidebar-mode-btn" id="openStudio" type="button" aria-pressed="false" title="工作台（模板检索与生成）">工作台</button>
           <button class="sidebar-mode-btn" id="openSuperAgent" type="button" aria-pressed="false" aria-label="任务总管" title="查看长期任务状态"><span class="sidebar-mode-btn-qualifier">任务</span>总管</button>
         </div>
@@ -171,6 +177,15 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
         </button>
       </div>
+      <div id="chatModeUpgrade" class="chat-mode-upgrade" hidden>
+        <strong>新对话默认使用智能模式</strong>
+        <p>原对话权限不变。点「对话 ▾」可切回专业模式，用法和以前相同。</p>
+        <div>
+          <button type="button" data-chat-mode-choice="pro">切回专业</button>
+          <button type="button" data-chat-mode-choice="smart">使用智能</button>
+        </div>
+      </div>
+      <p id="chatModeNote" class="chat-mode-note" role="status" hidden></p>
       <!-- 以下搜索 / 分组 / 新建工作区是会话专用操作：工作台态由 CSS 隐藏 -->
       <div class="workspace-header" id="sidebarWorkspaceHeader">
         <span class="workspace-title">工作区</span>
@@ -281,6 +296,12 @@
     </aside>
 
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+    <div id="chatModeMenu" class="chat-mode-popover" popover="auto" role="group" aria-label="选择对话模式">
+      <button type="button" data-chat-mode-choice="smart" aria-pressed="true"><span>智能模式</span><small>用全能助手，按需选工具、整理上下文</small></button>
+      <button type="button" data-chat-mode-choice="pro" aria-pressed="false"><span>专业模式</span><small>自己选 Agent、配置工具和整理策略</small></button>
+      <p id="chatModeScope"></p>
+    </div>
+    <div id="smartMoreMenu" class="chat-mode-popover" popover="auto" role="group" aria-label="更多对话操作"></div>
 
     <main class="chat-main">
       <header class="topbar">
@@ -290,6 +311,7 @@
         <button class="icon-button mobile-only" id="openSidebar" title="打开导航" aria-label="打开导航">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg>
         </button>
+        <span id="chatModeLabel" aria-live="polite"></span>
         <label class="model-control agent-control">
           <button class="agent-help-button" id="agentHelpButton" type="button"
                   title="Agent 是什么？点击查看说明" aria-label="Agent 使用说明" aria-expanded="false">?</button>
@@ -380,6 +402,9 @@
           <button class="control-button" id="reloadPage" type="button" title="刷新页面（内嵌窗口无法使用 F5 时点击）">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
             <span class="button-label">刷新</span>
+          </button>
+          <button id="smartMoreButton" type="button" popovertarget="smartMoreMenu" aria-controls="smartMoreMenu" aria-label="更多对话操作" aria-expanded="false" title="更多对话操作">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
           </button>
         </div>
         <!-- 手机端顶栏折叠条（桌面由 CSS 隐藏）：收起操作区、把高度让给会话区，再点展开。
@@ -3211,6 +3236,7 @@
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-toolbar">
       <div><h2>设置</h2><p id="settingsToolbarSub">外观</p></div>
+      <button class="control-button" type="button" id="settingsSwitchPro" data-chat-mode-choice="pro" title="切换到专业模式，显示 Agent 和高级设置">切换专业模式</button>
       <button class="icon-button" data-close="settingsDialog" type="button" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
     </div>
     <div class="settings-layout">
@@ -3222,7 +3248,7 @@
           <button class="active" data-settings-tab="appearance" data-settings-search="主题 皮肤 深色 浅色 字体 字号 输入框 放大 渐变 透明"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"></rect><circle cx="12" cy="12" r="3.2"></circle></svg>外观</button>
           <button data-settings-tab="runtime" data-settings-search="超时 代理 缓存 工作区"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"></path><circle cx="9" cy="6" r="2"></circle><circle cx="15" cy="12" r="2"></circle><circle cx="10" cy="18" r="2"></circle></svg>运行设置</button>
         </div>
-        <div class="settings-nav-group"><span class="settings-nav-heading">模型与 Agent</span>
+        <div class="settings-nav-group"><span class="settings-nav-heading">模型<span class="pro-agent-heading">与 Agent</span></span>
           <button data-settings-tab="models" data-settings-search="模型 API 供应商"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3.5" width="18" height="7" rx="2.5"></rect><rect x="3" y="13.5" width="18" height="7" rx="2.5"></rect><path d="M7 7h.01M7 17h.01"></path></svg>API 供应商</button>
           <button data-settings-tab="localmodels" data-settings-search="本地模型 KVMem Basalt Strata 控制台 启动 停止 显存 部署"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></svg>本地模型</button>
           <button data-settings-tab="agent" data-settings-search="角色 提示词 工具"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"></circle><path d="M4.5 20a7.5 7.5 0 0 1 15 0"></path></svg>Agent</button>
@@ -3611,6 +3637,9 @@
           <div class="settings-card rt-card" id="rtContext">
             <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"></path></svg></span><div><h4>上下文与自动整理</h4><p>决定什么时候提醒你、什么时候把较早的内容换成一份交接总结，让当前对话继续往下走。</p></div></div>
 
+            <p class="rt-sub smart-context-hint">智能对话按可用的上下文空间自动整理。下面的设置只影响专业对话。</p>
+            <details id="advancedCompaction" open>
+            <summary>专业模式的高级整理设置</summary>
             <!-- 阈值刻度：把「提醒线」和「整理线」画在同一条 0–100% 上，谁先谁后一眼可见。 -->
             <div class="rt-meter" aria-hidden="true">
               <div class="rt-meter-track">
@@ -3676,6 +3705,13 @@
               </div>
             </div>
 
+            <label class="checkbox-field rt-switch">
+              <input id="autoCompactionAdaptive" type="checkbox">
+              <span class="checkbox-text">
+                <b>按上下文预算保留对话</b>
+                <span class="rt-sub">仅在专业模式开启自动整理时生效。按模型可用空间决定保留多少内容，不再固定保留轮数。</span>
+              </span>
+            </label>
             <div class="rt-row">
               <div class="rt-lbl">
                 <label for="autoCompactionRetain">整理时保留最近几轮对话</label>
@@ -3689,6 +3725,7 @@
                 </div>
               </div>
             </div>
+            </details>
           </div>
 
           <!-- 2. 超时与步数 -->
@@ -4682,6 +4719,12 @@
           </select>
           <small class="hint" id="modelOverrideVisionHint"></small>
         </label>
+        <div class="model-override-field" id="modelOverrideNativeField" hidden>
+          <div class="model-override-reasoning-capabilities">
+            <label><input id="modelOverrideNativeCompaction" type="checkbox" aria-describedby="modelOverrideNativeHint">启用原生上下文整理</label>
+          </div>
+          <small class="hint" id="modelOverrideNativeHint">默认关闭。仅当已确认当前模型和接口兼容 Codex /responses 原生整理时才勾选。</small>
+        </div>
         <p class="form-error" id="modelOverrideError"></p>
       </div>
       <div class="model-override-footer">

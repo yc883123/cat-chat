@@ -25,6 +25,92 @@ REASONING_CAPABILITY_FIELDS = frozenset({"options", "source", "preset", "model"}
 # SkillAgent → ModelRuntime 单次调用选项，值为 (会话 ID, 子代理作业 ID 或空串)。
 MODEL_SESSION_SCOPE_OPTION = "model_session_scope"
 
+# 模型调用与发包分开计数，账本只存数字，不可混入圆环或模型请求。
+NETWORK_SEND_COUNT_KEY = "network_send_count"
+OBSERVE_NETWORK_SENDS_OPTION = "observe_network_sends"
+RETRY_USAGE_KEY = "retry_usage"  # 同一次 complete 内先前响应的用量，末次单独走 last_usage。
+USAGE_COMPACTION_KIND = "compaction"
+USAGE_BY_KIND = "by_kind"  # /api/usage/stats 按 chat、subagent、compaction 等来源拆分。
+USAGE_CURRENT_REPORT = "_current_usage"  # 只活到本次 complete 收尾，不进入 last_diagnostics。
+USAGE_COUNTER_KEYS = ("network_send_count", "network_retries", "network_unobserved",
+                      "usage_reported", "usage_unreported", "cache_unreported", "failed_requests")
+
+
+class UsageDetail(TypedDict, total=False):
+    """usage_records.detail 只留累计计数和受控身份，不保存原始 diagnostics。"""
+
+    network_send_count: int  # 未观测时缺省；不等同供应商受理数。
+    network_retries: int
+    network_unobserved: int
+    usage_reported: int
+    usage_unreported: int
+    cache_unreported: int
+    failed_requests: int
+    reasoning_tokens: int
+    generator: str
+    source_run_id: str
+    status: str
+
+
+class UsageObservation(TypedDict, total=False):
+    """整理尝试的 input_tokens 是估算，不得计费。"""
+
+    actual_input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    total_tokens: int
+    reasoning_tokens: int
+    cache_reported: bool  # 缺失兼容旧消息；False 时 cache_hit_rate=null，不能显示 0%。
+    network_send_count: int
+    retry_usage: list[dict[str, int]]
+    reason: str
+
+
+class WirePrefixFingerprint(TypedDict):
+    """debug_cache 的 wire 诊断：各段仅含摘要，历史下标从 0 开始。"""
+
+    system: str
+    tools: str
+    history: list[str]
+    options: str
+
+
+# 主对话的能力模式与界面偏好分离。旧库及未指定模式的 API 调用保留专业模式。
+CHAT_MODE_FIELD = "chat_mode"
+CHAT_MODE_SMART = "smart"
+CHAT_MODE_PRO = "pro"
+CHAT_MODES = frozenset({CHAT_MODE_SMART, CHAT_MODE_PRO})
+SMART_CHAT_AGENT_ID = "master"
+# 会话创建时冻结的 MCP 具体名称 list[str]，仅供智能模式发现，不并入原生工具声明。
+SMART_MCP_TOOLS_FIELD = "smart_mcp_tools"
+# 只有显式限制工具集（包括空集）的 Run 快照带此标记，禁止事后追加发现入口。
+TOOLS_RESTRICTED = "tools_restricted"
+# 只在普通智能主会话的 Run 副本声明，不能并入会话普通工具或下放给子任务。
+SMART_SKILL_SEARCH = "skill_search"
+SMART_SKILL_READ = "skill_read"
+SMART_MCP_SEARCH = "mcp_search"
+SMART_MCP_SCHEMA = "mcp_schema"
+SMART_MCP_CALL = "mcp_call"
+# 单模型显式能力；模型请求控制项只在受信任的整理路径使用。
+NATIVE_COMPACTION_FIELD = "native_compaction"
+NATIVE_COMPACTION_OPTION = "native_compaction_result"
+NATIVE_COMPACTION_ITEM = "_native_compaction_item"
+SMART_COMPACTION_GENERATOR = "smart-summary"
+NATIVE_COMPACTION_GENERATOR = "responses-v2"
+EMERGENCY_COMPACTION_GENERATOR = "local-recovery"
+
+
+class NativeCompactionItem(TypedDict):
+    """整理结果 {item} 与历史 {item, scope, tokens?} 共享的白名单。
+
+    tokens 只作本地预算（非负整数）；只有 item 可回传，不作正文或诊断。
+    """
+
+    type: Literal["compaction"]
+    encrypted_content: str
+    id: NotRequired[str]
+
+
 # POST /api/conversations/{id}/compact，缺省仍为模型摘要。local 先预览，再凭 preview_id 确认。
 # 仅将服务端重算的摘录和 context_tokens_after 放入最后一条可见重放消息的 compaction，原 usage 不变。
 LOCAL_COMPACTION_STRATEGY = "local"
@@ -530,6 +616,12 @@ class UpdateInstallResult(TypedDict):
     finished_at: int
 
 
+class CompactionCheckpoint(TypedDict, total=False):
+    """消息整理标记的私有回放字段，不是操作授权，也不进入 UI。"""
+    retained_users: list[str]
+    native_checkpoint: dict[str, Any]
+
+
 class CompactionResult(TypedDict, total=False):
     preview_id: str  # 本地预览的版本指纹，确认时由服务端重新计算核对。
     marker_row_id: str  # 预览锚点，末尾可能还有未消费的插话。
@@ -878,6 +970,7 @@ RUN_CONTEXT_KEYS: tuple[str, ...] = (
     "pull_interjections", "mark_interjections_consumed",
     "mcp_active", "trace_messages", "plan_exit_content", "plan_step_title",
     "model_has_vision", "tool_defs", "workspace_dir", "media_intent",
+    "tool_schemas", "resolve_mcp_call",
     "annotation_candidates",
     # 「指名出卡」（show_media）的两道门（计划 2026-10-20 §2.1）：
     # show_media_intent —— 本轮用户原文是否明确要求展示某个已有媒体；
@@ -907,7 +1000,7 @@ RUN_CONTEXT_KEYS: tuple[str, ...] = (
     # Agent 循环内自动整理的入口（run/chat 只给普通主对话与计划置位；aux 恒缺省）：
     # callable(messages, trace_start, limit, budget, used) -> {"history", "limit", "budget"}。
     # skills/agent 在步与步之间调用；返回 history 为空 = 本步不整理，照常发请求。
-    "compact_context",
+    "compact_context", "adaptive_compact",
     "trace_view", "trace_checkpoint", "tool_loop_complete", "model_view_transform", "goal_cycle", "goal_id",
     # 整理完成后，下一次完整请求组装好时推送一次包含 system/schema 的占用估算。
     "context_estimate_pending",
@@ -943,6 +1036,7 @@ def default_run_context() -> dict[str, Any]:
         "mark_interjections_consumed": None,
         # 自动整理入口（run/chat 只给非 aux 的 Run 置位）：缺省 None = 循环内不整理。
         "compact_context": None,
+        "adaptive_compact": None,
         "trace_view": None,
         "trace_checkpoint": None,
         "tool_loop_complete": None,
@@ -961,6 +1055,8 @@ def default_run_context() -> dict[str, Any]:
         "plan_step_title": "",
         "model_has_vision": False,
         "tool_defs": None,
+        "tool_schemas": None,
+        "resolve_mcp_call": None,
         "crew_ask_before_execute": False,
         "crew_artifacts": None,
         "execution_guard": None,
@@ -1139,6 +1235,8 @@ class RunContext(TypedDict, total=False):
     plan_step_title: str             # 当前计划步骤标题（metadata 用）
     model_has_vision: bool           # 会话大脑模型是否支持图片（vision_analyze 执行分流）
     tool_defs: dict[str, Any] | None # 会话化 def 覆盖（如 vision_analyze 按模型能力换形态）
+    tool_schemas: list[dict[str, Any]] | None  # 本次智能主会话已筛选的模型声明，同步用于工具列表和首轮
+    resolve_mcp_call: Callable[..., Any] | None  # 仅宿主可注入：解析到单次已授权的实际 MCP 工具和复核上下文
     workspace_dir: str               # 本轮会话工作区（解析后的绝对路径；产物类工具落盘默认位置）
     media_intent: bool               # 用户本轮是否明确要求看图（枚举类工具的 intent_gated 门禁）
     # 只在标注路径失效时，从本轮冻结历史取得媒体记录；不向模型发送、不授予额外读权限。
@@ -1162,6 +1260,7 @@ class RunContext(TypedDict, total=False):
     trace_system: str                # SkillAgent 带出的完整系统提示词原文（first_turn 落盘用）
     context_reset: dict[str, Any]    # reset_context 的本轮重置请求 → 消息 metadata.session_start
     turn_index: int                  # 本轮是第几个用户轮次（1 起）→ 图片批标签「第N轮装载」
+    adaptive_compact: Any           # 收到最终的 system、工具与请求选项后，在首轮和工具循环按预算整理。
     compact_context: Any             # Agent 循环内自动整理入口（callable；缺省 None = 本步不整理）
     trace_view: dict[str, Any] | None # 原始执行轨迹的版本化模型投影，缺省重放完整轨迹
     trace_checkpoint: Any            # 整理后持久化原轨迹追加段与投影的可信回调
@@ -1228,6 +1327,7 @@ class EventType(str, Enum):
     OUTPUT = "output"
     # ---- 实时用量（流式期间每完成一次请求推送，前端尾端框实时更新）----
     USAGE = "usage"
+    USAGE_OBSERVATION = "usage_observation"  # 仅账本，不触发实时用量或上下文圆环。
 
 
 class EventPayload(TypedDict, total=False):
@@ -1259,6 +1359,7 @@ class EventPayload(TypedDict, total=False):
     # freed_est 是整理条数与预计释放量（前端 toast 与整理卡摘要用）；attempts 是失败时
     # 每次总结尝试的输入/输出规模与原因类别（旁路诊断，只进事件流，不进模型请求）。
     action: str
+    generator: str
     region_messages: int
     freed_est: int
     attempts: list[dict[str, Any]]
@@ -1328,6 +1429,7 @@ class EventPayload(TypedDict, total=False):
     result: str
     # 实时用量（usage 事件负载；与消息 metadata.usage 同构）
     usage: dict[str, Any]
+    billing: dict[str, Any]  # 当前 run 逐次累计，与仅用于圆环的 usage 分开。
 
 
 # 事件 type → 允许的负载键（不含公共键 type/run_id/sequence/created_at；None = 宽松，
@@ -1389,7 +1491,7 @@ EVENT_PAYLOAD_KEYS: dict[str, frozenset[str] | None] = {
     "context_full": frozenset({"limit", "used", "budget", "source", "estimate", "last_input", "growth",
                                "margin", "projected", "calibrated", "candidates", "compacted"}),
     # 自动整理：action=hint / skipped / started / compacted / estimated / failed。estimated 只更新占用。
-    "compaction": frozenset({"action", "region_messages", "freed_est", "used", "limit", "message", "reason", "attempts", "error", "context_tokens", "model_key", "context_limit_source"}),
+    "compaction": frozenset({"action", "generator", "region_messages", "freed_est", "used", "limit", "message", "reason", "attempts", "error", "context_tokens", "model_key", "context_limit_source"}),
     # done **不带** `message`：终态消息由前端收尾时重载会话（GET /api/conversations/<id>）
     # 拿到，事件里带着它等于把整份消息（含 metadata.trace，实测最长 318KB）写进 run_events
     # 再被终态瘦身删掉。这里只放"只有事件能给的即时动作"字段。
@@ -1410,7 +1512,8 @@ EVENT_PAYLOAD_KEYS: dict[str, frozenset[str] | None] = {
     "job_check": None,
     "output": frozenset({"line"}),
     # ---- 实时用量 ----
-    "usage": frozenset({"usage"}),
+    "usage": frozenset({"usage", "billing"}),
+    "usage_observation": frozenset({"billing"}),
 }
 
 

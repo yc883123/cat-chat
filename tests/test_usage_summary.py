@@ -7,6 +7,8 @@
 3. 明细与汇总口径独立：汇总仍为最后一次请求口径（命中率不被多轮稀释）。
 """
 
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -39,6 +41,43 @@ class UsageSummaryTests(unittest.TestCase):
         summary = SkillAgent._summarize_usage(records)
         self.assertEqual(summary["requests_detail"][0]["request_ms"], 0)
         self.assertEqual(summary["requests_detail"][0]["total_tokens"], 110)
+
+    def test_missing_cache_is_not_an_observed_zero(self):
+        for raw, known, rate in (({}, False, None), ({"cached_tokens": 0}, True, 0.0),
+                                 ({"cached_tokens": 0, "cache_reported": False}, False, None),
+                                 ({"cached_tokens": 50}, True, 50.0)):
+            usage = SkillAgent._summarize_usage([{"input_tokens": 100, "output_tokens": 4,
+                                                  "network_send_count": 2, **raw}])
+            self.assertIs(usage["cache_reported"], known)
+            self.assertEqual(usage["cache_hit_rate"], rate)
+            self.assertIs(usage["requests_detail"][0]["cache_reported"], known)
+            self.assertEqual(usage["requests_detail"][0]["network_send_count"], 2)
+            self.assertEqual(usage["context_tokens"], 104)
+
+    @unittest.skipUnless(shutil.which("node"), "需要 Node 验证用量展示")
+    def test_real_usage_markup_distinguishes_unknown_zero_and_partial(self):
+        script = r"""
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const media = fs.readFileSync('public/js/03-media.js','utf8');
+const settings = fs.readFileSync('public/js/09-settings.js','utf8');
+const code = media.slice(media.indexOf('export function formatDateTime('), media.indexOf('// 「新会话」分割线'))
+  + settings.slice(settings.indexOf('function usageCacheStatus('), settings.indexOf('function usageRenderCache('));
+const {usageMarkup, usageCacheStatus} = vm.runInNewContext(code.replace(/^export /gm,'') + '\n({usageMarkup, usageCacheStatus})');
+const base = {input_tokens: 50, output_tokens: 2, cached_tokens: 0};
+const unknown = {...base, cache_reported: false, cache_hit_rate: null, network_send_count: 2};
+const html = usageMarkup({...unknown, requests_detail: [unknown]});
+assert.equal((html.match(/未上报/g) || []).length, 2);
+assert.doesNotMatch(html, /0\.0%|重算|NaN/);
+assert.match(html, /含重试 1 次/);
+assert.match(usageMarkup({...base, cache_reported: true}), /0\.0%/);
+assert.match(usageMarkup({...base, cached_tokens: 5}), /10\.0%/);
+assert.equal(usageCacheStatus({...base, cache_unreported: 1, usage_reported: 2}), '部分未上报');
+assert.equal(usageCacheStatus({...base, cache_unreported: 1, usage_reported: 1}), '未上报');
+assert.equal(usageCacheStatus({...base, cache_unreported: 0}), '');
+"""
+        proc = subprocess.run(["node", "-e", script], cwd=Path(__file__).resolve().parents[1],
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_empty_records_no_detail(self):
         self.assertEqual(SkillAgent._summarize_usage([]), {})

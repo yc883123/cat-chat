@@ -66,6 +66,36 @@ def _standard_tools(with_exact: bool) -> list[str]:
     return tools
 
 
+class WirePrefixDiagnosticTests(unittest.TestCase):
+    def test_first_change_after_item_forty_and_protocol_shapes(self):
+        from naiba.core.diagnostics import first_prefix_difference, wire_prefix_fingerprint
+
+        for system, history in (("instructions", "input"), ("system", "messages"),
+                                ("systemInstruction", "contents"), ("system_prompt", "input"), (None, "messages")):
+            with self.subTest(system=system, history=history):
+                rows = [{"role": "user", "content": f"sensitive-{n}"} for n in range(80)]
+                body = {"tools": [{"name": "sensitive-tool", "params": {"sensitive-key": 1}}], history: rows}
+                if system:
+                    body[system] = "sensitive-system"
+                else:
+                    rows.insert(0, {"role": "system", "content": "sensitive-system"})
+                previous = wire_prefix_fingerprint(body)
+                self.assertNotIn("sensitive", json.dumps(previous))
+                self.assertEqual(len(previous["history"]), 80)
+                self.assertEqual(first_prefix_difference(previous, wire_prefix_fingerprint(body)), "same")
+                rows.append({"role": "user", "content": "extra"})
+                self.assertEqual(first_prefix_difference(previous, wire_prefix_fingerprint(body)), "history[80]")
+                rows[65 + int(not system)]["content"] = "changed"
+                self.assertEqual(first_prefix_difference(previous, wire_prefix_fingerprint(body)), "history[65]")
+                body["tools"][0]["name"] = "different"
+                self.assertEqual(first_prefix_difference(previous, wire_prefix_fingerprint(body)), "tools")
+                if system:
+                    body[system] = "new"
+                else:
+                    rows[0]["content"] = "new"
+                self.assertEqual(first_prefix_difference(previous, wire_prefix_fingerprint(body)), "system")
+
+
 class RequestPrefixStabilityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -153,6 +183,33 @@ class RequestPrefixStabilityTests(unittest.TestCase):
                 [("main", "a")], [("main", "b")], [None], [None],
             ])
         self.assertNotIn(MODEL_SESSION_SCOPE_OPTION, shared)
+
+    def test_subagent_dispatch_without_usage_never_updates_the_ring(self) -> None:
+        class NoUsage:
+            def complete(self, profile, messages, options, event):
+                self.observed = options.get("observe_network_sends")
+                self.last_diagnostics = {"network_send_count": 2, "endpoint": "private-endpoint"}
+                return "收到"
+
+        model = NoUsage()
+        model.last_usage = {"input_tokens": 99999}
+        events = []
+        worker = SkillAgent(_EmptyCatalog(), self.executor, model.complete, None)
+        _, _, _, usage = worker.run(
+            "子任务", [], {**PROFILE, "kind": "online", "id": "actual-child"}, {"stream": False},
+            {"mode": "auto", "skill_ids": []}, [], "", [], events.append, None, tool_registry=self.registry,
+            run_context={"run_id": "child", "job_id": "child", "depth": 1, "conversation_id": "parent",
+                         "executor": self.executor, "workspace_dir": str(self.workspace)},
+        )
+        self.assertTrue(model.observed)
+        self.assertEqual(usage, {})
+        self.assertFalse(any(item["type"] == "usage" for item in events))
+        observation, = [item["billing"] for item in events if item["type"] == "usage_observation"]
+        self.assertEqual(observation["model_key"], "online:actual-child")
+        self.assertEqual(observation["input_tokens"], 0)
+        self.assertEqual(observation["detail"]["usage_unreported"], 2)
+        self.assertEqual(observation["detail"]["network_retries"], 1)
+        self.assertNotIn("private-", json.dumps(observation))
 
     def test_authorization_snapshot_only_controls_tools_presence(self) -> None:
         authorized = self._capture("逐帧导出", _standard_tools(with_exact=True))

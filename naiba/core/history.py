@@ -13,13 +13,15 @@ import io
 import json
 import sys
 import threading
+from bisect import bisect_left
 from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Any
 
 from naiba.core.attachments import compose_user_content
-from naiba.core.contracts import MetadataKeys
+from naiba.core.contracts import MetadataKeys, NATIVE_COMPACTION_ITEM
 from naiba.core.messages import (
+    INTERJECTION_PREFIX, TRACE_INTERJECTION_ID, interjection_body,
     dependency_message_content, job_wait_message_content, supervised_message_content,
 )
 from naiba.core.diagnostics import _cache_debug_enabled
@@ -442,6 +444,19 @@ def compaction_replay_message(summary_text: str) -> dict[str, Any]:
     }
 
 
+def replay_compaction(marker: dict[str, Any]) -> list[dict[str, Any]]:
+    """同一份标记用于安装前的预算校验和后续重放；旧标记只有文字摘要。"""
+    retained = marker.get("retained_users") or []
+    messages = [{"role": "user", "content": text} for text in retained if isinstance(text, str) and text]
+    summary = compaction_replay_message(str(marker["summary"]))
+    checkpoint = marker.get("native_checkpoint")
+    if isinstance(checkpoint, dict) and checkpoint.get("scope") and checkpoint.get("item"):
+        # 协议层只在来源完全匹配时发送原生项，其他模型只读可移植的文字交接。
+        summary[NATIVE_COMPACTION_ITEM] = checkpoint
+    messages.append(summary)
+    return messages
+
+
 def _content_read_tool_outputs(tool_runs: list[dict[str, Any]]) -> str:
     """把某条 assistant 消息里"内容读取类"工具的结果，按**轮次中原生**的
     ``<untrusted_tool_result>`` 格式还原，供模型跨轮引用。
@@ -550,6 +565,39 @@ def _copy_model_trace_message(
     return out
 
 
+def _match_run_interjections(
+    trace: list[dict[str, Any]],
+    rows: dict[str, tuple[int | None, dict[str, Any]]],
+    covered: set[int],
+) -> list[dict[str, Any]]:
+    """只用同一 Run 实际重放的 user 条目覆盖独立行，保留插话在工具轨迹中的位置。"""
+    visible = []
+    legacy = Counter()
+    for entry in trace:
+        if isinstance(entry, dict) and entry.get("role") == "user":
+            source_id = str(entry.get(TRACE_INTERJECTION_ID) or "")
+            content = entry.get("content")
+            if source_id in rows:
+                position, _ = rows[source_id]
+                if position is None:  # 未消费，哪怕轨迹已追加也不能发送。
+                    continue
+                if content:
+                    covered.add(position)
+            elif not source_id and isinstance(content, str) and content.startswith(INTERJECTION_PREFIX):
+                legacy[content] += 1
+        visible.append(entry)
+    # 旧版轨迹没有 ID。仅在该 Run 的旧插话全部能逐条核对时采用轨迹，
+    # 附件路径和重复次数都要相符。普通提问和带 ID 的记录绝不参与文本匹配。
+    if legacy:
+        old = {position: INTERJECTION_PREFIX + interjection_body(row)
+               for position, row in rows.values()
+               if position is not None and position not in covered
+               and not row["metadata"].get(MetadataKeys.INTERJECTION_SOURCE_ID)}
+        if Counter(old.values()) == legacy:
+            covered.update(old)
+    return visible
+
+
 def build_model_history(
     conversation_messages: list[dict[str, Any]],
     event=None,
@@ -560,6 +608,7 @@ def build_model_history(
     reasoning_replay_turn_chars: int = MODEL_REASONING_REPLAY_TURN_CHARS,
     local_image_brain: bool = False,
     image_encode_cache_mb: int = IMAGE_ENCODE_CACHE_MB_DEFAULT,
+    user_offsets: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Build model history, carrying EVERY user message's own images (all kept).
 
@@ -584,6 +633,9 @@ def build_model_history(
     history: list[dict[str, Any]] = []
     replay_seq = 0
     source_users: dict[str, str] = {}
+    # 独立插话行先按原顺序兜底，直到所属助手消息选定生效的 trace / view。
+    interjections: dict[str, dict[str, tuple[int | None, dict[str, Any]]]] = {}
+    covered_interjections: set[int] = set()
     for item in conversation_messages:
         metadata = item.get("metadata") or {}
         # 「新会话开始」边界：从这里重算上下文（此前的消息一条都不进模型请求，
@@ -596,26 +648,38 @@ def build_model_history(
         if metadata.get(MetadataKeys.SESSION_START):
             history = []
             source_users = {}
+            interjections.clear()
+            covered_interjections.clear()
+            if user_offsets is not None:
+                user_offsets.clear()
             continue
-        # 自动压缩上下文（2026-10-26 计划）：整理标记出现在**被整理区间最后一条消息**上。
-        # 遇到它：此前历史（含本条）替换为一条固定格式的摘要消息，后续消息照常追加。
-        # 摘要在落标记时一次定格，这里逐字节重放——前缀缓存从摘要之后继续有效；
-        # 多个标记最后生效（与 SESSION_START 同口径）。
+        # 整理标记替换此前历史，原文、摘要与模型专用项一起冻结。偏移只供这次运行切分，绝不发给模型。
         compaction = metadata.get(MetadataKeys.COMPACTION)
         if isinstance(compaction, dict) and str(compaction.get("summary") or "").strip():
-            history = [compaction_replay_message(str(compaction["summary"]))]
+            history = replay_compaction(compaction)
+            interjections.clear()
+            covered_interjections.clear()
+            if user_offsets is not None:
+                user_offsets.clear()
             continue
         # 插话（interjection）：落库形态是普通 role=user 行，但**只有被 agent 消费过的
         # 才允许进上下文**。pending（等用户点「引导」）与 stopped（运行取消后冻结）必须
         # 挡在这里——它们是库里真行，不过滤就等于把「用户从没发出的指令」送进下一轮请求。
-        if (metadata.get(MetadataKeys.INTERJECTION)
-                and not metadata.get(MetadataKeys.INTERJECTION_CONSUMED)):
-            continue
+        if metadata.get(MetadataKeys.INTERJECTION):
+            consumed = metadata.get(MetadataKeys.INTERJECTION_CONSUMED)
+            run_id = str(metadata.get(MetadataKeys.RUN_ID) or "")
+            source_id = str(metadata.get(MetadataKeys.INTERJECTION_SOURCE_ID) or item.get("id") or "")
+            if run_id and source_id and item.get("role") == "user":
+                interjections.setdefault(run_id, {})[source_id] = (len(history) if consumed else None, item)
+            if not consumed:
+                continue
         if item.get("role") not in {"user", "assistant"}:
             continue
         content = str(item.get("content") or "")
         if item.get("role") == "user":
             from naiba.core.trace_view import source_user_fingerprint
+            if user_offsets is not None and item.get("id") and not metadata.get(MetadataKeys.INTERJECTION):
+                user_offsets[str(item["id"])] = len(history)
             source_users[str(item.get("id") or "")] = source_user_fingerprint(item)
             content = supervised_message_content(content, metadata.get(MetadataKeys.SUPERVISED_SOURCE))
             content = dependency_message_content(content, metadata.get(MetadataKeys.DEPENDENCY_SOURCE))
@@ -706,8 +770,11 @@ def build_model_history(
             trace = (item.get("metadata") or {}).get(MetadataKeys.TRACE) or []
             if trace:
                 from naiba.core.trace_view import replay_trace
-                trace = replay_trace(trace, (item.get("metadata") or {}).get(MetadataKeys.TRACE_VIEW),
-                                     source_run_id=str(metadata.get(MetadataKeys.RUN_ID) or ""), source_users=source_users)
+                run_id = str(metadata.get(MetadataKeys.RUN_ID) or "")
+                trace = replay_trace(trace, metadata.get(MetadataKeys.TRACE_VIEW),
+                                     source_run_id=run_id, source_users=source_users)
+                if run_id in interjections:
+                    trace = _match_run_interjections(trace, interjections[run_id], covered_interjections)
             if trace:
                 # 整轮软闸门：一条 assistant 消息重放的整条 trace 算一个轮次
                 # （实测平均 9.92 条模型消息、其中 2.87 条带思考）。
@@ -746,4 +813,10 @@ def build_model_history(
                 history.append(message)
         else:
             history.append(message)
+    if covered_interjections:
+        if user_offsets is not None:
+            removed = sorted(covered_interjections)
+            for key, offset in user_offsets.items():
+                user_offsets[key] = offset - bisect_left(removed, offset)
+        return [entry for index, entry in enumerate(history) if index not in covered_interjections]
     return history

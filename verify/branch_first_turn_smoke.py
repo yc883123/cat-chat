@@ -1,111 +1,121 @@
-"""分支对话继承「首轮上下文」折叠卡冒烟的自编排入口（随仓库发布的可复用资产）。
-
-用**独立数据目录**（`verify/branch_first_turn_tmp/`）起源码 server，避免污染开发库
-`data/chat.db`：先按 v16 口径播种一个会话（4 条消息 + 会话级 first_turn），
-跑 branch_first_turn_smoke.cjs 验证「原会话显示折叠卡 → 分支后新会话也显示」，
-跑完还原 config.json 并删除临时数据目录。
+"""用独立源码实例和 Edge 验证分支首轮上下文、重选 Agent 后的首发权限。
 
 用法：.venv\\Scripts\\python.exe verify\\branch_first_turn_smoke.py
+配置、数据库、工作区和基础冒烟截图均在本次临时目录内，模型目录与回复只用进程内替身。
 """
 from __future__ import annotations
 
-import json
 import os
-import shutil
 import subprocess
 import sys
-import time
-import urllib.request
+import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))  # 直接跑本脚本时也能 import naiba
-PORT = 8795
-BASE = f"http://127.0.0.1:{PORT}"
-DATA_DIR = ROOT / "verify" / "branch_first_turn_tmp"
-SYSTEM_TEXT = "【分支冒烟】这是首轮系统提示词原文"
+sys.path.insert(0, str(ROOT))
+
+from naiba.app import NaibaChatApp
+from naiba.config import ConfigStore
+from naiba.http import AppHTTPServer, RequestHandler
+from naiba.paths import PathContext
+
+SYSTEM_TEXT = "【分支冒烟】这是首轮系统提示词原文\n保留 <分支>、& 和  两个空格。"
+READER_ID = "branch-reader"
+REPLY = "分支首发的离线回复。"
 
 
-def wait_health(deadline: float = 60.0) -> bool:
-    end = time.time() + deadline
-    while time.time() < end:
-        try:
-            with urllib.request.urlopen(f"{BASE}/api/health", timeout=2) as response:
-                if response.status == 200:
-                    return True
-        except Exception:  # noqa: BLE001 - 启动期连接失败是预期分支
-            time.sleep(0.5)
-    return False
+class Handler(RequestHandler):
+    def log_message(self, *_args):
+        pass
 
 
-def seed() -> None:
-    from naiba.storage.store import ChatStorage
-
-    storage = ChatStorage(DATA_DIR / "chat.db")
-    conversation = storage.create_conversation("分支冒烟会话")
-    storage.add_message(conversation["id"], "user", "第一问：请介绍这个项目")
-    storage.add_message(conversation["id"], "assistant", "第一答：这是冒烟用的历史消息。")
-    storage.add_message(conversation["id"], "user", "第二问：继续")
-    storage.add_message(conversation["id"], "assistant", "第二答：继续的回复。")
-    storage.set_conversation_first_turn(conversation["id"], {
+def seed(app: NaibaChatApp, base: str) -> str:
+    # 只替换模型边界；分支、设置、发送和权限固化都走真实后端。
+    app.models.list_online_models = lambda profile: [{"id": profile["model"], "name": profile["model"]}]
+    app.models.complete = lambda *_args, **_kwargs: REPLY
+    profile = app.config.upsert_model_profile({
+        "id": "branch", "kind": "online", "name": "离线冒烟模型", "model": "branch-fixture",
+        "base_url": f"{base}/v1", "request_format": "openai_chat", "api_key": "fixture-only",
+        "supports_images": False,
+    })
+    app.config.upsert_agent({"id": READER_ID, "name": "分支限读", "tool_scope": ["read_file"]})
+    source, status = app.api_create_conversation({
+        "title": "分支冒烟会话", "chat_mode": "smart", "permission_mode": "auto",
+        "model_key": profile["model_key"], "model_name": profile["model"],
+    })
+    if status != 201:
+        raise AssertionError(source)
+    cid = source["id"]
+    storage = app.storage
+    storage.add_message(cid, "user", "第一问：请介绍这个项目")
+    storage.add_message(cid, "assistant", "第一答：这是冒烟用的历史消息。")
+    storage.add_message(cid, "user", "第二问：继续")
+    storage.add_message(cid, "assistant", "第二答：继续的回复。")
+    storage.set_conversation_first_turn(cid, {
         "system": SYSTEM_TEXT,
         "tools": [{"name": "read_file", "description": "读取文本文件。"}],
         "options": {"temperature": 0.7},
-        "model_key": "online:demo",
-        "agent_name": "通用 Agent",
+        "model_key": profile["model_key"],
+        "agent_name": "全能助手",
         "skills": [],
     })
+    return cid
+
+
+def verify_first_sends(app: NaibaChatApp, source_id: str) -> None:
+    branches = [c for c in app.storage.list_conversations()
+                if c["branched_from_id"] == source_id and c["chat_mode"] == "pro"]
+    if not branches:
+        raise AssertionError("未找到更换 Agent 的分支")
+    for branch in branches:
+        snapshot = app.storage.first_chat_run_snapshot(branch["id"]) or {}
+        actual = (snapshot.get("agent", {}).get("id"), snapshot.get("permission_mode"), snapshot.get("allowed_tools"))
+        if actual != (READER_ID, "confirm", ["read_file"]) or branch["enabled_tool_ids"] != ["read_file"]:
+            raise AssertionError(f"首发快照或固化工具集错误：{actual}, {branch['enabled_tool_ids']}")
+    print(f"PASS  {len(branches)} 个重选分支的首发快照均为分支限读、逐次确认、仅 read_file", flush=True)
 
 
 def main() -> int:
-    config_path = ROOT / "config.json"
-    original_config = config_path.read_bytes()
-    shutil.rmtree(DATA_DIR, ignore_errors=True)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    config = json.loads(original_config.decode("utf-8"))
-    config.update({"host": "127.0.0.1", "port": PORT, "data_dir": str(DATA_DIR)})
-    config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    # 从改完 config.json 起，**任何异常路径都必须还原**（包括播种）——
-    # 曾经把 seed() 放在 try 之外，播种一抛异常就把开发配置留在临时端口/临时目录上。
-    code = 1
-    server: subprocess.Popen | None = None
-    log = (ROOT / "verify" / "branch_first_turn_smoke_server.log").open("w", encoding="utf-8")
-    try:
-        seed()
-        env = dict(os.environ)
-        env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
-        server = subprocess.Popen(  # noqa: S603 - 固定 argv
-            [sys.executable, "server.py", "--host", "127.0.0.1", "--port", str(PORT)],
-            cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT, env=env,
-        )
-        if not wait_health():
-            print(f"server 未就绪（日志见 {log.name}）")
-            return 1
-        node_env = dict(os.environ)
-        node_env["NODE_PATH"] = str(Path.home() / "node_modules")
-        node_env["NAIBA_SMOKE_BASE"] = BASE
-        node_env["NAIBA_FIRST_TURN_TEXT"] = SYSTEM_TEXT
-        node = subprocess.run(  # noqa: S603 - 固定 argv
-            ["node", str(ROOT / "verify" / "branch_first_turn_smoke.cjs")],
-            cwd=str(ROOT), env=node_env, check=False,
-        )
-        code = node.returncode
-    finally:
-        if server is not None:
-            server.terminate()
-            try:
-                server.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait(timeout=10)
-        log.close()
-        # 还原现场：config.json（main_entry 会把 host/port 写回）与临时数据目录。
-        config_path.write_bytes(original_config)
-        shutil.rmtree(DATA_DIR, ignore_errors=True)
-        print(f"已还原 config.json 并清理 {DATA_DIR.name}"
-              f"；server 已退出（exit={server.returncode if server else 'n/a'}）")
-    return code
+    with tempfile.TemporaryDirectory(prefix="branch_first_turn_") as tmp:
+        root = Path(tmp)
+        paths = PathContext.local(root, root / "config.json")
+        paths.public_dir = ROOT / "public"
+        config = ConfigStore(paths.config_path, paths=paths)
+        config.data.update({
+            "host": "127.0.0.1", "port": 0, "access_token": "", "data_dir": str(paths.data_dir),
+            "workspace_dir": str(root / "workspace"), "skills_dirs": [], "mcp_servers": [],
+        })
+        config.data["studio"]["view"] = "studio"  # 覆盖启动时先加载会话、再恢复工作台的场景。
+        config.save()
+        app = NaibaChatApp(paths=paths)
+        try:
+            with AppHTTPServer(("127.0.0.1", 0), Handler, app) as server:
+                server.daemon_threads = False  # server_close 等待请求释放临时库。
+                base = f"http://127.0.0.1:{server.server_port}"
+                app.config.data["port"] = server.server_port
+                source_id = seed(app, base)
+                env = {
+                    **os.environ, "NODE_PATH": str(Path.home() / "node_modules"),
+                    "NAIBA_SMOKE_BASE": base, "NAIBA_SMOKE_OUTPUT": tmp, "NAIBA_SMOKE_BROWSER_CHANNEL": "msedge",
+                    "NAIBA_SMOKE_SRC_ID": source_id, "NAIBA_FIRST_TURN_TEXT": SYSTEM_TEXT,
+                    "NAIBA_SMOKE_READER_ID": READER_ID, "NAIBA_SMOKE_REPLY": REPLY,
+                }
+                thread = threading.Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    for script in ("branch_first_turn_smoke.cjs", "browser_smoke.cjs"):
+                        result = subprocess.run(["node", str(ROOT / "verify" / script)], cwd=ROOT, env=env, timeout=120)
+                        if result.returncode:
+                            return result.returncode
+                        if script == "branch_first_turn_smoke.cjs":
+                            verify_first_sends(app, source_id)
+                finally:
+                    server.shutdown()
+                    thread.join()
+        finally:
+            app.stop()
+    return 0
 
 
 if __name__ == "__main__":

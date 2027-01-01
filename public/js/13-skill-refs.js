@@ -81,11 +81,29 @@ export function highlightComposerRefsHtml(text) {
   return out;
 }
 
+// 只记录程序实际插入的 /引用。切换界面不动草稿；进入智能对话时不带入上一 Agent 的预设。
+let presetRefs = [];
+function presetStillPresent(value, { start, text }) {
+  const end = start + text.length;
+  return value.startsWith(text, start) && (!start || /\s/.test(value[start - 1]))
+    && (end === value.length || /\s/.test(value[end]));
+}
+
+export function withoutAgentPresets(value) {
+  for (const ref of [...presetRefs].reverse()) {
+    if (!presetStillPresent(value, ref)) continue;
+    const end = ref.start + ref.text.length;
+    value = value.slice(0, ref.start) + value.slice(end + (value[end] === ' ' ? 1 : 0));
+  }
+  return value;
+}
+
 export function renderInputMirror() {
   const mirror = $('#inputMirror');
   const input = $('#messageInput');
   if (!mirror || !input) return;
   const value = input.value;
+  if (presetRefs.length) presetRefs = presetRefs.filter(ref => presetStillPresent(value, ref));
   // 空内容时用一个零宽字符撑起镜像层；非空时只放原文本（不额外追加零宽字符，避免影响换行）。
   mirror.innerHTML = value ? highlightComposerRefsHtml(value) : '\u200b';
   syncComposerMirrorScroll();
@@ -317,6 +335,7 @@ export function prefillPresetSkillsInComposer(conversation) {
   const skills = skillList().filter((s) => presetIds.has(String(s.id)));
   if (!skills.length) return;
   input.value = skills.map((s) => '/' + (s.ref || s.name)).join(' ') + ' ';
+  presetRefs = tokenizeSkillRefs(input.value);
   resizeTextarea();
   renderInputMirror();
   input.setSelectionRange(input.value.length, input.value.length);
@@ -338,6 +357,7 @@ export function appendPresetSkillsToComposer(agentId) {
   const refs = skills.filter((s) => !have.has(String(s.id))).map((s) => '/' + (s.ref || s.name));
   if (!refs.length) return;
   input.value = existing ? existing + ' ' + refs.join(' ') : refs.join(' ');
+  presetRefs.push(...tokenizeSkillRefs(input.value).filter(ref => ref.start >= existing.length));
   resizeTextarea();
   renderInputMirror();
   input.setSelectionRange(input.value.length, input.value.length);

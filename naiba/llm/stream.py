@@ -14,6 +14,7 @@ import re
 from typing import Any, Callable
 
 from naiba.core import text_fences
+from naiba.core.contracts import NativeCompactionItem
 from naiba.core.diagnostics import (
     _debug_empty_stream_evidence,
     _debug_tool_call_census,
@@ -23,7 +24,7 @@ from naiba.core.text_fences import (
     parse_fence_open,
     partial_fence_opener_length,
 )
-from naiba.llm.protocols import ProtocolMixins
+from naiba.llm.protocols import ProtocolMixins, native_compaction_item
 
 StatusCallback = Callable[[dict[str, Any]], None]
 
@@ -231,6 +232,15 @@ class EmptyModelStreamError(RuntimeError):
             self.reasoning_chars = max(0, int(reasoning_chars or 0))
         except (TypeError, ValueError):
             self.reasoning_chars = 0
+
+
+class NativeCompactionError(RuntimeError):
+    """整理协议失败不重放；仅保留已上报的用量，不回显上游包。"""
+
+    def __init__(self, message: str, usage: dict[str, int], finish_reason: str = "") -> None:
+        super().__init__(message)
+        self.usage = usage
+        self.finish_reason = finish_reason
 
 
 class ContextOverflowError(RuntimeError):
@@ -772,6 +782,76 @@ class StreamMixins:
 
 
     @staticmethod
+    def _read_native_compaction_sse(response: Any) -> tuple[NativeCompactionItem, dict[str, int]]:
+        """仅收取整理结果。done 可先到，但必须等到整次 Responses 成功完成才交付。"""
+        usage: dict[str, int] = {}
+        candidates = []
+        event = ""
+        for line in response:
+            line = line.strip()
+            if line.startswith(b"event:"):
+                event = line[6:].strip().decode("ascii", errors="replace")
+                continue
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if not data:
+                continue
+            if data == b"[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                raise NativeCompactionError("原生压缩事件损坏", usage) from None
+            if not isinstance(chunk, dict):
+                raise NativeCompactionError("原生压缩事件格式无效", usage)
+            kind = chunk.get("type") or event
+            event = ""
+            usage = ProtocolMixins._online_usage("codex_responses", chunk) or usage
+            result = chunk.get("response", chunk)
+            if not isinstance(result, dict):
+                raise NativeCompactionError("原生压缩响应格式无效", usage)
+            # completed 不能盖掉中继在外层或内层另外报告的失败、截断信号。
+            states = {str(part[key]).strip().lower() for part in (chunk, result)
+                      for key in ("status", "finish_reason", "stop_reason") if part.get(key)}
+            error = chunk.get("error") or result.get("error")
+            if (error or kind in ("error", "response.error", "response.failed", "response.cancelled", "response.canceled")
+                    or states.intersection({"failed", "cancelled", "canceled", "error"})):
+                if is_context_overflow(error or chunk.get("message")):
+                    raise ContextOverflowError("原生压缩超出上下文窗口")
+                raise NativeCompactionError("原生压缩请求失败", usage, "failed")
+            if (kind == "response.incomplete" or chunk.get("incomplete_details") or result.get("incomplete_details")
+                    or states.intersection(ProtocolMixins._LENGTH_FINISH_REASONS)):
+                raise NativeCompactionError("原生压缩响应被截断", usage, "length")
+            if kind == "response.output_item.done":
+                candidates.append(chunk.get("item"))
+            if kind != "response.completed":
+                continue
+            output = result.get("output", [])
+            if result.get("status", "completed") != "completed" or not isinstance(output, list):
+                raise NativeCompactionError("原生压缩未正常完成", usage, "failed")
+            # done 和 completed 是同一结果的两种投影，各自只能含一项。部分中继两处
+            # 均不发 id，这时必须连附加字段也完全相同，不能只凭空 id 判重。
+            selected = original = None
+            for source in (candidates, output):
+                seen = False
+                for value in source:
+                    if isinstance(value, dict) and value.get("type") != "compaction":
+                        continue
+                    item = native_compaction_item(value)
+                    if item is None:
+                        raise NativeCompactionError("原生压缩结果无效", usage)
+                    if seen:
+                        raise NativeCompactionError("原生压缩返回了多个结果", usage)
+                    if selected is not None and (item != selected or (not item.get("id") and value != original)):
+                        raise NativeCompactionError("原生压缩结果不一致", usage)
+                    selected, original, seen = item, value, True
+            if selected is None:
+                raise NativeCompactionError("原生压缩未返回压缩项", usage)
+            return selected, usage
+        raise NativeCompactionError("原生压缩缺少完成事件", usage)
+
+    @staticmethod
     def _read_sse_response(
         response: Any,
         request_format: str,
@@ -779,6 +859,9 @@ class StreamMixins:
         reasoning_break_chars: float = 0.0,
         progress: dict[str, Any] | None = None,
         raw_content: _RawContentCapture | None = None,
+        *,
+        native_compaction: bool = False,
+        private_wire: bool = False,
     ) -> dict[str, Any]:
         """Collect SSE chunks while forwarding only ordinary prose to the chat client.
 
@@ -790,6 +873,9 @@ class StreamMixins:
         ``reasoning_break_chars``：思考预算熔断（见 ``_break_on_runaway_reasoning``）；
         纯解析层不读 options，由调用处透传。
         """
+        if native_compaction:
+            item, usage = StreamMixins._read_native_compaction_sse(response)
+            return {"item": item, "usage": usage}
         chunks: list[dict[str, Any]] = []
         full_content_parts: list[str] = []
         guard = _ProtocolStreamGuard()
@@ -826,9 +912,15 @@ class StreamMixins:
             # 只会以「流式响应中没有文本内容」收场。
             error = chunk.get("error")
             if error not in (None, "", False, {}, []):
+                if private_wire:
+                    if is_context_overflow(error):
+                        raise ContextOverflowError("Responses 超出上下文窗口")
+                    raise RuntimeError("Responses 流式请求失败")
                 raise _stream_error(
                     _STREAM_SOURCE_LABELS.get(request_format, "模型服务"), error
                 )
+            if request_format == "codex_responses":
+                chunk = ProtocolMixins._ordinary_responses_output(chunk)
             chunks.append(chunk)
             event_type = str(chunk.get("type") or "")
             if event_type == "message_stop" or (
@@ -950,7 +1042,8 @@ class StreamMixins:
         # 「模型真发空参」与「中转丢 delta 致解析丢参」从此可用证据定责。
         # 只在确实收到原生工具调用时普查（无调用则无事可查，也不打扰既有证据口径）。
         if request_format == "codex_responses" and native_tool_calls:
-            _debug_tool_call_census(request_format, chunks, native_tool_calls, status)
+            if not private_wire:
+                _debug_tool_call_census(request_format, chunks, native_tool_calls, status)
             # 空参权威对账（2026-10-14 会话 1c3ffe51 事故）：部分中转只发
             # output_item.added（arguments 恒空串）不发 function_call_arguments.delta，
             # 全部调用被解析成 {}，模型空参连发至熔断。用流末权威事件回填「有名无参」
@@ -965,7 +1058,7 @@ class StreamMixins:
             content = aggregated_action
         else:
             content = StreamMixins._clean_content("".join(full_content_parts))
-        if not content and not native_tool_calls and not aggregated_action:
+        if not private_wire and not content and not native_tool_calls and not aggregated_action:
             # 空流（正文为空）时按 debug 开关留存脱敏响应证据（默认关闭）：
             # 区分「上游真的没回内容」与「分片里有文本但解析丢了」。
             _debug_empty_stream_evidence(request_format, chunks, status)

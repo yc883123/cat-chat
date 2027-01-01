@@ -1344,6 +1344,7 @@ export function populateRuntimeSettings() {
   }
   // 自动整理上下文：三项都要原样回显（off / 30 等都不是「空值回落」场景）。
   const compaction = settings.auto_compaction || {};
+  if ($('#autoCompactionAdaptive')) $('#autoCompactionAdaptive').checked = compaction.adaptive === true;
   if ($('#autoCompactionMode')) {
     $('#autoCompactionMode').value = String(compaction.mode || 'auto');
   }
@@ -1466,6 +1467,12 @@ export function syncRuntimeUi() {
     panel.querySelectorAll('input[name="autoCompactionModeUi"]').forEach((radio) => {
       radio.checked = radio.value === modeSelect.value;
     });
+    const adaptive = panel.querySelector('#autoCompactionAdaptive');
+    if (adaptive) {
+      adaptive.disabled = modeSelect.value !== 'auto';
+      // 只切换显示，不丢掉用户上次填写的固定保留轮数。
+      panel.querySelector('#autoCompactionRetain').closest('.rt-row').hidden = !adaptive.disabled && adaptive.checked;
+    }
   }
 
   // 阈值刻度：提醒线与整理线。
@@ -1506,6 +1513,7 @@ export function syncRuntimeUi() {
     // 种子模板是用户自己写的内容，不参与「是否偏离默认」的判定，也不会被恢复默认清掉。
     const nonDefault = panel.querySelectorAll('.rt-num.changed').length > 0
       || panel.querySelector('#autoCompactionMode')?.value !== 'auto'
+      || panel.querySelector('#autoCompactionAdaptive')?.checked
       || !panel.querySelector('#proxySystem')?.checked
       || Boolean(panel.querySelector('#imageUploadOriginal')?.checked);
     resetAll.disabled = !(dirty || nonDefault);
@@ -1530,6 +1538,8 @@ export function resetRuntimeDefaults() {
   });
   const modeSelect = panel.querySelector('#autoCompactionMode');
   if (modeSelect) modeSelect.value = 'auto';
+  const adaptive = panel.querySelector('#autoCompactionAdaptive');
+  if (adaptive) adaptive.checked = false;
   const system = panel.querySelector('#proxySystem');
   if (system) system.checked = true;
   const original = panel.querySelector('#imageUploadOriginal');
@@ -2383,6 +2393,13 @@ function usageRenderProviders() {
   }
 }
 
+function usageCacheStatus(row) {
+  const missing = Number(row.cache_unreported || 0);
+  if (missing > 0) return Number(row.usage_reported) > missing ? '部分未上报' : '未上报';
+  if (row.cached_tokens == null || (!Number(row.input_tokens) && Number(row.usage_unreported))) return '未上报';
+  return '';
+}
+
 /* 缓存命中率：按当前维度的系列横向条（cached / input）。 */
 function usageRenderCache(agg) {
   const box = $('#usageCacheBox');
@@ -2398,15 +2415,17 @@ function usageRenderCache(agg) {
     const key = String(row.model_key || '');
     const seriesKey = byProvider ? key.split(':', 2)[1] || key || '?' : key;
     const name = byProvider ? (row.provider_name || seriesKey) : (row.model_name || key);
-    const item = acc.get(seriesKey) || { name, input_tokens: 0, cached_tokens: 0 };
+    const item = acc.get(seriesKey) || { name, input_tokens: 0, cached_tokens: 0, cache_unreported: 0, usage_reported: 0 };
     item.input_tokens += Number(row.input_tokens || 0);
     item.cached_tokens += Number(row.cached_tokens || 0);
+    item.cache_unreported += Number(row.cache_unreported || (row.cached_tokens == null ? 1 : 0));
+    item.usage_reported += Number(row.usage_reported || 0);
     acc.set(seriesKey, item);
   }
   const rows = [...acc.values()]
-    .map((item) => ({ ...item, rate: item.input_tokens ? item.cached_tokens / item.input_tokens : 0 }))
     .filter((item) => item.input_tokens > 0)
-    .sort((a, b) => b.rate - a.rate);
+    .map((item) => ({ ...item, rate: usageCacheStatus(item) ? null : item.cached_tokens / item.input_tokens }))
+    .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1));
   if (!rows.length) {
     box.appendChild(usageEmptySvg(W, 80, '暂无数据。'));
     return;
@@ -2420,9 +2439,9 @@ function usageRenderCache(agg) {
     name.textContent = row.name;
     svg.appendChild(name);
     svg.appendChild(usageSvgEl('rect', { x: padL, y: y + 3, width: bw, height: 13, rx: 4, fill: 'var(--surface-2)' }));
-    svg.appendChild(usageSvgEl('rect', { x: padL, y: y + 3, width: Math.max(bw * row.rate, 1), height: 13, rx: 4, fill: 'var(--success)', opacity: 0.8 }));
+    if (row.rate > 0) svg.appendChild(usageSvgEl('rect', { x: padL, y: y + 3, width: Math.max(bw * row.rate, 1), height: 13, rx: 4, fill: 'var(--success)', opacity: 0.8 }));
     const val = usageSvgEl('text', { x: padL + bw + 8, y: y + 14, 'font-size': 11.5, fill: 'var(--muted)', 'font-variant-numeric': 'tabular-nums' });
-    val.textContent = `${(row.rate * 100).toFixed(1)}%（缓存 ${usageFmtTok(row.cached_tokens)}）`;
+    val.textContent = usageCacheStatus(row) || `${(row.rate * 100).toFixed(1)}%（缓存 ${usageFmtTok(row.cached_tokens)}）`;
     svg.appendChild(val);
   });
   box.appendChild(svg);
@@ -2559,14 +2578,15 @@ function usageRenderTable() {
     ? rows.map((row) => {
       const input = Number(row.input_tokens || 0);
       const cached = Number(row.cached_tokens || 0);
-      const rate = input ? `${((cached / input) * 100).toFixed(1)}%` : '—';
+      const cacheStatus = usageCacheStatus(row);
+      const rate = cacheStatus || (input ? `${((cached / input) * 100).toFixed(1)}%` : '—');
       const label = byProvider
         ? (row.provider_name || row.provider_id || '未知供应商')
         : (row.model_name || row.model_key || '未知模型');
       const costCell = row.priced
         ? escapeHtml(byProvider ? (usageCostsLabel(row.costs) || '—') : usageCostLabel(row.cost))
         : '<span class="usage-unpriced-cell">未定价</span>';
-      return `<tr><td>${escapeHtml(label)}</td>${usageNumCell(row.turns)}${usageNumCell(row.requests)}${usageNumCell(input)}${usageNumCell(cached)}${usageNumCell(row.output_tokens)}<td>${rate}</td><td>${costCell}</td></tr>`;
+      return `<tr><td>${escapeHtml(label)}</td>${usageNumCell(row.turns)}${usageNumCell(row.requests)}${usageNumCell(input)}${cacheStatus ? '<td>—</td>' : usageNumCell(cached)}${usageNumCell(row.output_tokens)}<td>${rate}</td><td>${costCell}</td></tr>`;
     }).join('')
     : '<tr><td colspan="8" class="usage-empty">暂无数据——开始对话后这里会出现统计。</td></tr>';
 }
@@ -2593,8 +2613,9 @@ function usageRenderKpi(agg) {
   setText('usageKpiTokensSub', `输入 ${usageFmtTok(input)} · 输出 ${usageFmtTok(output)}`);
   setText('usageKpiRpm', (requests / minutes).toFixed(2));
   setText('usageKpiTpm', ((input + output) / minutes / 1000).toFixed(1));
-  setText('usageKpiCache', input ? `${((cached / input) * 100).toFixed(1)}%` : '—');
-  setText('usageKpiCacheSub', `缓存输入 ${usageFmtTok(cached)} / 总输入 ${usageFmtTok(input)}`);
+  const cacheStatus = usageCacheStatus(totals);
+  setText('usageKpiCache', cacheStatus || (input ? `${((cached / input) * 100).toFixed(1)}%` : '—'));
+  setText('usageKpiCacheSub', cacheStatus ? `总输入 ${usageFmtTok(input)}` : `缓存输入 ${usageFmtTok(cached)} / 总输入 ${usageFmtTok(input)}`);
 }
 
 /* 总渲染：窗口标签 + KPI + 全部图表 + 明细表。维度/图例切换不重新请求。 */
@@ -5059,6 +5080,7 @@ export async function saveRuntimeSettings() {
     // 不因为「这次没提交」被重置回默认（服务端 resolve_settings 只兜底不记忆）。
     auto_compaction: {
       mode: String($('#autoCompactionMode')?.value || 'auto'),
+      adaptive: Boolean($('#autoCompactionAdaptive')?.checked),
       threshold_percent: Number($('#autoCompactionThreshold')?.value || 70),
       retain_turns: Number($('#autoCompactionRetain')?.value || 3),
       ...(Number(state.bootstrap?.settings?.auto_compaction?.summary_max_tokens) > 0
@@ -6105,6 +6127,10 @@ function fillModelOverrideFields(override = {}, modelName = '') {
   const expandedEfforts = Array.isArray(override?.reasoning_efforts) ? override.reasoning_efforts : [];
   $('#modelOverrideSupportsXhigh').checked = expandedEfforts.includes('xhigh');
   $('#modelOverrideSupportsMax').checked = expandedEfforts.includes('max');
+  const native = $('#modelOverrideNativeCompaction');
+  native.disabled = modelOverrideSession.provider?.request_format !== 'codex_responses';
+  $('#modelOverrideNativeField').hidden = native.disabled;
+  native.checked = !native.disabled && override?.native_compaction === true;
   if (override?.supports_images === true) $('#modelOverrideSupportsImages').value = 'true';
   else if (override?.supports_images === false) $('#modelOverrideSupportsImages').value = 'false';
   else if (override?.supports_images === 'auto') $('#modelOverrideSupportsImages').value = 'auto';
@@ -6157,6 +6183,14 @@ function collectModelOverrideFormValue() {
   if (img === 'true') override.supports_images = true;
   else if (img === 'false') override.supports_images = false;
   else if (img === 'auto') override.supports_images = 'auto';
+  const native = $('#modelOverrideNativeCompaction');
+  const savedNative = modelOverrideSession.existingOverrides[modelName]?.native_compaction;
+  // 只认显式布尔值。切换协议后编辑其他参数仍保留原声明，隐藏的控件不能开启能力。
+  if (!native.disabled && (native.checked || typeof savedNative === 'boolean' || Object.keys(override).length)) {
+    override.native_compaction = native.checked;
+  } else if (typeof savedNative === 'boolean') {
+    override.native_compaction = savedNative;
+  }
   return { modelName, override };
 }
 
@@ -6228,7 +6262,7 @@ export function openProviderModelOverrideEditor(modelName = '') {
   const initialModel = String(modelName || '').trim() || (!providerModelOverridesDraft[currentSelected] ? currentSelected : '');
   openModelOverrideDialog({
     mode: 'draft',
-    provider: { name: $('#providerName')?.value?.trim() || '当前供应商' },
+    provider: { name: $('#providerName')?.value?.trim() || '当前供应商', request_format: $('#providerFormat').value },
     modelName: initialModel,
     candidates: [currentSelected, ...catalogIds],
     modelLabels: new Map(modelSelectCatalog(select).map((item) => [item.id, item.label])),
@@ -6350,7 +6384,11 @@ export function bindModelOverrideDialog() {
     const existing = modelOverrideSession.existingOverrides[name];
     updateModelOverrideDisplayName(name);
     if (existing) fillModelOverrideFields(existing, name);
-    else updateModelOverrideCapabilityHints(name);
+    else {
+      // 更换模型 ID 时，不能把刚查看过的另一个模型的显式能力带过去。
+      $('#modelOverrideNativeCompaction').checked = false;
+      updateModelOverrideCapabilityHints(name);
+    }
   });
   $('#modelOverrideSupportsImages')?.addEventListener('change', () => {
     updateModelOverrideCapabilityHints($('#modelOverrideModel')?.value || '');

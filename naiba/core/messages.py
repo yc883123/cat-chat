@@ -12,6 +12,10 @@ from typing import Any
 # 协作群内部消息，不进入普通会话的 metadata。
 CREW_WORK = 'work'
 
+# 普通 Run 的插话在 trace / trace_view 中携带原消息 ID；仅用于历史配对，不发给供应商。
+TRACE_INTERJECTION_ID = "_interjection_id"
+INTERJECTION_PREFIX = "用户插话（优先处理，并根据新指令继续当前任务）：\n"
+
 # 全部 metadata 键的权威清单（新增键同步更新本表与 MetadataKeys）。
 MESSAGE_METADATA_KEYS: tuple[str, ...] = (
     "attachments",
@@ -58,6 +62,7 @@ MESSAGE_METADATA_KEYS: tuple[str, ...] = (
     "interjection",
     "interjection_guided",
     "interjection_consumed",
+    "interjection_source_id",
     "interjection_stopped",
     # 服务端自动续办来源；只能由内部 submit_chat 参数写入，HTTP 消息载荷无权设置。
     "supervised_source",
@@ -129,6 +134,8 @@ class MetadataKeys:
     INTERJECTION = "interjection"
     INTERJECTION_GUIDED = "interjection_guided"
     INTERJECTION_CONSUMED = "interjection_consumed"
+    # 消费时固定原消息 ID，分支会重建行 ID，但沿用原 Run 和轨迹。
+    INTERJECTION_SOURCE_ID = "interjection_source_id"
     INTERJECTION_STOPPED = "interjection_stopped"
     SUPERVISED_SOURCE = "supervised_source"
     DEPENDENCY_SOURCE = "dependency_source"
@@ -146,6 +153,21 @@ class MetadataKeys:
     GOAL_INPUT_KIND = "goal_input_kind"
     GOAL_INPUT_CONSUMED = "goal_input_consumed"
     PERFORMANCE = "performance"
+
+
+def interjection_body(item: dict[str, Any]) -> str:
+    """消费时的原文和附件路径；旧轨迹没有 ID 时也据此核对同一 Run 的完整插话。"""
+    content = str(item.get("content") or "").strip()
+    attachments = (item.get("metadata") or {}).get(MetadataKeys.ATTACHMENTS) or []
+    paths = [
+        str(attachment.get("path") or attachment.get("source") or "").strip()
+        for attachment in attachments
+        if isinstance(attachment, dict)
+        and str(attachment.get("path") or attachment.get("source") or "").strip()
+    ]
+    if paths:
+        content += "\n\n[插话附带文件]\n" + "\n".join(paths)
+    return content
 
 
 def is_local_compaction_ignored(row: dict[str, Any]) -> bool:
@@ -226,7 +248,12 @@ def strip_message_traces(messages: list[dict[str, Any]] | None) -> int:
         if not isinstance(message, dict):
             continue
         metadata = message.get("metadata")
-        if isinstance(metadata, dict) and MetadataKeys.TRACE in metadata:
-            metadata.pop(MetadataKeys.TRACE, None)
-            stripped += 1
+        if isinstance(metadata, dict):
+            marker = metadata.get(MetadataKeys.COMPACTION)
+            if isinstance(marker, dict):
+                marker.pop("native_checkpoint", None)
+                marker.pop("retained_users", None)
+            if MetadataKeys.TRACE in metadata:
+                metadata.pop(MetadataKeys.TRACE, None)
+                stripped += 1
     return stripped

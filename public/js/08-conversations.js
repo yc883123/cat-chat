@@ -1424,11 +1424,14 @@ export async function createConversation(workspaceGroup = '', workspaceDir = '',
   const generation = beginConversationNavigation('__new__');
   detachRunSubscription();
   hideChoiceButtons();
+  // 在第一次 await 前冻结新对话偏好。智能只用全能助手，不能把它当作下次专业对话的默认 Agent。
+  const chatMode = state.chatModePreference === 'pro' ? 'pro' : 'smart';
   const knownAgentIds = new Set((state.bootstrap?.agents || []).map((a) => String(a.id)));
-  const prevAgentId = state.conversations.find((c) => String(c.id) === state.conversationId)?.agent_id;
+  const previous = state.conversations.find((c) => String(c.id) === state.conversationId);
+  const prevAgentId = previous?.chat_mode === 'smart' ? '' : previous?.agent_id;
   const defaultAgentId = String(state.bootstrap?.default_agent_id || '');
-  // 新建会话默认沿用上一个会话使用的 Agent；若其已被删除则回退默认/首个，避免把失效 id 发给后端。
-  const nextAgentId = String(
+  // 专业对话沿用上一个专业会话使用的 Agent；若其已被删除则回退默认/首个。
+  const nextAgentId = chatMode === 'smart' ? 'master' : String(
     (prevAgentId && knownAgentIds.has(String(prevAgentId)) && String(prevAgentId))
     || (knownAgentIds.has(defaultAgentId) && defaultAgentId)
     || (state.bootstrap?.agents?.[0]?.id) || ''
@@ -1443,6 +1446,7 @@ export async function createConversation(workspaceGroup = '', workspaceDir = '',
       permission_mode: 'auto',
       web_search_enabled: false,
       deep_reasoning_enabled: false,
+      chat_mode: chatMode,
       agent_id: nextAgentId,
       model_key: model.model_key,
       model_name: model.model_name,
@@ -1483,7 +1487,7 @@ export async function createConversation(workspaceGroup = '', workspaceDir = '',
   state.conversationSnapshot = conversationSnapshot(conversation);
   document.dispatchEvent(new CustomEvent('naiba:conversation-changed', { detail: { id: conversation.id, created: true } }));
   closeSidebar();
-  if (prefillSkills) prefillPresetSkillsInComposer(conversation);
+  if (prefillSkills && chatMode === 'pro' && !state.smartConversation) prefillPresetSkillsInComposer(conversation);
   $('#messageInput').focus();
   return true;
 }
@@ -2389,6 +2393,8 @@ export async function deleteConversation(id) {
 
 // 当前对话绑定的 Agent 的固定 Skill id 列表；未绑定或已删除时回退到默认 Agent
 export function currentAgentFixedSkillIds() {
+  // 智能会话按需引用 Skill，不继承专业模式里给全能 Agent 绑定的预设。
+  if (state.smartConversation) return [];
   const agents = state.bootstrap?.agents || [];
   const conversation = state.conversations.find((item) => item.id === state.conversationId);
   let agentId = String(conversation?.agent_id || '');

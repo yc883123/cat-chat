@@ -216,7 +216,8 @@ class BranchResetAgentWiringTests(unittest.TestCase):
 
     def test_reset_toast_mentions_agent_switch(self):
         body = _function_body(self.js, "export async function branchMessage(row) {")
-        self.assertIn("发送前可在输入区更换 Agent", body)
+        self.assertIn("发送前可在顶栏更换 Agent", body)
+        self.assertIn("在顶栏选择 Agent", _function_body(self.js, "function askBranchAgentChoice("))
 
     def test_no_comment_only_wiring(self):
         """负向断言前先剔掉整行注释：注释里写了不算接线（§九 既有惯例）。"""

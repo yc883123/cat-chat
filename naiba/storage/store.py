@@ -17,12 +17,16 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from naiba.core.contracts import (
-    CHAT_CONTEXT_CHECKPOINT_KEY, FILE_PATH_UNRESOLVED, HISTORY_HAS_MORE,
+    CHAT_CONTEXT_CHECKPOINT_KEY, CHAT_MODE_FIELD, CHAT_MODE_PRO, CHAT_MODE_SMART,
+    FILE_PATH_UNRESOLVED, HISTORY_HAS_MORE, SMART_CHAT_AGENT_ID, SMART_MCP_TOOLS_FIELD,
     JOB_RESUMED_FROM_KEY, JOB_RESUMED_INTO_KEY, JOB_WAIT_ACTIVE_STATUSES,
     JOB_WAIT_DEADLINE_SECONDS, JOB_WAIT_MAX_ACTIVE_GLOBAL, JOB_WAIT_MAX_TARGETS,
     JOB_WAIT_STATUSES, LOCAL_COMPACTION_GENERATOR, TERMINAL_RUN_EVENT_TYPES,
+    NATIVE_COMPACTION_GENERATOR, SMART_COMPACTION_GENERATOR,
+    USAGE_BY_KIND, USAGE_COMPACTION_KIND, USAGE_COUNTER_KEYS,
 )
 from naiba.core.diagnostics import startup_step
+from naiba.core.usage_stats import event_billing
 from naiba.core.exceptions import ActiveRunError
 from naiba.core.file_changes import file_change_path
 from naiba.core.media_types import is_media_path
@@ -51,7 +55,7 @@ _METADATA_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # 当前数据库 schema 版本（user_version）。每次新增迁移 +1。
-CURRENT_SCHEMA_VERSION = 49
+CURRENT_SCHEMA_VERSION = 50
 
 # 自该版本起存在"数据改写型"迁移（v14 起），执行前自动备份整库。
 FIRST_DATA_WRITING_MIGRATION = 14
@@ -681,7 +685,8 @@ def _migrate_to_v21(db: sqlite3.Connection) -> None:
             cached_tokens INTEGER NOT NULL DEFAULT 0,
             output_tokens INTEGER NOT NULL DEFAULT 0,
             total_tokens INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            detail TEXT NOT NULL DEFAULT '{}'
         )
         """
     )
@@ -1151,6 +1156,17 @@ def _migrate_to_v49(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE chat_goals ADD COLUMN dismissed_at INTEGER NOT NULL DEFAULT 0")
 
 
+def _migrate_to_v50(db: sqlite3.Connection) -> None:
+    """旧会话默认专业模式，既有工具与用量记录保持原样。"""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(conversations)")}
+    if CHAT_MODE_FIELD not in columns:
+        db.execute("ALTER TABLE conversations ADD COLUMN chat_mode TEXT NOT NULL DEFAULT 'pro'")
+    if SMART_MCP_TOOLS_FIELD not in columns:
+        db.execute("ALTER TABLE conversations ADD COLUMN smart_mcp_tools TEXT NOT NULL DEFAULT '[]'")
+    if "detail" not in {row[1] for row in db.execute("PRAGMA table_info(usage_records)")}:
+        db.execute("ALTER TABLE usage_records ADD COLUMN detail TEXT NOT NULL DEFAULT '{}'")
+
+
 # 目标版本 -> 迁移函数。新增版本时在此追加并提升 CURRENT_SCHEMA_VERSION。
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_to_v1,
@@ -1202,6 +1218,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     47: migrate_presets,
     48: migrate_projection_versions,
     49: _migrate_to_v49,
+    50: _migrate_to_v50,
 }
 
 
@@ -1614,6 +1631,8 @@ class ChatStorage:
                     id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
                     conv_kind TEXT NOT NULL DEFAULT 'main',
+                    chat_mode TEXT NOT NULL DEFAULT 'pro',
+                    smart_mcp_tools TEXT NOT NULL DEFAULT '[]',
                     mode TEXT NOT NULL DEFAULT 'online',
                     permission_mode TEXT NOT NULL DEFAULT 'confirm',
                     web_search_enabled INTEGER NOT NULL DEFAULT 0,
@@ -1996,6 +2015,10 @@ class ChatStorage:
         reasoning_effort: str = "auto",
         conv_kind: str = "main",
         parent_id: str = "",
+        *,
+        chat_mode: str = CHAT_MODE_PRO,
+        enabled_tool_ids: list[str] | None = None,
+        smart_mcp_tools: list[str] | None = None,
     ) -> dict[str, Any]:
         now = int(time.time() * 1000)
         conversation_id = uuid.uuid4().hex
@@ -2003,14 +2026,15 @@ class ChatStorage:
         if permission_mode not in ("confirm", "auto", "full"):
             permission_mode = "auto"
         conv_kind = "aux" if str(conv_kind or "").strip() == "aux" else "main"
+        smart = conv_kind == "main" and chat_mode == CHAT_MODE_SMART
         resolved_model_key = str(model_key or "").strip()
         resolved_model_name = str(model_name or "").strip()[:256]
         if not resolved_model_key and provider_id:
             resolved_model_key = f"online:{provider_id}"
         with self._connect() as db:
             db.execute(
-                "INSERT INTO conversations(id, title, conv_kind, parent_id, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, title_customized, system_prompt, stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, provider_id, model_key, model_name, agent_id, interaction_mode, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO conversations(id, title, conv_kind, parent_id, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, title_customized, system_prompt, stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, chat_mode, smart_mcp_tools, provider_id, model_key, model_name, agent_id, interaction_mode, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     conversation_id,
                     title.strip() or "新对话",
@@ -2026,11 +2050,13 @@ class ChatStorage:
                     str(workspace_dir or ""),
                     str(workspace_group or ""),
                     str(reasoning_effort or ("medium" if deep_reasoning_enabled else "auto")),
-                    "",
+                    json.dumps(enabled_tool_ids or [], ensure_ascii=False) if smart else "",
+                    CHAT_MODE_SMART if smart else CHAT_MODE_PRO,
+                    json.dumps(smart_mcp_tools or [], ensure_ascii=False) if smart else "[]",
                     provider_id or "",
                     resolved_model_key,
                     resolved_model_name,
-                    agent_id or "",
+                    SMART_CHAT_AGENT_ID if smart else agent_id or "",
                     interaction_mode,
                     now,
                     now,
@@ -2044,7 +2070,7 @@ class ChatStorage:
             "id, title, conv_kind, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, "
             "lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, "
             "stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, "
-            "skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, "
+            "chat_mode, smart_mcp_tools, skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, "
             "interaction_mode, favorite, archived, sort_order, branched_from_id, "
             "branch_message_id, parent_id, created_at, updated_at"
         )
@@ -2506,7 +2532,7 @@ class ChatStorage:
         """
         with self._connect() as db:
             row = db.execute(
-                "SELECT id, title, conv_kind, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, interaction_mode, favorite, archived, sort_order, branched_from_id, branch_message_id, parent_id, created_at, updated_at "
+                "SELECT id, title, conv_kind, chat_mode, smart_mcp_tools, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, interaction_mode, favorite, archived, sort_order, branched_from_id, branch_message_id, parent_id, created_at, updated_at "
                 "FROM conversations WHERE id = ?",
                 (conversation_id,),
             ).fetchone()
@@ -2678,6 +2704,8 @@ class ChatStorage:
             # 有历史时才继承源会话冻结技能集（保证新会话 system 前缀与复制的一致）；
             # 分支点是首条消息时留空，让首轮按现有规则重新冻结。
             # reset_agent（用户选了「更换 Agent」）时同样留空：技能集是按旧 Agent 冻结的。
+            # 重选 Agent 是新的专业会话，复制的历史不属于它的权限基线。
+            inherit_smart = not reset_agent and src["conv_kind"] == "main" and src[CHAT_MODE_FIELD] == CHAT_MODE_SMART
             inherited_skill_policy = src["skill_policy"] if (branch_idx > 0 and not reset_agent) else ""
             # 首轮上下文（会话顶部折叠卡）同样只在有历史时继承：分支点之前的首轮与源会话
             # 是同一轮（消息前缀一致）；否则新会话没有 chat run，卡片永远不显示。
@@ -2710,9 +2738,9 @@ class ChatStorage:
                 "lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, "
                 "stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, "
                 "skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, interaction_mode, "
-                "branched_from_id, branch_message_id, "
+                "branched_from_id, branch_message_id, chat_mode, smart_mcp_tools, "
                 "first_turn, created_at, updated_at"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     new_id, new_title, "main", src["mode"], src["permission_mode"],
                     src["web_search_enabled"], src["deep_reasoning_enabled"], src["lightweight_mode"],
@@ -2724,6 +2752,8 @@ class ChatStorage:
                     src["agent_id"], src["interaction_mode"],
                     # 分支来源登记（v18）：侧栏徽标与分支链面板都读这两列。
                     source_id, message_id,
+                    CHAT_MODE_SMART if inherit_smart else CHAT_MODE_PRO,
+                    src[SMART_MCP_TOOLS_FIELD] if inherit_smart else "[]",
                     inherited_first_turn, now, now,
                 ),
             )
@@ -2930,8 +2960,12 @@ class ChatStorage:
                     values["chat_supports_images"] = -1
                     assignments = ", ".join(f"{key} = ?" for key in values)
             parameters = [*values.values(), int(time.time() * 1000), conversation_id]
+            where = "id = ?"
+            if agent_id is not None:
+                where += " AND (chat_mode <> ? OR agent_id = ?)"
+                parameters.extend((CHAT_MODE_SMART, agent_id))
             cursor = db.execute(
-                f"UPDATE conversations SET {assignments}, updated_at = ? WHERE id = ?",
+                f"UPDATE conversations SET {assignments}, updated_at = ? WHERE {where}",
                 parameters,
             )
             if cursor.rowcount == 0:
@@ -2968,11 +3002,12 @@ class ChatStorage:
         """固化某会话的启用工具集（会话启动时写入，之后不可改）。"""
         with self._connect() as db:
             db.execute(
-                "UPDATE conversations SET enabled_tool_ids = ?, updated_at = ? WHERE id = ?",
+                "UPDATE conversations SET enabled_tool_ids = ?, updated_at = ? WHERE id = ? AND chat_mode <> ?",
                 (
                     json.dumps(list(dict.fromkeys(str(item) for item in tool_ids)), ensure_ascii=False),
                     int(time.time() * 1000),
                     conversation_id,
+                    CHAT_MODE_SMART,
                 ),
             )
 
@@ -3580,7 +3615,7 @@ class ChatStorage:
             "id, title, conv_kind, mode, permission_mode, web_search_enabled, deep_reasoning_enabled, "
             "lightweight_mode, lightweight_disabled_features, title_customized, system_prompt, "
             "stream_enabled, workspace_dir, workspace_group, reasoning_effort, enabled_tool_ids, "
-            "skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, "
+            "chat_mode, smart_mcp_tools, skill_policy, chat_supports_images, provider_id, model_key, model_name, agent_id, "
             "interaction_mode, favorite, archived, sort_order, branched_from_id, "
             "branch_message_id, parent_id, created_at, updated_at"
         )
@@ -4135,7 +4170,8 @@ class ChatStorage:
                 db.execute(
                     "UPDATE messages SET metadata = "
                     f"json_set(COALESCE(NULLIF(metadata, ''), '{{}}'), "
-                    f"'$.{MetadataKeys.INTERJECTION_CONSUMED}', json('true')) "
+                    f"'$.{MetadataKeys.INTERJECTION_CONSUMED}', json('true'), "
+                    f"'$.{MetadataKeys.INTERJECTION_SOURCE_ID}', id) "
                     "WHERE id = ?",
                     (row["id"],),
                 )
@@ -4848,6 +4884,22 @@ class ChatStorage:
             ).fetchall()
         return self._decode_run_events(run_id, rows)
 
+    def latest_run_usage(self, run_id: str) -> dict[str, Any] | None:
+        """只反向读取该 run 的用量事件；跳过损坏或空的尾项，不受事件分页上限影响。"""
+        with self._connect() as db:
+            for row in db.execute(
+                "SELECT payload FROM run_events WHERE run_id = ? "
+                "AND event_type IN ('usage','usage_observation') ORDER BY sequence DESC", (run_id,),
+            ):
+                try:
+                    event = json.loads(row[0])
+                except (ValueError, TypeError):
+                    continue
+                summary = event_billing(event)
+                if summary:
+                    return summary
+        return None
+
     def list_run_events_snapshot(self, run_id: str, limit: int = 200) -> tuple[list[dict[str, Any]], int]:
         """Read bounded events and their full count from one SQLite snapshot."""
         with self._connect() as db:
@@ -4913,6 +4965,15 @@ class ChatStorage:
             except (TypeError, ValueError):
                 return 0
 
+        raw = record.get("detail") or {}
+        detail = {key: raw[key] for key in (*USAGE_COUNTER_KEYS, "reasoning_tokens")
+                  if type(raw.get(key)) is int and raw[key] >= 0}
+        if raw.get("status") in TERMINAL_TASK_STATUSES:
+            detail["status"] = raw["status"]
+        if raw.get("generator") in ("summary", "model-summary", SMART_COMPACTION_GENERATOR, NATIVE_COMPACTION_GENERATOR):
+            detail["generator"] = raw["generator"]
+        if raw.get("source_run_id"):
+            detail["source_run_id"] = str(raw["source_run_id"])
         return (
             run_id,
             str(record.get("conversation_id") or ""),
@@ -4927,34 +4988,42 @@ class ChatStorage:
             _count("output_tokens"),
             _count("total_tokens"),
             created_ms,
+            json.dumps(detail, separators=(",", ":")),
         )
 
     @_retry_transient_write
     def record_usage(self, record: dict[str, Any]) -> bool:
-        """落一条 run 级用量汇总（INSERT OR REPLACE：同 run 重记不翻倍）。
-
-        返回是否新写入（False = 该 run_id 已有记录且本次数据无变化语义上是重放）。
-        任何调用方（chat 收尾 / Job 收尾 / 中断恢复）都以本方法为唯一入口。
-        """
+        """同一 run/整理操作只覆盖累计值，重放不改变入账时间或清空已关联消息。"""
         values = self._normalize_usage_record(record)
         with self._connect() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO usage_records("
+            cursor = db.execute(
+                "INSERT INTO usage_records("
                 "run_id, conversation_id, message_id, kind, model_key, model_name, "
                 "agent_id, requests, input_tokens, cached_tokens, output_tokens, "
-                "total_tokens, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "total_tokens, created_at, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(run_id) DO UPDATE SET "
+                "message_id=COALESCE(NULLIF(excluded.message_id,''), message_id), "
+                "model_key=COALESCE(NULLIF(model_key,''), excluded.model_key), "
+                "model_name=COALESCE(NULLIF(model_name,''), excluded.model_name), "
+                "requests=excluded.requests, input_tokens=excluded.input_tokens, "
+                "cached_tokens=excluded.cached_tokens, output_tokens=excluded.output_tokens, "
+                "total_tokens=excluded.total_tokens, detail=excluded.detail "
+                "WHERE excluded.requests >= usage_records.requests",
                 values,
             )
-        return True
+            return cursor.rowcount > 0
 
     _USAGE_AGG_COLUMNS = (
-        "COUNT(*) AS turns",
+        f"COUNT(CASE WHEN kind != '{USAGE_COMPACTION_KIND}' THEN 1 END) AS turns",
         "COALESCE(SUM(requests), 0) AS requests",
         "COALESCE(SUM(input_tokens), 0) AS input_tokens",
         "COALESCE(SUM(cached_tokens), 0) AS cached_tokens",
         "COALESCE(SUM(output_tokens), 0) AS output_tokens",
         "COALESCE(SUM(total_tokens), 0) AS total_tokens",
+        # 存量 detail={} 不能当实测零次发送。聚合只累加观测到的数字。
+        *(f"SUM(json_extract(detail, '$.{key}')) AS {key}" for key in USAGE_COUNTER_KEYS
+          if key != "network_unobserved"),
+        "COALESCE(SUM(COALESCE(json_extract(detail, '$.network_unobserved'), requests)), 0) AS network_unobserved",
     )
 
     def usage_stats(
@@ -4994,6 +5063,10 @@ class ChatStorage:
             totals = dict(db.execute(
                 f"SELECT {agg} FROM usage_records WHERE {window}", tuple(params)
             ).fetchone())
+            by_kind = [dict(row) for row in db.execute(
+                f"SELECT kind, {agg} FROM usage_records WHERE {window} GROUP BY kind ORDER BY kind",
+                tuple(params),
+            )]
             by_model = [
                 dict(row)
                 for row in db.execute(
@@ -5030,7 +5103,7 @@ class ChatStorage:
             first = db.execute(
                 f"SELECT MIN(created_at) FROM usage_records WHERE {window}", tuple(params)
             ).fetchone()[0]
-        for bucket_row in [totals, *by_model, *by_day, *by_bucket]:
+        for bucket_row in [totals, *by_kind, *by_model, *by_day, *by_bucket]:
             bucket_row["turns"] = max(0, int(bucket_row.get("turns") or 0))
             bucket_row["requests"] = max(0, int(bucket_row.get("requests") or 0))
             for name in ("input_tokens", "cached_tokens", "output_tokens", "total_tokens"):
@@ -5038,6 +5111,7 @@ class ChatStorage:
             bucket_row["uncached_tokens"] = max(0, bucket_row["input_tokens"] - bucket_row["cached_tokens"])
         return {
             "totals": totals,
+            USAGE_BY_KIND: by_kind,
             "by_model": by_model,
             "by_day": by_day,
             "by_bucket": by_bucket,
@@ -5687,6 +5761,17 @@ class ChatStorage:
         # 会话种类：'main'（普通会话）| 'aux'（辅助对话，不进侧栏/搜索/统计）。
         # 老库行对象可能缺列，统一补默认值，调用方只按字符串相等判断。
         result['conv_kind'] = result.get('conv_kind') if result.get('conv_kind') in ('aux', 'crew_member') else 'main'
+        smart = result['conv_kind'] == 'main' and result.get(CHAT_MODE_FIELD) == CHAT_MODE_SMART
+        result[CHAT_MODE_FIELD] = CHAT_MODE_SMART if smart else CHAT_MODE_PRO
+        mcp_tools = []
+        if smart:
+            try:
+                parsed = json.loads(result.get(SMART_MCP_TOOLS_FIELD) or "[]")
+            except (json.JSONDecodeError, TypeError):
+                parsed = []
+            if isinstance(parsed, list):
+                mcp_tools = [name for name in parsed if isinstance(name, str) and name.startswith("mcp__")]
+        result[SMART_MCP_TOOLS_FIELD] = mcp_tools
         # 轻量模式已退役（2026-09：工具/Skill 一律按 Agent 固化集，富文本恒开）：
         # 历史列仍留在表里，但不再对外暴露，避免旧值被前端误用。
         result.pop("lightweight_mode", None)
@@ -5762,6 +5847,9 @@ class ChatStorage:
             metadata = {}
         if not isinstance(metadata, dict):
             metadata = {}
+        if not include_trace and isinstance(metadata.get(MetadataKeys.COMPACTION), dict):
+            metadata[MetadataKeys.COMPACTION].pop("native_checkpoint", None)
+            metadata[MetadataKeys.COMPACTION].pop("retained_users", None)
         trace_hash = str(result.get("trace_hash") or "")
         if include_trace and trace_hash and "trace" not in metadata:
             trace = _hydrate_trace(

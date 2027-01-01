@@ -241,6 +241,8 @@ verify/claude-cache-diagnostic/*
 !verify/_serve_recipe_ui.py
 !verify/auto_compaction_e2e.py
 !verify/auto_compaction_e2e.cjs
+!verify/smart_chat_smoke.py
+!verify/smart_chat_smoke.cjs
 !verify/compaction_faults_e2e.py
 !verify/compaction_faults_e2e.cjs
 !verify/_serve_workbench_txt.py

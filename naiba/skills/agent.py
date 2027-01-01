@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 from naiba.core.contracts import (
+    NATIVE_COMPACTION_ITEM,
     JOB_WAIT_CALL_SLOTS_KEY, JOB_WAIT_OUTCOME_KEY, MODEL_SESSION_SCOPE_OPTION, RunContext,
+    NETWORK_SEND_COUNT_KEY, OBSERVE_NETWORK_SENDS_OPTION,
+    SMART_MCP_CALL,
 )
-from naiba.core.messages import MetadataKeys
+from naiba.core.messages import INTERJECTION_PREFIX, TRACE_INTERJECTION_ID, MetadataKeys, interjection_body
 from naiba.core.trace_view import TraceMessages, publish_trace
 
 import hashlib
@@ -26,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from naiba.core.diagnostics import _cache_debug_enabled, _debug_message_digest
+from naiba.core.usage_stats import UsageMeter, cache_reported, reported_usage, usage_model_key
 from naiba.core.history import encode_image_for_model
 from naiba.core.tool_results import display_tool_run, model_visible_run, truncate_json_text
 from naiba.core.exceptions import TaskCancelled
@@ -855,15 +859,18 @@ class SkillAgent:
         #   逐字节稳定，跨轮不再因历史而变，保住前缀缓存与 ref 路由信息；
         # - 本轮 /ref 引用但不在冻结集内的技能，只在“首次出现”时补一条
         #   尾部系统级指令（[技能指令]），进 trace 后每轮原样重放，不再重复追加。
-        history_blob = "\n".join(
-            ("\n".join(str(part.get("text") or "") for part in item.get("content") if isinstance(part, dict))
-             if isinstance(item.get("content"), list) else str(item.get("content") or ""))
-            for item in (history or [])
-        )
+        # 只有历史里已注入的完整指令才能抵消 / 引用。普通文字和发现结果不能抵消，
+        # 同名技能、同一长前缀的不同版本也不能靠前几行判重。
+        previous_instructions = []
+        for item in history or []:
+            if item.get("role") != "user":
+                continue
+            text = item.get("content")
+            if isinstance(text, list):
+                text = "\n".join(str(part.get("text") or "") for part in text if isinstance(part, dict))
+            if isinstance(text, str) and text.startswith("[技能指令] "):
+                previous_instructions.append(text)
 
-        def skill_content_signature(content: str) -> str:
-            normalized = content.strip()
-            return normalized[:160] if normalized else ""
 
         def read_active_skill(skill: dict[str, Any]) -> str:
             reader = getattr(self.catalog, "read_skill_content", None)
@@ -871,7 +878,7 @@ class SkillAgent:
                 return str(reader(skill["path"]))
             return Path(skill["path"]).read_text(encoding="utf-8", errors="replace")
 
-        def render_skill_block(skill: dict[str, Any]) -> str:
+        def render_skill_block(skill: dict[str, Any], *, skip_replayed: bool = False) -> str:
             """Render one skill as a byte-stable ``<skill>`` block.
 
             始终保留完整 SKILL.md（含 ref 路由），不做任何截断：这一点 13 明确“只提示、
@@ -882,9 +889,13 @@ class SkillAgent:
                 content = read_active_skill(skill)
             except OSError as exc:
                 content = f"无法读取技能：{exc}"
-            total_skill_chars += len(content)
+            block = f"<skill name=\"{skill['name']}\" root=\"{skill['root']}\">\n{content}\n</skill>"
+            # 命中回放也属于已加载，否则首次工具返回后兜底路径会再补发一次。
             loaded_skill_ids.add(str(skill.get("id") or skill.get("path") or ""))
-            return f"<skill name=\"{skill['name']}\" root=\"{skill['root']}\">\n{content}\n</skill>"
+            if skip_replayed and any(block in message for message in previous_instructions):
+                return ""
+            total_skill_chars += len(content)
+            return block
 
         # 冻结前端技能（来自政策）：顺序与内容由政策决定，跨轮字节稳定。
         _frozen_policy = (run_context or {}).get("skill_policy") or {}
@@ -900,15 +911,9 @@ class SkillAgent:
         # 一旦进入历史（trace 原样重放），之后不再重复追加，避免冗余也保证字节稳定。
         tail_skill_prompts: list[str] = []
         for skill in tail_skills:
-            skill_path = str(skill.get("path") or "")
-            try:
-                probe = read_active_skill(skill)
-            except OSError:
-                probe = ""
-            signature = skill_content_signature(probe or "")
-            if skill_path and signature and signature in history_blob:
-                continue
-            tail_skill_prompts.append(render_skill_block(skill))
+            block = render_skill_block(skill, skip_replayed=True)
+            if block:
+                tail_skill_prompts.append(block)
 
         if total_skill_chars > SKILL_CONTENT_WARN_CHARS:
             event({
@@ -927,7 +932,9 @@ class SkillAgent:
             # 会话化 def 覆盖（RunContext.tool_defs：如 vision_analyze 按会话模型能力换形态）：
             # 模型可见 schema 与系统提示工具清单均以会话化形态为准（工具名不变，行为由后端分流）。
             session_defs = (run_context or {}).get("tool_defs") or {}
-            raw_schemas = tool_registry.schemas()
+            raw_schemas = (run_context or {}).get("tool_schemas")
+            if raw_schemas is None:
+                raw_schemas = tool_registry.schemas()
             if session_defs:
                 available_schemas = [
                     {
@@ -1097,8 +1104,11 @@ class SkillAgent:
             run_context["trace_system"] = system
 
         options = dict(options)
+        if run_context and run_context.get("run_id") and run_context.get("conversation_id"):
+            options[OBSERVE_NETWORK_SENDS_OPTION] = True
+        meter = UsageMeter() if options.get(OBSERVE_NETWORK_SENDS_OPTION) is True else None
         # 子代理沿用父会话 ID，须按作业隔离。主会话换轮次时 run_id 会变化。
-        if run_context and str(profile.get("request_format") or "").strip().lower() == "codex_responses":
+        if run_context and (_cache_debug_enabled() or str(profile.get("request_format") or "").strip().lower() == "codex_responses"):
             conversation_id = run_context.get("conversation_id") or ""
             job_id = run_context.get("job_id") or ""
             if conversation_id and (job_id.strip() or not run_context.get("depth")):
@@ -1116,7 +1126,8 @@ class SkillAgent:
             history, profile, options, system,
             extra_tokens=0 if goal_cycle is not None and goal_cycle.resume_view else self._estimate_content_tokens(user_message),
         )
-        if not fits and goal_cycle is None:
+        adaptive_compact = (run_context or {}).get("adaptive_compact")
+        if not fits and goal_cycle is None and not callable(adaptive_compact):
             event({
                 "type": "context_full",
                 "limit": limit,
@@ -1186,6 +1197,10 @@ class SkillAgent:
         context_history_end = trace_start
         observed_dynamic_tokens = 0
         observed_estimate_tokens = 0
+        if callable(adaptive_compact) and adaptive_compact.last_input and trace_start > 1:
+            # 上轮输入包含系统词及工具；扣掉一次固定成本后交给同一个投影，失败时闸门仍用真实值。
+            observed_dynamic_tokens = max(0, adaptive_compact.last_input - self._request_fixed_tokens(options, system))
+            observed_estimate_tokens = max(0, context_base_tokens - self._replay_footprint_tokens(messages[trace_start - 1]))
         overflow_recovered = False
         continuation_model_called = False
         # 轮首闸门算出的 limit/budget 与这里同源（同一 profile/options/system），直接复用。
@@ -1293,22 +1308,14 @@ class SkillAgent:
                 if not message_id or message_id in seen_interjections:
                     continue
                 seen_interjections.add(message_id)
-                content = str(item.get("content") or "").strip()
-                attachments = (item.get("metadata") or {}).get(MetadataKeys.ATTACHMENTS) or []
-                paths = [
-                    str(attachment.get("path") or attachment.get("source") or "").strip()
-                    for attachment in attachments
-                    if isinstance(attachment, dict)
-                    and str(attachment.get("path") or attachment.get("source") or "").strip()
-                ]
-                if paths:
-                    content += "\n\n[插话附带文件]\n" + "\n".join(paths)
+                content = interjection_body(item)
                 if not content:
                     continue
-                messages.append({
-                    "role": "user",
-                    "content": "用户插话（优先处理，并根据新指令继续当前任务）：\n" + content,
-                })
+                entry = {"role": "user", "content": INTERJECTION_PREFIX + content}
+                # 只给普通 Run 插话记来源。GOAL 借用此消费点，仍由它自己的检查点记账。
+                if goal_cycle is None and (item.get("metadata") or {}).get(MetadataKeys.INTERJECTION):
+                    entry[TRACE_INTERJECTION_ID] = message_id
+                messages.append(entry)
                 marker = (run_context or {}).get("mark_interjections_consumed")
                 if callable(marker):
                     marker([message_id])
@@ -1385,7 +1392,11 @@ class SkillAgent:
             compaction_result: dict[str, Any] = {}
             compaction_applied = False
             compact_context = (run_context or {}).get("compact_context")
-            if callable(compact_context) and (step > 0 or goal_cycle is not None):
+            if callable(adaptive_compact):
+                # 真实请求的工具表和系统词已组装好；提前整理会丢掉这两段可复用的前缀。
+                def compact_context(items, start, window, available, current):
+                    return adaptive_compact(items, start, window, available, current, options=options)
+            if callable(compact_context) and (step > 0 or goal_cycle is not None or callable(adaptive_compact)):
                 compacted = compact_context(
                     messages, trace_start, context_limit, context_budget, context_used,
                 )
@@ -1491,12 +1502,33 @@ class SkillAgent:
                 request_progress = False
                 def request_event(payload: dict[str, Any]) -> None:
                     nonlocal request_progress
-                    if payload.get("type") not in {"status", "heartbeat"}:
+                    if payload.get("type") not in {"status", "heartbeat", "debug_cache"}:
                         request_progress = True
                     event(payload)
                 if continued_parts:
                     continuation_model_called = True
-                raw = self.model_complete(profile, messages, options, request_event)
+                billing = None
+                diagnostics = {}
+                if meter is not None and model_runtime is not None:
+                    # 整理和正式调用可能共用运行时。替身、门禁拒发或调用抛错也不能沿用上一笔。
+                    model_runtime.last_usage = {}
+                    model_runtime.last_diagnostics = {}
+                completed = False
+                try:
+                    raw = self.model_complete(profile, messages, options, request_event)
+                    completed = True
+                finally:
+                    if meter is not None and model_runtime is not None:
+                        usage = getattr(model_runtime, "last_usage", {}) or {}
+                        diagnostics = getattr(model_runtime, "last_diagnostics", {}) or {}
+                        failed = not completed or bool(cancel_event and cancel_event.is_set())
+                        billing = meter.add(usage, diagnostics, failed=failed)
+                        if billing:
+                            billing["model_key"] = str((run_context or {}).get("model_key") or usage_model_key(profile))
+                            billing["model_name"] = str(profile.get("model") or "")
+                            if failed or not reported_usage(usage):
+                                # 没有有效回包时仅结算，不发会覆盖圆环的 usage 事件。
+                                event({"type": "usage_observation", "billing": billing})
                 request_ms = round((time.perf_counter() - request_t0) * 1000, 1)
             except RuntimeError as exc:
                 # 模型 HTTP 调用被取消信号中断时抛 RuntimeError("任务已取消")，
@@ -1544,8 +1576,12 @@ class SkillAgent:
             # 同一条旁路。用它区分「模型自己停住」与「撞输出上限被切」——没有它就只能靠猜。
             finish_reason = getattr(model_runtime, "last_finish_reason", "") if model_runtime else ""
             request_end_reason = str(finish_reason or "")
-            if usage:
-                usages.append({**usage, "request_ms": request_ms})
+            if reported_usage(usage):
+                request_usage = {**usage, "request_ms": request_ms}
+                sends = diagnostics.get(NETWORK_SEND_COUNT_KEY)
+                if type(sends) is int and sends > 0:
+                    request_usage[NETWORK_SEND_COUNT_KEY] = sends
+                usages.append(request_usage)
                 # 实时用量：每完成一次请求即推送最新汇总（最后一次请求口径的命中率 +
                 # 累计请求次数、本次请求耗时与逐次明细），前端在流式末尾的用量框就地更新。
                 live = self._summarize_usage(usages)
@@ -1555,7 +1591,7 @@ class SkillAgent:
                     live["context_limit_source"] = str(
                         run_context.get("context_limit_source") or "unknown"
                     )
-                event({"type": "usage", "usage": live})
+                event({"type": "usage", "usage": live, **({"billing": billing} if billing else {})})
                 logger.info(
                     "[per-request] step=%s in=%s cached=%s out=%s appended=%s",
                     step,
@@ -2066,6 +2102,16 @@ class SkillAgent:
                 )
             return False, f"Agent 设置已禁用工具：{tool}"
         event({"type": "tool_started", "tool": tool})  # noqa: event-internal
+        if tool == SMART_MCP_CALL:
+            # 保留原调用和来源供 trace 配对。只在本次执行内换成真实名称/参数：
+            # 不扩大 allowed（包括围栏授权范围），确认卡、重试和执行 guard 都按真实目标判定。
+            resolve = (run_context or {}).get("resolve_mcp_call")
+            if not callable(resolve):
+                return False, "当前运行未开放 MCP 调用入口"
+            try:
+                tool, arguments, tool_registry, run_context = resolve(arguments, run_context)
+            except ValueError as exc:
+                return False, str(exc)
 
         scope = (run_context or {}).get('crew_artifacts')
         if scope and tool in ('write_file','edit_file','write','edit'):
@@ -2268,8 +2314,9 @@ class SkillAgent:
             "last_output_tokens": output_tokens,
             "context_tokens": input_tokens + output_tokens,
         }
+        summary["cache_reported"] = cache_reported(last)
         summary["cache_hit_rate"] = (
-            round(cached_tokens / input_tokens * 100, 1) if input_tokens else 0.0
+            round(cached_tokens / input_tokens * 100, 1) if input_tokens and summary["cache_reported"] else None
         )
         # 逐次请求明细（前端"请求明细"展开用）：每次请求的 token/命中率/耗时；
         # 旧数据 record 无 request_ms 时缺省 0（展示为 —）。
@@ -2279,6 +2326,8 @@ class SkillAgent:
                 "input_tokens": max(0, int(record.get("input_tokens") or 0)),
                 "output_tokens": max(0, int(record.get("output_tokens") or 0)),
                 "cached_tokens": max(0, int(record.get("cached_tokens") or 0)),
+                "cache_reported": cache_reported(record),
+                **({NETWORK_SEND_COUNT_KEY: record[NETWORK_SEND_COUNT_KEY]} if NETWORK_SEND_COUNT_KEY in record else {}),
                 "total_tokens": max(0, int(record.get("total_tokens") or 0))
                 or max(0, int(record.get("input_tokens") or 0))
                 + max(0, int(record.get("output_tokens") or 0)),
@@ -2358,6 +2407,9 @@ class SkillAgent:
             return 0
         content = item.get("content")
         content_tokens = cls._estimate_content_tokens(content) if content else 0
+        checkpoint = item.get(NATIVE_COMPACTION_ITEM)
+        if isinstance(checkpoint, dict) and type(checkpoint.get("tokens")) is int:
+            content_tokens = max(content_tokens, checkpoint["tokens"])
         reasoning = item.get("reasoning_content")
         if not reasoning:
             reasoning_tokens = 0

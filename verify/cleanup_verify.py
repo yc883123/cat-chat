@@ -114,6 +114,7 @@ KEEP = {
     "ring_usage_smoke.py", "ring_usage_smoke.cjs",
     # 上下文自动压缩 E2E（§六 已登记；Python 自编排起实例 + Node 检查）
     "auto_compaction_e2e.py", "auto_compaction_e2e.cjs",
+    "smart_chat_smoke.py", "smart_chat_smoke.cjs",
     "compaction_faults_e2e.py", "compaction_faults_e2e.cjs",
     "_serve_workbench_txt.py", "workbench_txt_smoke.cjs",
     "_serve_clear_kvmem.py", "clear_kvmem_smoke.cjs", "_serve_local_models.py", "local_models_smoke.cjs",

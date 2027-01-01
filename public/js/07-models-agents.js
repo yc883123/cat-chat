@@ -159,6 +159,10 @@ function currentAbilityAgent() {
   const agents = state.bootstrap?.agents || [];
   const agent = agents.find((item) => String(item.id) === agentId)
     || (agentId === 'dreamer' ? agents.find((item) => item.id === state.bootstrap?.default_agent_id) : null);
+  // 智能对话即便切回专业界面，首轮前也只预览已固化的工具，不能拿自定义全能 Agent 代替。
+  if (conversation?.chat_mode === 'smart') {
+    return { conversation, agent: { tool_scope: conversation.enabled_tool_ids || [], skill_ids: [], tool_opt_ins: [] } };
+  }
   // 旧会话换用默认助手回答，但已固化的工具权限不会随之扩大。
   if (agentId === 'dreamer' && conversation?.enabled_tool_ids?.length) {
     return { conversation, agent: { ...agent, tool_scope: conversation.enabled_tool_ids, tool_opt_ins: [] } };
@@ -239,7 +243,7 @@ export async function renderAgentAbilityPopover() {
   } else {
     const scope = Array.isArray(agent.tool_scope) ? agent.tool_scope.map(String).filter(Boolean) : [];
     const optIns = Array.isArray(agent.tool_opt_ins) ? agent.tool_opt_ins.map(String).filter(Boolean) : [];
-    if (scope.length) {
+    if (scope.length || state.smartConversation) {
       enabledTools = [...new Set([...scope, ...optIns])].map((name) => ({ name }));
       appendAbilityCan(body, enabledTools);
       appendAbilitySkills(body, snapshot, agent);
@@ -249,6 +253,14 @@ export async function renderAgentAbilityPopover() {
     }
   }
 
+  if (state.smartConversation) {
+    // 动态发现的 MCP 不在常规工具清单里，不能拿完整目录做差后标为不可用。
+    const note = document.createElement('p');
+    note.textContent = '智能对话按需查找 Skill 和已授权的 MCP 工具。更改专业 Agent 不会改写本对话的工具权限。';
+    body.append(note);
+    positionAgentAbilityPopover();
+    return;
+  }
   const catalogTools = await abilityCatalogTools();
   if (token !== abilityRenderToken) return;
   const catalog = Array.isArray(catalogTools) ? catalogTools : [];
@@ -1717,7 +1729,14 @@ export function applyConversationAgent(conversation) {
   const agents = state.bootstrap?.agents || [];
   const agentId = String(conversation?.agent_id || '');
   let agent = agents.find((a) => String(a.id) === agentId);
-  const locked = Boolean(state.memberConversationId) || Boolean(conversation?.enabled_tool_ids && conversation.enabled_tool_ids.length);
+  const smart = conversation?.chat_mode === 'smart';
+  const masterOption = [...select.options].find(option => option.value === 'master');
+  if (masterOption) masterOption.textContent = smart ? '全能助手（智能）'
+    : agents.find(item => item.id === 'master')?.name || '全能 Agent';
+  const editTools = $('#agentAbilityEditTools');
+  if (editTools) editTools.disabled = smart;
+  const locked = Boolean(state.memberConversationId) || smart
+    || Boolean(conversation?.enabled_tool_ids && conversation.enabled_tool_ids.length);
   if (agent && [...select.options].some((o) => o.value === agent.id)) {
     select.value = agent.id;
   } else {
@@ -1730,13 +1749,16 @@ export function applyConversationAgent(conversation) {
     agent = agents.find((a) => String(a.id) === fallback) || agents[0] || null;
   }
   select.disabled = locked;
-  select.title = state.memberConversationId ? 'Agent 由协作对话的成员设置绑定' : locked
+  select.title = state.memberConversationId ? 'Agent 由协作对话的成员设置绑定'
+    : conversation?.chat_mode === 'smart' ? '当前对话沿用智能模式，选择 Agent 请新建专业对话。' : locked
     ? `当前会话已绑定 Agent「${agent?.name || ''}」并固化工具集，会话内不可切换。如需切换，请让 AI 总结当前对话，复制总结后新开对话。`
     : '选择该会话使用的 Agent（发送首条消息后固化，之后不可切换）。';
   renderSkills($('#skillSearch')?.value || '');
 }
 
 export async function saveAgentSelection() {
+  if (state.smartConversation) return;
+  const conversationId = state.conversationId;
   const value = $('#agentSelect').value;
   if (!state.conversationId) {
     toast('请先打开或新建一个对话');
@@ -1744,12 +1766,14 @@ export async function saveAgentSelection() {
   }
   closeAgentAbilityPopover();
   try {
-    const updated = await api(`/api/conversations/${state.conversationId}/settings`, {
+    const updated = await api(`/api/conversations/${conversationId}/settings`, {
       method: 'POST',
       body: { agent_id: value },
     });
-    const index = state.conversations.findIndex((item) => item.id === state.conversationId);
+    // 请求期间可能已新建智能对话，迟到的专业设置和 Skill 不能写进新会话。
+    const index = state.conversations.findIndex((item) => item.id === conversationId);
     if (index >= 0) state.conversations[index] = { ...state.conversations[index], ...updated };
+    if (state.conversationId !== conversationId) return;
     renderSidebar();
     renderSkills($('#skillSearch')?.value || '');
     // 让辅助对话和状态栏同步会话配置。
@@ -1757,6 +1781,7 @@ export async function saveAgentSelection() {
     toast('Agent 已切换');
     appendPresetSkillsToComposer(value);
   } catch (error) {
+    if (state.conversationId !== conversationId) return;
     toast(`切换失败：${error.message}`);
     applyConversationAgent(state.conversations.find((item) => item.id === state.conversationId));
   }

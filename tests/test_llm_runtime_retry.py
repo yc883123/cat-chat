@@ -152,6 +152,74 @@ class NetworkSendObservationTests(unittest.TestCase):
     def complete(self, **overrides):
         return self.runtime.complete(PROFILE_GPT, MESSAGES, {**self.options, **overrides})
 
+    def test_cache_debug_observes_exact_dispatches_after_rebuild_and_no_text(self):
+        import hashlib
+        from naiba.core.diagnostics import wire_prefix_fingerprint
+
+        messages = [{"role": "system", "content": "private-system"}]
+        messages.extend({"role": "user", "content": f"private-message-{n}"} for n in range(60))
+        options = {**self.options, "stream": True, "cancel_event": threading.Event(),
+                   "tools": [{"name": "private-tool", "description": "private-description"}]}
+        events = []
+        with mock.patch("naiba.core.diagnostics.CACHE_DEBUG_ON", True), mock.patch.object(
+            net_io, "open", side_effect=[http_error(400, "stream_options"), FakeStreamResponse(DELTA_OPENAI_STREAM)]
+        ) as opened:
+            self.assertEqual(self.runtime.complete(PROFILE_GPT, messages, options, events.append), "答复")
+            with self.assertRaises(RequestSendRejected):
+                self.runtime.complete(PROFILE_GPT, messages, {**options, BEFORE_REQUEST_SEND_OPTION: lambda: False}, events.append)
+        self.assertEqual(opened.call_count, 2)
+        wire = [json.loads(e["lines"][0]) for e in events if e.get("label") == "wire"]
+        self.assertEqual([r["send"] for r in wire], [1, 2])
+        self.assertEqual([r["first_difference"] for r in wire], [None, "options"])
+        self.assertEqual(len(wire[0]["history"]), 60)
+        for row, call in zip(wire, opened.call_args_list):
+            data = call.args[0].data
+            self.assertEqual(row["wire"], hashlib.sha256(data).hexdigest()[:24])
+            for key, digest in wire_prefix_fingerprint(json.loads(data)).items():
+                self.assertEqual(row[key], digest)
+        self.assertNotIn("private-", json.dumps(events))
+        self.assertNotIn(PROFILE_GPT["api_key"], json.dumps(events))
+
+    def test_billed_empty_retry_separates_last_usage_and_missing_cache_from_zero(self):
+        from naiba.core.usage_stats import UsageMeter
+
+        bill = sse({"usage": {"prompt_tokens": 11, "completion_tokens": 5,
+                              "completion_tokens_details": {"reasoning_tokens": 3}}})
+        final = sse({"usage": {"prompt_tokens": 13, "completion_tokens": 7,
+                               "prompt_tokens_details": {"cached_tokens": 0}}})
+        with mock.patch.object(net_io, "open", side_effect=[
+            FakeStreamResponse([*REASONING_ONLY_OPENAI_STREAM, bill]),
+            FakeStreamResponse([DELTA_OPENAI_STREAM[0], final, b"data: [DONE]"]),
+        ]):
+            self.assertEqual(self.complete(stream=True), "答复")
+        last = self.runtime.last_usage
+        self.assertEqual(last["input_tokens"], 13)
+        self.assertIs(last["cache_reported"], True)
+        diagnostics = self.runtime.last_diagnostics
+        previous, = diagnostics["retry_usage"]
+        self.assertIs(previous["cache_reported"], False)
+        billing = UsageMeter().add(last, diagnostics, failed=False)
+        self.assertEqual((billing["requests"], billing["input_tokens"], billing["output_tokens"]), (1, 24, 12))
+        self.assertEqual(billing["detail"]["usage_reported"], 2)
+        self.assertEqual(billing["detail"]["reasoning_tokens"], 3)
+        self.assertEqual(billing["total_tokens"], 36, "思考明细不得重复计费")
+        self.assertEqual(billing["detail"]["network_retries"], 1)
+        self.assertEqual(billing["detail"]["cache_unreported"], 1)
+        with mock.patch.object(net_io, "open", side_effect=http_error(400, "bad request")):
+            with self.assertRaises(RuntimeError):
+                self.complete()
+        self.assertEqual(self.runtime.last_usage, {})
+        self.assertNotIn("retry_usage", self.runtime.last_diagnostics)
+
+    def test_nonstream_invalid_reply_retains_only_this_attempt_usage(self):
+        with mock.patch.object(net_io, "open", return_value=FakeResponse({
+            "choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 2},
+        })):
+            with self.assertRaises(RuntimeError):
+                self.complete()
+        self.assertEqual(self.runtime.last_usage["total_tokens"], 13)
+        self.assertFalse(self.runtime.last_usage["cache_reported"])
+
     def test_counts_each_dispatch_including_failed_transport(self):
         with mock.patch.object(net_io, "open", side_effect=[
             urllib.error.URLError("synthetic disconnect"), http_error(503), FakeResponse(self.payload),
@@ -430,7 +498,7 @@ class OnlineRetryTests(unittest.TestCase):
             ],
         }]
         with tempfile.TemporaryDirectory() as tmp:
-            _calls, _content, error = self._run([http_error(500)], messages=messages, dump_dir=tmp)
+            _calls, _content, error = self._run([http_error(500, "private-response-body")], messages=messages, dump_dir=tmp)
             self.assertIsNotNone(error)
             path = os.path.join(tmp, ERROR_DUMP_FILENAME)
             self.assertTrue(os.path.exists(path), "5xx 必须落盘请求体")
@@ -443,6 +511,8 @@ class OnlineRetryTests(unittest.TestCase):
             self.assertNotIn(long_image[:200], text, "base64 图片必须被截断，不能原样落盘")
             self.assertIn("<str:2000", text, "超长字段应带自述长度的占位符")
             self.assertNotIn(PROFILE["api_key"], text, "API Key 绝不能落盘")
+            for secret in ("看图", "private-response-body", "api.deepseek.com", "data:image", long_image[:24]):
+                self.assertNotIn(secret, text)
 
     def test_plain_400_does_not_dump(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

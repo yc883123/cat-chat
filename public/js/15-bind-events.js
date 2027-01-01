@@ -38,6 +38,7 @@ import { bindSuperAgentEvents, closeSuperAgentView, openSuperAgentView } from ".
 import { bindOnebotSettingsEvents, openOnebotSettings, closeOnebotSettings } from "./30-onebot-settings.js";
 import { bindChatStatusEvents, closeChatStatusPopover } from "./32-chat-status.js";
 import { bindGenuiObserver } from "./33-genui.js";
+import { bindChatMode } from "./08a-chat-mode.js";
 // 工作台（Studio）import 同样追加在末尾（_studio_plan_v2.md P4.1）。
 // ---- 聊天背景图（外观页） ----
 // 上传走同一个 /api/uploads（落盘 data/uploads/<日期>/，返回绝对路径），但**不进入
@@ -3936,6 +3937,7 @@ function applySettingsSearch(query) {
         match = Boolean(panel) && settingsPanelSearchText(panel).includes(query);
       }
     }
+    if (button.dataset.settingsTab === 'agent' && state.chatModePreference === 'smart') match = false;
     button.hidden = !match;
     if (match) visible += 1;
   });
@@ -3947,6 +3949,15 @@ function applySettingsSearch(query) {
 }
 
 bindEvents();
+runStep('对话模式', () => bindChatMode(() => {
+  const smart = state.chatModePreference === 'smart';
+  if (smart) {
+    closeAgentHelpPopover();
+    closeAgentAbilityPopover();
+    if ($('.settings-nav button.active')?.dataset.settingsTab === 'agent') switchSettingsTab('appearance');
+  }
+  applySettingsSearch(String($('#settingsSearch').value || '').trim().toLowerCase().replace(/\s+/g, ' '));
+}));
 void startHome();
 runStep('发送按钮', updateSendButtonState);
 runStep('侧栏折叠', restoreLeftSidebarCollapse);

@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import tempfile
@@ -30,7 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from naiba.core.history import build_model_history  # noqa: E402
-from naiba.core.messages import MetadataKeys  # noqa: E402
+from naiba.core.messages import INTERJECTION_PREFIX, TRACE_INTERJECTION_ID, MetadataKeys  # noqa: E402
+from naiba.core.trace_view import source_user_fingerprint, trace_fingerprint  # noqa: E402
+from naiba.llm.protocols import ProtocolMixins  # noqa: E402
 from naiba.run.manager import ConversationRunManager  # noqa: E402
 from naiba.skills.agent import SkillAgent  # noqa: E402
 from naiba.storage.store import ChatStorage  # noqa: E402
@@ -101,6 +104,75 @@ class InterjectionStorageTests(unittest.TestCase):
         self.storage.mark_run_interjections_consumed(self.run_id, [saved["id"]])
         self.assertEqual(self.storage.list_run_interjections(self.run_id), [])
         self.assertTrue(self._metadata(saved["id"])[MetadataKeys.INTERJECTION_CONSUMED])
+
+    def test_live_interjections_replay_in_place_and_survive_branch_ids(self) -> None:
+        store, cid, rid = self.storage, self.conversation_id, self.run_id
+        first = store.add_message(cid, "user", "同一个问题")
+        requests, ids = [], []
+
+        def complete(profile, messages, options, event):
+            requests.append(copy.deepcopy(list(messages[1:])))  # system 单独组装
+            if len(requests) <= 2:
+                # 一条在工具之后消费，另一条和终态答复同时到达，必须留在原答之后。
+                files = [] if ids else [{"path": "示例.txt"}, {"source": "附件.txt"}]
+                row = store.add_run_interjection(cid, rid, "同一个问题", files)
+                ids.append(row["id"])
+                store.guide_run_interjection(cid, rid, row["id"])
+                return _tool_call_reply(profile, messages, options, event) if len(ids) == 1 else "原答"
+            return "最终答复"
+
+        context = {
+            "run_id": rid,
+            "pull_interjections": lambda: store.list_run_interjections(rid),
+            "mark_interjections_consumed": lambda keys: store.mark_run_interjections_consumed(rid, keys),
+        }
+        answer, *_ = SkillAgent(_Catalog(), None, complete, None).run(
+            "同一个问题", [], {"kind": "online", "model": "probe", "context_window": 100_000},
+            {"stream": False, "max_tokens": 512}, {"mode": "auto", "skill_ids": []},
+            [], "", ["echo"], lambda _: None, None, 10, tool_registry=_EchoRegistry(), run_context=context)
+        self.assertEqual(answer, "最终答复")
+        live = requests[-1]
+        self.assertEqual([m[TRACE_INTERJECTION_ID] for m in live if TRACE_INTERJECTION_ID in m], ids)
+        self.assertEqual([m["content"] for m in live[-3:]], [
+            "用户插话（优先处理，并根据新指令继续当前任务）：\n同一个问题\n\n[插话附带文件]\n示例.txt\n附件.txt",
+            "原答", INTERJECTION_PREFIX + "同一个问题"])
+        for key in ids:
+            self.assertEqual(self._metadata(key)[MetadataKeys.INTERJECTION_SOURCE_ID], key)
+        store.add_message(cid, "assistant", answer, {"run_id": rid, "trace": context["trace_messages"]})
+        self._end_run()
+        again = store.add_message(cid, "user", "同一个问题")
+        rows = store.get_conversation(cid)["messages"]
+        snapshot = copy.deepcopy(rows)
+        offsets = {}
+        replay = build_model_history(rows, user_offsets=offsets)
+        self.assertEqual(rows, snapshot)
+        self.assertEqual(offsets, {first["id"]: 0, again["id"]: len(live) + 1})
+        self.assertEqual(replay[len(live):], [{"role": "assistant", "content": answer},
+                                              {"role": "user", "content": "同一个问题"}])
+        self.assertNotIn(TRACE_INTERJECTION_ID, str(replay))
+        for convert in (ProtocolMixins._openai_messages, ProtocolMixins._responses_input,
+                        ProtocolMixins._ollama_messages, ProtocolMixins._lm_studio_messages,
+                        lambda ms: list(map(ProtocolMixins._gemini_message, ms)),
+                        lambda ms: list(map(ProtocolMixins._claude_message, ms))):
+            with self.subTest(protocol=convert):
+                before = json.dumps(convert(live), ensure_ascii=False)
+                self.assertEqual(before, json.dumps(convert(replay[:len(live)]), ensure_ascii=False))
+                self.assertNotIn(TRACE_INTERJECTION_ID, before)
+                for key in ids:
+                    self.assertNotIn(key, before)
+
+        def branch_at(message_id):
+            branch = store.branch_conversation(cid, message_id)["conversation"]
+            return store.get_conversation(branch["id"])["messages"]
+
+        copied = branch_at(again["id"])
+        self.assertNotEqual(copied[1]["id"], ids[0])
+        self.assertEqual(build_model_history(copied), replay[:-1])
+        # 分支截在第二条插话之前，没有任何助手轨迹，第一条必须走用户行回退。
+        cut = build_model_history(branch_at(ids[1]))
+        self.assertEqual(len(cut), 2)
+        self.assertIn("示例.txt", cut[1]["content"])
+        self.assertNotIn(INTERJECTION_PREFIX, cut[1]["content"])
 
     def test_consumed_flag_is_ignored_for_other_run(self) -> None:
         """标记消费必须校验 run_id：别的 Run 的 id 传进来不得污染本 Run 的插话。"""

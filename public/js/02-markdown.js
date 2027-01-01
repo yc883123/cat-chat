@@ -221,9 +221,43 @@ export function isGenuiFence(language) {
   return /^(?:json[ \t]+)?dsh-ui$/.test(token);
 }
 
+// 显式纯文本不走语法高亮。只有无语言的围栏才从内容推断，且只看本块开头，
+// 要有框角、树枝或独立流程箭头，不能仅凭一个 |、--- 或代码里的 => 判断。
+function isTextDiagram(language, raw, start) {
+  if (language) return /^(?:text|txt|plaintext|ascii|ascii-art)$/i.test(language);
+  const sample = raw.slice(start, start + 4096).split('```', 1)[0];
+  return /^[ \t│┃║]*[\u250c-\u2570][─━═]/m.test(sample)
+    || /^[ \t]*[│┃║][^\r\n]*[│┃║]/m.test(sample)
+    || /^[ \t]*\+[-=]{2,}\+|^[ \t|]*[|+`\\]--+[ \t]/m.test(sample)
+    || /^[ \t]*(?:[↓↑↕]|\|[ \t]*\r?\n[ \t]*[vV^])[ \t]*$/m.test(sample)
+    || /^[ \t]*\[[^\]\r\n]+\][ \t]*(?:-+>|=>|→|⇒)[ \t]*\[/m.test(sample)
+    || /^[ \t]*[\p{L}\p{N}_]+(?:[ \t]+->[ \t]+|[ \t]*(?:--+>|→|⇒)[ \t]*)[\p{L}\p{N}_]+[ \t]*(?:$|-+>|→|⇒)/mu.test(sample);
+}
+
+// 系统回退字体的汉字宽度不一定等于两格等宽字。按连续字串占列，不逐字建 DOM：
+// 中日韩文字、全角标点每字两列，箭头、盒绘每字一列，ASCII 和制表符交给等宽字体。
+const DIAGRAM_RUN = /([\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{1b000}-\u{1b2ff}\u{20000}-\u{3fffd}]+)|[\u2190-\u21ff\u2500-\u25ff]+/gu;
+function textDiagramMarkup(code) {
+  // HTML 解析会把 CRLF 归一化为 LF。保留 CR 字符引用，复制继续直接用 code.textContent。
+  const escaped = escapeHtml(code).replaceAll('\r', '&#13;');
+  // 流式尾块会反复重画；超长或过于碎片化的图只显示转义原文，不截断、不加高亮。
+  if (code.length > 32768) return escaped;
+  const parts = [];
+  let offset = 0;
+  for (const match of escaped.matchAll(DIAGRAM_RUN)) {
+    if (parts.length >= 1024) return escaped;
+    const [run, wide] = match;
+    const columns = wide ? 2 * [...run].length : run.length;
+    parts.push(escaped.slice(offset, match.index) +
+      `<span class="diagram-${wide ? 'wide' : 'line'}" style="width:${columns}ch">${run}</span>`);
+    offset = match.index + run.length;
+  }
+  return parts.join('') + escaped.slice(offset);
+}
+
 export function markdown(text, allowRichText = true, opts = null) {
   const codeBlocks = [];
-  const addCodeBlock = (language, rawCode, genui, closed) => {
+  const addCodeBlock = (language, rawCode, genui, closed, diagram) => {
     const index = codeBlocks.length;
     // 显式 ```naiba-choices 块是模型给出的结构化选择（见 naiba/core/choices.py）：有效块渲染成
     // 可读题目与选项，不让用户看到原始 JSON；无效块显示格式提示、恢复入口与折叠原文。
@@ -260,16 +294,13 @@ export function markdown(text, allowRichText = true, opts = null) {
       );
       return index;
     }
-    const lang = escapeHtml(String(language || '').trim());
-    // opts.highlight === false：流式尾块的代码块先不做语法高亮（04-messages.js）。尾块还在
-    // 生长，每个周期都重跑一遍高亮正则是流式渲染里最大的一项重复成本；块稳定后由稳定块
-    // 路径带高亮重渲染一次，颜色那时才补上。
-    const highlighted = opts && opts.highlight === false
-      ? escapeHtml(rawCode)
-      : highlightCode(rawCode, String(language || '').trim());
+    const lang = escapeHtml(language);
+    // 文字图在流式和终态使用同一份排版。普通代码在流式尾块跳过高亮，稳定后再补色。
+    const highlighted = diagram ? textDiagramMarkup(rawCode)
+      : opts && opts.highlight === false ? escapeHtml(rawCode) : highlightCode(rawCode, language);
     codeBlocks.push(
-      `<div class="code-block"><div class="code-block-bar">` +
-      `<span class="code-lang">${lang}</span>` +
+      `<div class="code-block${diagram ? ' text-diagram' : ''}"><div class="code-block-bar">` +
+      `<span class="code-lang">${diagram && !lang ? '文字图' : lang}</span>` +
       `<button type="button" class="code-copy" data-copy-code>复制</button>` +
       `</div><pre><code data-language="${lang}">${highlighted}</code></pre></div>`
     );
@@ -285,16 +316,17 @@ export function markdown(text, allowRichText = true, opts = null) {
   let match;
   while ((match = opening.exec(raw)) !== null) {
     const start = match.index + match[0].length;
-    const language = match[1];
+    const language = match[1].trim();
     const lineStart = raw.lastIndexOf('\n', match.index - 1) + 1;
     const genui = isGenuiFence(language) && /^[ \t]*$/.test(raw.slice(lineStart, match.index));
-    // 卡片只接受独立的闭合行。JSON 字符串里的三个反引号不能提前结束卡片。
+    const diagram = isTextDiagram(language, raw, start);
+    // 卡片和文字图只接受独立的闭合行，JSON 字符串或图中标签里的反引号不能提前闭合。
     closing.lastIndex = start;
-    const closeLine = genui ? closing.exec(raw) : null;
-    const end = genui ? (closeLine?.index ?? -1) : raw.indexOf('```', start);
+    const closeLine = genui || diagram ? closing.exec(raw) : null;
+    const end = genui || diagram ? (closeLine?.index ?? -1) : raw.indexOf('```', start);
     const closed = end !== -1;
     const code = raw.slice(start, closed ? end : raw.length);
-    safe += raw.slice(offset, match.index) + `\n@@CODE_${addCodeBlock(language, code, genui, closed)}@@`;
+    safe += raw.slice(offset, match.index) + `\n@@CODE_${addCodeBlock(language, code, genui, closed, diagram)}@@`;
     offset = closed ? end + (closeLine?.[0].length ?? 3) : raw.length;
     opening.lastIndex = offset;
     if (closed) safe += '\n';

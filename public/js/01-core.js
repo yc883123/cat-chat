@@ -61,6 +61,12 @@ export const state = {
   chatBackgroundPresets: [],
   conversations: [],
   conversationId: '',
+  // 界面偏好只在创建主对话时提交；已有会话以服务端固化值为准，缺省沿用专业模式。
+  chatModePreference: 'smart',
+  get smartConversation() {
+    return Boolean(this.conversationId && !this.memberConversationId
+      && this.conversations.find(item => item.id === this.conversationId)?.chat_mode === 'smart');
+  },
   // 会话级 todo_write 任务清单快照（conversationId -> [{id, content, status}]）
   conversationTodos: {},
   selectedSkills: storedSkillIds,

@@ -231,6 +231,7 @@ class GoalCycle:
                 started = True
 
         result = compaction.request_summary(self.service.app, region, profile=profile, settings=settings,
+            conversation_id=self.row["conversation_id"], run_id=self.row["run_id"],
             cancel_event=self.cancel_event, before_request_send=self.before_send,
             on_started=on_started,
             attempt_limit=min(compaction.MAX_SUMMARY_ATTEMPTS, compaction.MAX_RUN_SUMMARY_ATTEMPTS - attempts))
@@ -1003,8 +1004,11 @@ class GoalService:
         snapshot = self.app.storage.get_run_snapshot(run_id) or {}
         if not conversation or not snapshot:
             raise GoalConflict("无法读取当前会话配置，请先检查会话状态")
+        from naiba.run.session import resolve_allowed_tools, resolve_session_tool_ids, smart_chat_agent
+
         agent_id = str(conversation.get("agent_id") or "")
-        agent = self.app.config.get_agent(agent_id) or self.app.config.get_agent(self.app.config.default_agent_id()) or snapshot.get("agent") or {}
+        agent = (smart_chat_agent(conversation) or self.app.config.get_agent(agent_id)
+                 or self.app.config.get_agent(self.app.config.default_agent_id()) or snapshot.get("agent") or {})
         model_key = self.app.config.resolve_conversation_model_key(
             str(conversation.get("model_key") or ""), str(conversation.get("provider_id") or ""),
         )
@@ -1016,8 +1020,6 @@ class GoalService:
             if str(conversation.get("workspace_dir") or "").strip()
             else self.app.config.resolve_workspace_dir()
         )
-        from naiba.run.session import resolve_allowed_tools, resolve_session_tool_ids
-
         web_search_enabled = bool(int(conversation.get("web_search_enabled") or 0))
         conv_kind = str(conversation.get("conv_kind") or "main")
         enabled_tool_ids = resolve_session_tool_ids(self.app, conversation, agent)

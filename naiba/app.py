@@ -47,7 +47,7 @@ from naiba.core.conv_files import (
     folder_index,
 )
 from naiba.core.paths import normalized_path_key, path_within, resolved_path_key
-from naiba.core.usage_stats import cost_for, tokens_from_summary
+from naiba.core.usage_stats import compaction_billing, cost_for, event_billing, tokens_from_summary, usage_model_key
 from naiba.jobs import JobRegistry
 from naiba.kvmem import KVMemError, KVMemClient, last_start_path, read_last_run, write_last_run
 from naiba.llm.provider_presets import apply_preset_values, provider_preset_key_url, provider_presets_payload
@@ -57,17 +57,20 @@ from naiba.paths import PathContext, default_path_context
 from naiba.core.contracts import (
     BOOTSTRAP_DEFERRED,
     CACHE_CLEAN_FAILED, CACHE_CLEAN_INCLUDE_HISTORY, CACHE_CLEAN_MODE, CACHE_CLEAN_UNUSED,
+    CHAT_MODE_FIELD, CHAT_MODE_PRO, CHAT_MODE_SMART, CHAT_MODES, SMART_CHAT_AGENT_ID, SMART_MCP_TOOLS_FIELD,
     CONVERSATION_BATCH_ACTIONS,
     CONVERSATION_BATCH_MAX_IDS,
     LOCAL_COMPACTION_GENERATOR,
     MESSAGE_EDIT_PATHS,
     NEW_CONVERSATION_DEFAULT_FIELDS,
+    USAGE_BY_KIND, USAGE_COMPACTION_KIND, USAGE_COUNTER_KEYS, UsageObservation,
 )
 from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
 from naiba.core.shell_open import open_folder
 from naiba.plans import PlanManager
 from naiba.run.manager import ConversationRunManager
+from naiba.run.session import smart_session_tools
 from naiba.search import WebSearchRuntime
 from naiba.skills.catalog import SkillCatalog, _frontmatter_value
 from naiba.skills.install import (
@@ -1418,12 +1421,20 @@ class NaibaChatApp:
         provider_id = str(body.get("provider_id") or self.config.data.get("provider_id") or "")
         model_key = str(body.get("model_key") or "")
         model_name = body.get("model_name", "")
-        raw_agent_id = body.get("agent_id")
-        agent_id = str(raw_agent_id or self.config.default_agent_id())
-        if raw_agent_id is not None and not self.config.get_agent(agent_id):
-            # 前端「新建会话」会沿用上一个会话的 agent_id；若该 Agent 已被删除，
-            # 这里回退到默认 Agent 而不是 400 拒绝，避免新建会话整条链路报错。
-            agent_id = self.config.default_agent_id()
+        chat_mode = body.get(CHAT_MODE_FIELD, CHAT_MODE_PRO)
+        if not isinstance(chat_mode, str) or chat_mode not in CHAT_MODES:
+            return {"error": "chat_mode 必须是 smart 或 pro"}, HTTPStatus.BAD_REQUEST
+        enabled_tool_ids = smart_mcp_tools = None
+        if chat_mode == CHAT_MODE_SMART:
+            # 身份、常规工具和 MCP 授权在创建时一起固化，不接受客户端传入的覆盖值。
+            agent_id = SMART_CHAT_AGENT_ID
+            enabled_tool_ids, smart_mcp_tools = smart_session_tools(self)
+        else:
+            raw_agent_id = body.get("agent_id")
+            agent_id = str(raw_agent_id or self.config.default_agent_id())
+            if raw_agent_id is not None and not self.config.get_agent(agent_id):
+                # 前端沿用的上一个 Agent 可能已被删除，回退到默认 Agent。
+                agent_id = self.config.default_agent_id()
         permission_mode = str(body.get("permission_mode") or "auto")
         web_search_enabled = body.get("web_search_enabled", False)
         deep_reasoning_enabled = body.get("deep_reasoning_enabled", False)
@@ -1468,6 +1479,7 @@ class NaibaChatApp:
         return (
             self.storage.create_conversation(
                 title=title, provider_id=provider_id, agent_id=agent_id,
+                chat_mode=chat_mode, enabled_tool_ids=enabled_tool_ids, smart_mcp_tools=smart_mcp_tools,
                 interaction_mode="craft", model_key=model_key, model_name=model_name,
                 permission_mode=permission_mode,
                 web_search_enabled=web_search_enabled,
@@ -1532,8 +1544,16 @@ class NaibaChatApp:
 
     def api_update_conversation_settings(self, conversation_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         member_policy_keys = ('permission_mode', 'reasoning_effort', 'deep_reasoning_enabled')
-        if any(key in body for key in ('agent_id', 'provider_id', 'model_key', 'model_name', 'workspace_dir', 'workspace_group', *member_policy_keys)):
+        smart_keys = ('agent_id', 'enabled_tool_ids', SMART_MCP_TOOLS_FIELD)
+        if any(key in body for key in (CHAT_MODE_FIELD, *smart_keys, 'provider_id', 'model_key', 'model_name',
+                                       'workspace_dir', 'workspace_group', *member_policy_keys)):
             current = self.storage.get_conversation(conversation_id, include_messages=False) or {}
+            if current and CHAT_MODE_FIELD in body and body[CHAT_MODE_FIELD] != current.get(CHAT_MODE_FIELD, CHAT_MODE_PRO):
+                return {"error": "对话模式在创建时确定，请新建对话切换模式"}, HTTPStatus.CONFLICT
+            if current.get(CHAT_MODE_FIELD) == CHAT_MODE_SMART and any(
+                key in body and body[key] != current.get(key) for key in smart_keys
+            ):
+                return {"error": "智能对话的 Agent 和工具已固定，请新建专业对话自定义"}, HTTPStatus.CONFLICT
             if current.get('conv_kind') == 'crew_member' and any(key in body for key in member_policy_keys):
                 return {'error':'请在「成员与 API」中修改成员权限和思考强度'}, HTTPStatus.CONFLICT
             if current.get('conv_kind') == 'crew_member' and ('workspace_dir' in body or 'workspace_group' in body):
@@ -3314,6 +3334,56 @@ class NaibaChatApp:
             reports = {key: dict(value) for key, value in self._cache_clean_reports.items()}
         return {**self._cache_bytes_payload(), "cache_clean": reports}
 
+    def _latest_run_usage(self, run_id: str) -> dict[str, Any] | None:
+        latest = getattr(self.storage, "latest_run_usage", None)
+        if callable(latest):
+            return latest(run_id)
+        # 旧存储适配器只有正向事件接口。每次只保留最近的有效汇总，绝不叠加快照。
+        result = None
+        after = 0
+        batch = self.storage.list_run_events(run_id)
+        while batch:
+            for event in reversed(batch):
+                summary = event_billing(event)
+                if summary:
+                    result = summary
+                    break
+            cursor = int(batch[-1].get("sequence") or 0)
+            if cursor <= after:
+                break
+            after = cursor
+            try:
+                batch = self.storage.list_run_events(run_id, after=after)
+            except TypeError as exc:
+                if "after" not in str(exc):
+                    raise
+                break  # 更早的适配器只接受 run_id，一次返回全部事件。
+        return result
+
+    def record_compaction_usage(
+        self, *, conversation_id: str, profile: dict[str, Any], attempts: list[UsageObservation],
+        run_id: str = "", operation_id: str = "", generator: str = "summary",
+    ) -> None:
+        """一次整理单独入账；同一操作重传累计 attempts 不覆盖主 run，也不新增对话轮次。"""
+        from uuid import uuid4
+
+        billing = compaction_billing(attempts)
+        if not billing:
+            return
+        detail = billing["detail"]
+        status = "failed" if detail["failed_requests"] == billing["requests"] else "completed"
+        if attempts[-1].get("reason") == "cancelled":
+            status = "cancelled"
+        detail.update(generator=generator, source_run_id=run_id, status=status)
+        model_key = usage_model_key(profile)
+        identity = f"{conversation_id}:{run_id}:{operation_id or uuid4().hex}"
+        self.storage.record_usage({
+            "run_id": f"compaction:{hashlib.sha256(identity.encode()).hexdigest()}",
+            "kind": USAGE_COMPACTION_KIND, "conversation_id": conversation_id,
+            "model_key": model_key, "model_name": profile.get("model") or profile.get("model_name") or "",
+            **billing,
+        })
+
     def record_run_usage(
         self,
         run_id: str,
@@ -3324,9 +3394,8 @@ class NaibaChatApp:
     ) -> None:
         """把一次 run/job 的用量汇总落进 usage_records 台账（``record_usage``）。
 
-        ``usage`` 未传时读 ``run_events`` 里**最后一条** usage 事件——SkillAgent 每次
-        请求都会重发"到当前为止"的累计汇总（含全量 ``requests_detail``），所以最后
-        一条就是最完整的口径；cancel/failed/中断恢复路径的事件同样已 flush 落库。
+        ``usage`` 未传时反查本 run 最后一条有效累计快照。新版 billing 还含未回报和
+        失败发送；旧 usage 使用逐次明细求和，不能把多个累计事件再相加。
 
         维度字段：conversation_id/kind/agent_id 从 background_tasks 行取；model_key/
         model_name 优先用调用方传值（subagent 有现成 profile），否则从 run 快照取
@@ -3334,27 +3403,22 @@ class NaibaChatApp:
         记录是统计旁路，和 `_write_back_media` 同容错语义，绝不影响回答本身。
         """
         try:
-            summary = usage if isinstance(usage, dict) else None
-            if summary is None:
-                for payload in reversed(self.storage.list_run_events(run_id)):
-                    if str(payload.get("type") or "") == "usage" and isinstance(payload.get("usage"), dict):
-                        summary = payload["usage"]
-                        break
+            summary = usage if isinstance(usage, dict) else self._latest_run_usage(run_id)
             if not isinstance(summary, dict) or not summary:
                 return
             tokens = tokens_from_summary(summary)
             if not (tokens.get("requests") or tokens.get("input_tokens") or tokens.get("output_tokens")):
                 # 一次请求都没发出去（首请求前即取消/失败）：不落空行。
                 return
-            key = str(model_key or "").strip()
-            name = str(model_name or "").strip()
+            key = str(model_key or summary.get("model_key") or "").strip()
+            name = str(model_name or summary.get("model_name") or "").strip()
             snapshot: dict[str, Any] = {}
-            if not key:
+            if not key or not name:
                 try:
                     snapshot = self.storage.get_run_snapshot(run_id) or {}
                 except Exception:  # noqa: BLE001 - 快照读不到时维度字段留空即可
                     snapshot = {}
-                key = str(snapshot.get("model_key") or "")
+                key = key or str(snapshot.get("model_key") or "")
                 if not key and snapshot.get("provider_id"):
                     key = f"online:{snapshot['provider_id']}"
                 if not name:
@@ -3382,6 +3446,7 @@ class NaibaChatApp:
                 "model_key": key,
                 "model_name": name,
                 "agent_id": str(task.get("agent_id") or ""),
+                "detail": {**(summary.get("detail") or {}), "status": task.get("status")},
                 **tokens,
                 "created_at": int(time.time() * 1000),
             }
@@ -3431,6 +3496,13 @@ class NaibaChatApp:
             unpriced_turns,
         )
 
+    @staticmethod
+    def _merge_usage_counts(bucket: dict[str, Any], row: dict[str, Any]) -> None:
+        for name in ("turns", "requests", "input_tokens", "cached_tokens", "output_tokens",
+                     "total_tokens", "uncached_tokens", *USAGE_COUNTER_KEYS):
+            if row.get(name) is not None:
+                bucket[name] = bucket.get(name, 0) + max(0, int(row[name]))
+
     def _fold_usage_bucket_rows(
         self, rows: list[dict[str, Any]], pricing_of
     ) -> list[dict[str, Any]]:
@@ -3446,8 +3518,7 @@ class NaibaChatApp:
                 "day": key, "turns": 0, "requests": 0, "input_tokens": 0, "cached_tokens": 0,
                 "output_tokens": 0, "total_tokens": 0, "uncached_tokens": 0, "costs": {},
             })
-            for name in ("turns", "requests", "input_tokens", "cached_tokens", "output_tokens", "total_tokens", "uncached_tokens"):
-                bucket[name] += max(0, int(row.get(name) or 0))
+            self._merge_usage_counts(bucket, row)
             cost = cost_for(row, pricing_of(str(row.get("model_key") or "")))
             if cost:
                 bucket["costs"][cost["currency"]] = bucket["costs"].get(cost["currency"], 0.0) + float(cost["amount"])
@@ -3552,8 +3623,7 @@ class NaibaChatApp:
                 "output_tokens": 0, "total_tokens": 0, "uncached_tokens": 0,
                 "costs": {}, "priced": False,
             })
-            for name in ("turns", "requests", "input_tokens", "cached_tokens", "output_tokens", "total_tokens", "uncached_tokens"):
-                prow[name] += max(0, int(row.get(name) or 0))
+            self._merge_usage_counts(prow, row)
             cost = row.get("cost")
             if isinstance(cost, dict):
                 prow["costs"][cost["currency"]] = prow["costs"].get(cost["currency"], 0.0) + float(cost["amount"])
@@ -3587,6 +3657,7 @@ class NaibaChatApp:
                     "costs": today_costs,
                     "unpriced_turns": today_unpriced,
                 },
+                USAGE_BY_KIND: stats.get(USAGE_BY_KIND, []),
                 "by_model": by_model,
                 "by_provider": by_provider,
                 "by_day": by_day,

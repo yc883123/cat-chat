@@ -26,6 +26,33 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable
 
+from naiba.core.contracts import USAGE_CURRENT_REPORT, WirePrefixFingerprint
+
+
+# 解析器与发包边界共用一次 complete 的观测袋。并发和嵌套调用各自隔离。
+_usage_observer: ContextVar[dict[str, Any] | None] = ContextVar("provider_usage", default=None)
+
+
+@contextmanager
+def capture_provider_usage(diagnostics: dict[str, Any] | None):
+    token = _usage_observer.set(diagnostics)
+    try:
+        yield
+    finally:
+        _usage_observer.reset(token)
+
+
+def observe_provider_usage(usage: dict[str, int], *, cache_reported: bool,
+                           reasoning_tokens: int | None = None) -> dict[str, int]:
+    """在判空正文/降档重试前保留已解析的数字；未开启观察时保留旧接口。"""
+    diagnostics = _usage_observer.get()
+    if diagnostics is not None:
+        usage = {**usage, "cache_reported": cache_reported}
+        if reasoning_tokens is not None:
+            usage["reasoning_tokens"] = reasoning_tokens  # 明细项，不重复加进输出或总数。
+        diagnostics[USAGE_CURRENT_REPORT] = usage
+    return usage
+
 # 前缀缓存诊断总开关：默认关闭。需要调试时改为 True（或设 NAIBA_DEBUG_CACHE=1）。
 CACHE_DEBUG_ON = False
 
@@ -230,22 +257,72 @@ def _sanitize_payload(obj: Any, limit: int = 500) -> Any:
     return obj
 
 
-def _debug_wire_digest(messages: list[dict[str, Any]], status: StatusCallback) -> None:
-    """缓存诊断：对**真正发给模型**（经 _openai_messages 转换后）的消息逐条求哈希，
-    用来对比"第 N 轮请求"与"第 N+1 轮历史"对应消息的 wire 字节是否一致。
-    与 skill_runtime 的 `step-*-request`（原始消息）对齐，可分辨"原始 base64 相同
-    但 wire 图片不同 / DeepSeek 不缓存 image 区域"。
-    """
-    if not _cache_debug_enabled() or not callable(status):
-        return
-    lines = [f"[CACHE] wire digest ({len(messages)} msgs):"]
-    for i, m in enumerate(messages[:40]):
-        try:
-            j = json.dumps(m, ensure_ascii=False, sort_keys=True, default=str)
-        except Exception:
-            j = ""
-        lines.append(f"    [{i}:{m.get('role')}:{len(j)}:{hashlib.sha256(j.encode('utf-8')).hexdigest()[:10]}]")
-    status({"type": "debug_cache", "label": "wire", "lines": lines})
+def _digest(value: Any) -> str:
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()[:24]
+
+
+def wire_prefix_fingerprint(payload: dict[str, Any]) -> WirePrefixFingerprint:
+    """按发包协议分离固定前缀及每个历史项；绝不返回任意原始键、角色、名称或值。"""
+    rest = dict(payload)
+    system = {k: rest.pop(k) for k in ("instructions", "system", "system_prompt", "systemInstruction") if k in rest}
+    tools = {k: rest.pop(k) for k in ("tools", "tool_choice", "toolConfig", "parallel_tool_calls") if k in rest}
+    history = []
+    for key in ("messages", "input", "contents"):
+        if key not in rest:
+            continue
+        rows = rest.pop(key)
+        for row in rows if isinstance(rows, list) else [rows]:
+            if (not history and isinstance(row, dict) and row.get("role") in ("system", "developer")):
+                system.setdefault(key, []).append(row)
+            else:
+                history.append(_digest(row))
+    return {"system": _digest(system), "tools": _digest(tools), "history": history, "options": _digest(rest)}
+
+
+def failed_payload_fingerprint(payload: dict[str, Any]) -> dict[str, Any]:
+    """错误取证只保留最长字段的长度和各段指纹，连短文本与键名也不能直出。"""
+    def longest(value: Any) -> int:
+        if isinstance(value, str):
+            return len(value)
+        if isinstance(value, dict):
+            value = value.values()
+        elif not isinstance(value, list):
+            return 0
+        return max((longest(item) for item in value), default=0)
+
+    return {**wire_prefix_fingerprint(payload), "largest_string": f"<str:{longest(payload)}>"}
+
+
+def first_prefix_difference(previous: WirePrefixFingerprint, current: WirePrefixFingerprint) -> str:
+    """返回最早变化的段，新增或删除尾项也返回其首个下标。"""
+    for section in ("system", "tools"):
+        if previous[section] != current[section]:
+            return section
+    left, right = previous["history"], current["history"]
+    for index, (a, b) in enumerate(zip(left, right)):
+        if a != b:
+            return f"history[{index}]"
+    if len(left) != len(right):
+        return f"history[{min(len(left), len(right))}]"
+    return "options" if previous["options"] != current["options"] else "same"
+
+
+_wire_lock = threading.Lock()
+_wire_previous: dict[str, WirePrefixFingerprint] = {}
+
+
+def _debug_wire_digest(data: bytes, status: StatusCallback, *, send: int, scope: Any = None,
+                       previous: WirePrefixFingerprint | None = None) -> WirePrefixFingerprint | None:
+    """只在观察到真实派发后从 Request.data 取证，覆盖重建的请求和内联重试。"""
+    if not _cache_debug_enabled():
+        return None
+    try:
+        return _debug_payload_dump(json.loads(data), status, send=send, scope=scope,
+                                   previous=previous, wire=hashlib.sha256(data).hexdigest()[:24])
+    except Exception:  # 旁路不可改变发包、重试或上抛原异常。
+        logging.getLogger("naiba.model_runtime").debug("未能生成缓存指纹")
+        return None
 
 
 def _debug_complete_marker(
@@ -258,6 +335,9 @@ def _debug_complete_marker(
     真正调用路径上（排除"EXE 里是旧模块/没走到 complete/格式不对"三种可能）。"""
     if not _cache_debug_enabled() or not callable(status):
         return
+    kind = kind if kind in ("online", "local") else "?"
+    if request_format not in ("openai_chat", "codex_responses", "gemini", "claude", "lm_studio", "ollama", "llama_cpp", "unsloth"):
+        request_format = "?"
     what = (
         f"[CACHE] complete-entry kind={kind} format={request_format} "
         f"messages={len(messages) if isinstance(messages, list) else None} "
@@ -266,17 +346,28 @@ def _debug_complete_marker(
     status({"type": "debug_cache", "label": "complete-entry", "lines": [what]})
 
 
-def _debug_payload_dump(payload: dict[str, Any], status: StatusCallback) -> None:
-    """把**发给模型**的完整 payload 打出来（图片 base64 压成占位符，其他字段全保留），
-    逐字段对比"第 N 轮请求 vs 第 N+1 轮请求"，定位是哪部分（instructions/tools/messages/…）
-    在每轮变化导致缓存断链。"""
-    if not _cache_debug_enabled() or not callable(status):
-        return
-    try:
-        txt = json.dumps(_sanitize_payload(payload), ensure_ascii=False, sort_keys=True)
-    except Exception:
-        txt = "<payload dump failed>"
-    status({"type": "debug_cache", "label": "payload-dump", "lines": [txt]})
+def _debug_payload_dump(payload: dict[str, Any], status: StatusCallback, *, send: int = 1, scope: Any = None,
+                        previous: WirePrefixFingerprint | None = None, wire: str = "") -> WirePrefixFingerprint | None:
+    """保留诊断入口，但仅发布指纹。跨轮只缓存少量会话散列，不按线程猜测归属。"""
+    if not _cache_debug_enabled():
+        return None
+    fingerprint = wire_prefix_fingerprint(payload)
+    if scope:
+        scope_hash = _digest(scope)
+        with _wire_lock:
+            last = _wire_previous.pop(scope_hash, None)
+            previous = previous or last
+            _wire_previous[scope_hash] = fingerprint
+            if len(_wire_previous) > 16:
+                _wire_previous.pop(next(iter(_wire_previous)))
+    difference = first_prefix_difference(previous, fingerprint) if previous else None
+    line = json.dumps({"send": send, "wire": wire, "first_difference": difference, **fingerprint},
+                      separators=(",", ":"))
+    if callable(status):
+        status({"type": "debug_cache", "label": "wire", "lines": [line]})
+    else:
+        logging.getLogger("naiba.model_runtime").info("[CACHE] wire %s", line)
+    return fingerprint
 
 
 def _debug_message_digest(messages: list[Any], label: str, event=None) -> None:
@@ -289,12 +380,14 @@ def _debug_message_digest(messages: list[Any], label: str, event=None) -> None:
     if not _cache_debug_enabled():
         return
     lines = [f"[CACHE] {label} digest ({len(messages)} msgs):"]
-    for i, m in enumerate(messages[:40]):
+    for i, m in enumerate(messages):
         try:
-            j = json.dumps(m, ensure_ascii=False, sort_keys=True, default=str)
+            j = json.dumps(m, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
         except Exception:
-            j = ""
-        lines.append(f"    [{i}:{m.get('role')}:{len(j)}:{hashlib.sha256(j.encode('utf-8')).hexdigest()[:10]}]")
+            j = b""
+        role = m.get("role") if isinstance(m, dict) else None
+        role = role if role in ("system", "developer", "user", "assistant", "tool", "model") else "?"
+        lines.append(f"    [{i}:{role}:{len(j)}:{hashlib.sha256(j).hexdigest()[:10]}]")
     if callable(event):
         event({"type": "debug_cache", "label": label, "lines": lines})
     else:

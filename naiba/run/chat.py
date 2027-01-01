@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from naiba.core.contracts import (
     GOAL_RUN_KEY, MetadataKeys, RUN_ORIGIN_DEPENDENCY, RUN_ORIGIN_GOAL, RUN_ORIGIN_JOB_WAIT, RUN_ORIGIN_KEY,
-    RUN_ORIGIN_SUPERVISED, RUN_ORIGIN_USER, RunContext, SUPER_AGENT_BASELINE_KEY,
+    RUN_ORIGIN_SUPERVISED, RUN_ORIGIN_USER, RunContext, SUPER_AGENT_BASELINE_KEY, TOOLS_RESTRICTED,
 )
 from naiba.core.messages import (
     dependency_message_content, job_wait_message_content, supervised_message_content,
@@ -48,7 +48,9 @@ from naiba.core.exceptions import ActiveRunError
 from naiba.core.file_changes import FILE_MODIFY_TOOLS, file_changes_from_runs
 from naiba.core.history import build_model_history, local_brain
 from naiba.core.tool_results import display_tool_run
-from naiba.core.usage_stats import cost_for
+from naiba.core.contracts import NETWORK_SEND_COUNT_KEY, OBSERVE_NETWORK_SENDS_OPTION
+from naiba.core.usage_stats import cache_reported, cost_for
+from naiba.run.session import smart_chat_agent
 from naiba.run.stream import _RunEventSink, _safe_activity
 from naiba.storage.media import missing_cache_attachment
 
@@ -301,9 +303,10 @@ def _merge_usage_summary(
     merged["last_input_tokens"] = merged["input_tokens"]
     merged["last_output_tokens"] = merged["output_tokens"]
     merged["context_tokens"] = merged["input_tokens"] + merged["output_tokens"]
+    merged["cache_reported"] = cache_reported(latest)
     merged["cache_hit_rate"] = (
         round(merged["cached_tokens"] / merged["input_tokens"] * 100, 1)
-        if merged["input_tokens"] else 0.0
+        if merged["input_tokens"] and merged["cache_reported"] else None
     )
     return merged
 
@@ -407,7 +410,7 @@ class ConversationRunMixin:
             active = self.app.storage.active_run(conversation_id)
             if active and not fresh_direct:
                 raise ActiveRunError(str(active['id']))
-            agent = self.app.config.get_agent(str(conversation.get("agent_id") or ""))
+            agent = smart_chat_agent(conversation) or self.app.config.get_agent(str(conversation.get("agent_id") or ""))
             if not agent:
                 agent = self.app.config.get_agent(self.app.config.default_agent_id()) or {
                     "id": "", "name": "Agent", "system_prompt": "", "skill_ids": []
@@ -595,6 +598,8 @@ class ConversationRunMixin:
                 agent = snapshot["agent"]
                 source = job_wait_dispatch.get("source")
                 snapshot[MetadataKeys.JOB_WAIT_SOURCE] = dict(source) if isinstance(source, dict) else {}
+            if allowed_tools_limit is not None:
+                snapshot[TOOLS_RESTRICTED] = True
             if execution_key:
                 from naiba.core.contracts import SUPER_AGENT_EXECUTION_KEY
                 snapshot[SUPER_AGENT_EXECUTION_KEY] = execution_key
@@ -937,9 +942,15 @@ class ConversationRunMixin:
         # usage 事件只在 agent 循环里产生（此时 profile 必已解析），但静态闭包
         # 引用 try 内局部变量不可靠，改用这个占位变量传递。
         usage_pricing: dict[str, Any] | None = None
+        observed_billing = None
 
         def event(payload: dict[str, Any]) -> None:
-            nonlocal skills
+            nonlocal skills, observed_billing
+            if payload.get("type") in ("usage", "usage_observation") and payload.get("billing"):
+                # 取消后 sink 拒绝新事件；保留刚结束的派发计数，收尾仍能如实结算。
+                observed_billing = payload["billing"]
+                if cancel_event.is_set():
+                    return
             if payload.get("type") == "skills" and isinstance(payload.get("skills"), list):
                 skills = [
                     {
@@ -1009,9 +1020,17 @@ class ConversationRunMixin:
             from naiba.llm.thinking import conversation_reasoning_effort
             reasoning_effort = conversation_reasoning_effort(snapshot, profile)
             profile['reasoning_effort'] = reasoning_effort
+            from naiba.core.smart_compaction import adaptive_settings
+            adaptive = None
+            if (conv_kind == "main" and mode == "craft" and not is_member_run and not dispatch
+                    and goal_cycle is None and not snapshot.get(SUPER_AGENT_BASELINE_KEY)
+                    and (snapshot.get(RUN_ORIGIN_KEY) or RUN_ORIGIN_USER) == RUN_ORIGIN_USER):
+                adaptive = adaptive_settings(frozen_conversation, self.app.config.data.get("auto_compaction"))
+            user_offsets: dict[str, int] = {}
             history = build_model_history(
                 run.get("conversation_messages") or
                 snapshot.get("conversation_messages") or [], event,
+                **({"user_offsets": user_offsets} if adaptive else {}),
                 pdf_tools=pdf_tools_enabled, video_tools=video_tools_enabled,
                 # 本地大脑才回放「图片已降级」旗标（降级不可逆 → 历史字节单调稳定）。
                 # 判据与 vision 侧同源（core.history.local_brain），三处 build 调用点同口径。
@@ -1027,7 +1046,7 @@ class ConversationRunMixin:
                 history = goal_cycle.resume_view[1:]
             compaction_info: dict[str, Any] = {}
             try:
-                compaction_info = {} if goal_cycle is not None or dispatch else self._maybe_compact_context(
+                compaction_info = {} if goal_cycle is not None or dispatch or adaptive else self._maybe_compact_context(
                     run=run, snapshot=snapshot, conversation_id=conversation_id,
                     conv_kind=conv_kind, frozen_conversation=frozen_conversation,
                     history=history, profile=profile, effective=effective,
@@ -1125,20 +1144,35 @@ class ConversationRunMixin:
             options["reasoning_enabled"] = reasoning_effort != "off"
             # 让模型 HTTP 调用可被取消信号中断，避免取消后运行线程卡在 API 请求上。
             options["cancel_event"] = cancel_event
+            options[OBSERVE_NETWORK_SENDS_OPTION] = True
             if goal_cycle is not None:
                 options["before_request_send"] = goal_cycle.before_send
-                options["observe_network_sends"] = True
             allowed_tools = [str(item) for item in snapshot.get("allowed_tools") or []]
             # 视觉工具对文本/多模态模型暴露同一工具集（vision_analyze 单入口），
             # 模型能力差异由会话化 def 换形态（run_context.tool_defs）处理。
             # 视觉工具是会话固化的（用户预设），不再按“本轮是否含图”动态裁剪 allowed_tools；
             # 避免 tools 数组在首图轮变化破坏前缀缓存。是否重复描述图片由常驻的“图片处理策略”约束。
-            schema_getter = getattr(self.app.tool_registry, "schemas", None)
-            available_schemas = schema_getter() if callable(schema_getter) else []
-            tool_schemas = [
-                spec for spec in available_schemas
-                if isinstance(spec, dict) and str(spec.get("name") or "") in allowed_tools
-            ]
+            from naiba.skills.smart_discovery import SmartDiscovery, is_smart_main_run
+
+            session_defs = (
+                self.app.vision.session_tool_defs(bool(brain_supports_images))
+                if callable(getattr(getattr(self.app, "vision", None), "session_tool_defs", None))
+                else None
+            )
+            discovery = None
+            if is_smart_main_run(frozen_conversation, snapshot, mode):
+                discovery = SmartDiscovery(
+                    self.app, frozen_conversation, allowed_tools, run_executor, session_defs, history,
+                )
+                tool_schemas = discovery.schemas
+                allowed_tools = [spec["name"] for spec in tool_schemas]
+            else:
+                schema_getter = getattr(self.app.tool_registry, "schemas", None)
+                available_schemas = schema_getter() if callable(schema_getter) else []
+                tool_schemas = [
+                    spec for spec in available_schemas
+                    if isinstance(spec, dict) and str(spec.get("name") or "") in allowed_tools
+                ]
             event({
                 "type": "tools_available",
                 "tools": [
@@ -1284,7 +1318,10 @@ class ConversationRunMixin:
                 "owner_session_id": conversation_id,
                 "depth": 0,
                 "context_estimate_pending": bool(compaction_info.get("rebuilt")),
-                "allowed_tools": list(allowed_tools),
+                # 子任务按此字段继承普通权限，不能下放主会话的发现入口或具体 MCP 名。
+                "allowed_tools": list(discovery.ordinary if discovery else allowed_tools),
+                **({"tool_schemas": tool_schemas, "resolve_mcp_call": discovery.resolve_mcp_call}
+                   if discovery else {}),
                 "job_registry": getattr(self.app, "jobs", None),
                 "executor": executor,
                 "cancel_event": cancel_event,
@@ -1301,11 +1338,7 @@ class ConversationRunMixin:
                 "pull_interjections": lambda rid=run_id: self.app.storage.list_run_interjections(rid),
                 "mark_interjections_consumed": lambda ids, rid=run_id: self.app.storage.mark_run_interjections_consumed(rid, ids),
                 "model_has_vision": bool(brain_supports_images),
-                "tool_defs": (
-                    self.app.vision.session_tool_defs(bool(brain_supports_images))
-                    if callable(getattr(getattr(self.app, "vision", None), "session_tool_defs", None))
-                    else None
-                ),
+                "tool_defs": None if discovery else session_defs,
                 # 会话工作区（snapshot 冻结值）：产物类工具（vision crop/pixel_diff 等）
                 # 落盘的默认位置——契约键，缺失会退到程序默认工作区（实测踩坑）。
                 "workspace_dir": str(snapshot.get("workspace_dir") or ""),
@@ -1383,6 +1416,13 @@ class ConversationRunMixin:
                         ((getattr(self.app.models, "last_usage", {}) or {}).get("input_tokens") or 0)
                     ),
                 )
+            if adaptive:
+                from naiba.core.smart_compaction import AdaptiveCompactor
+                run_context["adaptive_compact"] = AdaptiveCompactor(
+                    self.app, run, profile, adaptive, user_offsets, event, cancel_event,
+                    model_key=model_key, estimate=SkillAgent._replay_footprint_tokens,
+                    fixed_cost=SkillAgent._request_fixed_tokens, compact_trace=self._compact_current_trace,
+                )
             complete = self.app.models.complete
             if snapshot.get(SUPER_AGENT_BASELINE_KEY):
                 original_complete = complete
@@ -1400,7 +1440,7 @@ class ConversationRunMixin:
                         return result
                     finally:
                         diagnostics = getattr(self.app.models, "last_diagnostics", {}) or {}
-                        attempts = diagnostics.get("attempts")
+                        attempts = diagnostics.get(NETWORK_SEND_COUNT_KEY, diagnostics.get("attempts"))
                         attempts = attempts if type(attempts) is int and attempts > 0 else None
                         chat_requests.append({"attempts": attempts, "retries": attempts - 1 if attempts is not None else None,
                             "usage": dict(getattr(self.app.models, "last_usage", {}) or {}) or None, "status": status})
@@ -1431,12 +1471,20 @@ class ConversationRunMixin:
                 allowed_tools,
                 event,
                 cancel_event,
-                tool_registry=self.app.tool_registry,
+                tool_registry=discovery.registry if discovery else self.app.tool_registry,
                 run_context=run_context,
                 **({"system_prompt_override": str(goal_cycle.resume_view[0]["content"])}
                    if goal_cycle is not None and goal_cycle.resume_view else {}),
             )
-            chat_diagnostics = dict(getattr(self.app.models, "last_diagnostics", {}) or {})
+            # 只把可观测的数字写进消息，不能把代理、供应商地址或任意调试字段一并持久化。
+            diagnostics = getattr(self.app.models, "last_diagnostics", {}) or {}
+            chat_diagnostics = {
+                key: diagnostics[key] for key in (
+                    NETWORK_SEND_COUNT_KEY, "attempts", "total_ms", "http_ms", "lock_wait_ms", "local", "stream",
+                    "image_count", "tool_count", "context_window", "max_output_tokens", "first_byte_timeout_s",
+                    "reasoning_break_chars", "stream_total_timeout_s",
+                ) if type(diagnostics.get(key)) in (int, float, bool)
+            }
             # web_search 引用收集改为收尾一次性计算（原始 runs；log_tool_run 死管线已删除）。
             search_sources = _search_sources(runs)
             display_runs = [display_tool_run(run) for run in runs]
@@ -1736,10 +1784,8 @@ class ConversationRunMixin:
                 self.app.storage.slim_terminal_run(run_id)
             except Exception:
                 traceback.print_exc()
-            # 用量台账：done/cancelled/failed 三条路径都在这里收口（事件均已 flush，
-            # compress 只合流 reasoning_delta、不动 usage 事件）。从最后一条 usage
-            # 事件取累计汇总，失败不阻断收尾（record_run_usage 自带容错）。
-            self.app.record_run_usage(run_id, message_id=usage_message_id)
+            # 正常收尾直接提交最新累计快照；中断恢复和旧适配器从事件读取同一口径。
+            self.app.record_run_usage(run_id, usage=observed_billing, message_id=usage_message_id)
             self._finish(run_id)
             owner = snapshot.get('crew_direct')
             if owner and getattr(self.app, 'crews', None):
@@ -1901,6 +1947,7 @@ class ConversationRunMixin:
         self, *, run: dict[str, Any], messages: list[dict[str, Any]], trace_start: int,
         profile: dict[str, Any], settings: dict[str, Any], limit: int, budget: int,
         used: int, event: Any, cancel_event: threading.Event, model_key: str,
+        summarize_region: Any = None,
     ) -> dict[str, Any]:
         """只替换已闭合的较早工具组；当前用户/技能/插话与最近两组保持原样。"""
         from naiba.core import compaction as compaction_mod
@@ -1958,11 +2005,15 @@ class ConversationRunMixin:
             if not started:
                 event({"type": "compaction", "action": "started", "message": "正在整理较早的对话和本轮工具记录，当前轮会继续…"})
                 started = True
-        generated = compaction_mod.request_summary(
-            self.app, region, profile=profile, settings=settings, cancel_event=cancel_event,
-            attempt_limit=min(compaction_mod.MAX_SUMMARY_ATTEMPTS, compaction_mod.MAX_RUN_SUMMARY_ATTEMPTS - calls),
-            on_started=on_started,
-        )
+        if summarize_region is not None:
+            generated = summarize_region(region, messages[:trace_start + protected], on_started)
+        else:
+            generated = compaction_mod.request_summary(
+                self.app, region, profile=profile, settings=settings, cancel_event=cancel_event,
+                attempt_limit=min(compaction_mod.MAX_SUMMARY_ATTEMPTS, compaction_mod.MAX_RUN_SUMMARY_ATTEMPTS - calls),
+                on_started=on_started, conversation_id=str(run.get("conversation_id") or ""),
+                run_id=str(run.get("id") or ""),
+            )
         attempts = generated.get("attempts") or []
         run["_summary_calls"] = calls + len(attempts)
         if attempts:
@@ -1985,7 +2036,7 @@ class ConversationRunMixin:
         user_rows = [row for row in run.get("conversation_messages") or [] if row.get("role") == "user"]
         descriptor = {
             "version": 1, "source_run_id": str(run.get("id") or ""),
-            "summary": summary, "generator": "model-summary", "region_messages": end - protected,
+            "summary": summary, "generator": generated.get("generator", "model-summary"), "region_messages": end - protected,
             "freed_est": before - after, "model_key": model_key,
             "source_user_message_id": str(user_rows[-1].get("id") or "") if user_rows else "",
             "source_user_sha256": source_user_fingerprint(user_rows[-1]) if user_rows else "",
@@ -2010,8 +2061,9 @@ class ConversationRunMixin:
         run["_trace_compaction_attempt"] = {}
         run["_trace_compaction_success_tokens"] = raw_tokens
         event({"type": "compaction", "action": "compacted", "region_messages": end - protected,
+               **({"generator": descriptor["generator"]} if summarize_region else {}),
                "freed_est": before - after, "used": used, "limit": limit, "model_key": model_key, "attempts": attempts})
-        trace_info = {"summary": summary, "generator": "model-summary", "model_key": model_key,
+        trace_info = {"summary": summary, "generator": descriptor["generator"], "model_key": model_key,
                       "source_user_message_id": descriptor["source_user_message_id"],
                       "source_user_sha256": descriptor["source_user_sha256"],
                       "region_messages": end - protected, "freed_est": before - after}
@@ -2100,6 +2152,7 @@ class ConversationRunMixin:
             profile=profile, model_key=model_key, model_name=model_name,
             pdf_tools=pdf_tools, video_tools=video_tools,
             source="auto", limit=limit, used=used, cancel_event=cancel_event, on_started=on_started,
+            run_id=str(run.get("id") or ""),
         )
         run["_summary_calls"] = int(run.get("_summary_calls") or 0) + len(result.get("attempts") or [])
         if result.get("compacted"):
@@ -2307,14 +2360,16 @@ class ConversationRunMixin:
             )
         if not system_text:
             return
-        schema_getter = getattr(getattr(self.app, "tool_registry", None), "schemas", None)
-        available_schemas = schema_getter() if callable(schema_getter) else []
-        allowed = {str(item) for item in (snapshot.get("allowed_tools") or [])}
-        tools = [
-            dict(spec)
-            for spec in available_schemas
-            if isinstance(spec, dict) and str(spec.get("name") or "") in allowed
-        ]
+        tools = (run_context or {}).get("tool_schemas")
+        if tools is None:
+            schema_getter = getattr(getattr(self.app, "tool_registry", None), "schemas", None)
+            available_schemas = schema_getter() if callable(schema_getter) else []
+            allowed = {str(item) for item in (snapshot.get("allowed_tools") or [])}
+            tools = [
+                dict(spec)
+                for spec in available_schemas
+                if isinstance(spec, dict) and str(spec.get("name") or "") in allowed
+            ]
         policy = snapshot.get("skill_policy") or {}
         skill_ids = list(dict.fromkeys(
             [str(i) for i in (policy.get("skill_ids") or []) if str(i).strip()]
@@ -2455,9 +2510,12 @@ class ConversationRunMixin:
             conversation_id = str(task.get("conversation_id") or "")
             if not run_id or not conversation_id:
                 continue
-            if str(task.get("kind") or "") not in PRIMARY_RUN_KINDS:
+            if task.get("kind") not in (*PRIMARY_RUN_KINDS, "subagent"):
                 continue
+            message = None
             try:
+                if task.get("kind") == "subagent":
+                    continue  # 只在 finally 补账，不把子代理正文写回父会话。
                 events = self._all_run_events(run_id)
                 if not any(
                     str(event.get("type") or "") in RECOVERABLE_EVENT_TYPES for event in events
@@ -2490,11 +2548,13 @@ class ConversationRunMixin:
                 )
                 if message:
                     recovered += 1
-                    # 用量台账补记：中断 run 的 usage 事件都还在 run_events 里，
-                    # 重建消息时一并落账（幂等；失败不挡启动恢复）。
-                    self.app.record_run_usage(run_id, message_id=str(message.get("id") or ""))
             except Exception:  # noqa: BLE001 - 恢复失败不能挡住启动
                 traceback.print_exc()
+            finally:
+                # 已有发包或计费回执时，是否成功重建正文不决定是否入账。
+                recorder = getattr(self.app, "record_run_usage", None)
+                if callable(recorder):
+                    recorder(run_id, message_id=str((message or {}).get("id") or ""))
         return recovered
 
     def _persist_failed_message(

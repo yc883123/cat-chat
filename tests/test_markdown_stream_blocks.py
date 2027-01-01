@@ -93,5 +93,86 @@ class MarkdownStreamBlocksTests(unittest.TestCase):
     )
 
 
+@unittest.skipIf(shutil.which("node") is None, "node 不可用")
+class MarkdownDiagramTests(unittest.TestCase):
+  def check_renderer(self, assertions: str) -> None:
+    script = r"""
+import assert from 'node:assert/strict';
+globalThis.location = { search: '' };
+globalThis.window = {};
+globalThis.document = { querySelector: () => null };
+globalThis.localStorage = { getItem: () => null };
+const { markdown } = await import('./public/js/02-markdown.js');
+const { escapeHtml } = await import('./public/js/01-core.js');
+const { scanMarkdownBlocks } = await import('./public/js/02b-markdown-stream.js');
+const streaming = { genui: true, genuiStreaming: true, highlight: false };
+const fence = (language, code) => '```' + language + '\n' + code + '```';
+function diagram(language, code) {
+  const raw = fence(language, code);
+  const html = markdown(raw, true, { genui: true });
+  assert.match(html, /class="code-block text-diagram"/);
+  assert.match(html, /data-copy-code/);
+  assert.equal(markdown(raw.slice(0, -3), true, streaming), html, '未闭合的尾块应与终态同样排版');
+  const content = html.match(/<pre><code [^>]*>([\s\S]*?)<\/code><\/pre>/)[1];
+  // 去掉仅用于占列的 span，复制按钮读取的 code.textContent 应当逐字还原。
+  assert.equal(content.replace(/<span class="diagram-(wide|line)" style="width:\d+ch">|<\/span>/g, ''),
+    escapeHtml(code).replaceAll('\r', '&#13;'));
+  return html;
+}
+"""
+    result = subprocess.run(
+      ["node", "--input-type=module", "-"], input=script + assertions, cwd=ROOT,
+      capture_output=True, text=True, encoding="utf-8", timeout=20,
+    )
+    self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_mixed_width_diagram_is_literal_and_matches_stream(self) -> None:
+    self.check_renderer(r"""
+const frame = '  ┌─────────┐  \r\n  │中文Ａ：B│  \r\n  └─────────┘  \r\n';
+const code = '\n' + frame + '\n\t│ ```dsh-ui <b>原文</b> <img src=x onerror=bad()> &amp; │\n\n';
+const html = diagram('text', code);
+assert.match(html, /width:11ch">┌─────────┐/);
+assert.match(html, /width:8ch">中文Ａ：/);
+assert.doesNotMatch(html, /<img|<b>|data-genui-fence|tok-/);
+const raw = '前文\n\n' + fence('text', code) + '\n后文';
+const state = { pos: 0, fenceOpen: false, segStart: 0 };
+let stable = '';
+for (let i = 1; i <= raw.length; i++) {
+  for (const [a, b] of scanMarkdownBlocks(raw.slice(0, i), state)) {
+    stable += markdown(raw.slice(a, b), true, { genui: true, genuiStreaming: true });
+  }
+}
+assert.equal(stable + markdown(raw.slice(state.segStart), true, streaming), markdown(raw));
+""")
+
+  def test_diagram_routing_keeps_code_choices_and_genui_separate(self) -> None:
+    self.check_renderer(r"""
+const box = '+------+\n| 中 A |\n+------+\n';
+diagram('ascii', box);
+diagram('TEXT', '输入   输出\n  A     B\n');
+for (const source of [box, '┌────┐\n│中文│\n└────┘\n', '目录\n├── a\n└── b\n',
+    '[A] --> [B]\n', 'A-->B-->C\n', '起点 → 终点\n']) {
+  diagram('', source);
+}
+assert.doesNotMatch(markdown(fence('', 'obj->field\n')), /text-diagram/);
+for (const language of ['js', 'python', 'json', 'mermaid', 'dsh-ui']) {
+  assert.doesNotMatch(markdown(fence(language, box)), /text-diagram/);
+}
+const js = fence('', 'const fn = x => x | 1;\nconsole.log("┌──┐");\n');
+assert.match(markdown(js), /tok-keyword/);
+assert.doesNotMatch(markdown(js + '\n' + fence('js', box)), /text-diagram/);
+assert.match(markdown(fence('naiba-choices', '["┌──┐", "B"]\n')), /choice-preview/);
+assert.match(markdown(fence('naiba-choices', box)), /choice-format-error/);
+assert.match(markdown(fence('dsh-ui', '{"text":"┌──┐"}\n'), true, { genui: true }), /data-genui-fence/);
+""")
+
+  def test_large_or_fragmented_diagrams_fall_back_without_truncation(self) -> None:
+    self.check_renderer(r"""
+for (const text of ['中'.repeat(40000), 'A中'.repeat(2000)]) {
+  assert.doesNotMatch(diagram('text', text + ' <末尾>\n'), /diagram-wide|tok-/);
+}
+""")
+
+
 if __name__ == "__main__":
   unittest.main()

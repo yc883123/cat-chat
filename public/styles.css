@@ -1230,6 +1230,30 @@ html:is([data-chat-bg="on"], [data-model-skin="on"]) .message-row.user:not(.is-e
 .code-block .tok-key { color: var(--tok-string); }
 .message-body code { font-family: var(--font-mono); font-size: .91em; }
 .message-body :not(pre) > code { color: var(--text); background: var(--code-inline); border: 1px solid var(--line); padding: 1px 5px; border-radius: var(--r-xs); }
+/* 文字图：工具栏留在原位，只有图面在窄屏横滚。色彩跟随当前主题。 */
+.code-block.text-diagram {
+  min-width: 0; max-width: 100%; margin-block: var(--s-3);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-inset);
+}
+.text-diagram .code-block-bar {
+  min-height: 36px; padding-inline: var(--s-4) var(--s-2); border-color: var(--line);
+  background: transparent; color: var(--muted);
+}
+.text-diagram .code-lang { font: 12px var(--font-sans); }
+.text-diagram .code-copy { height: 28px; border-radius: var(--r-xs); color: var(--text); }
+.text-diagram .code-copy:hover { background: var(--surface-2); }
+.text-diagram pre {
+  max-width: 100%; margin: 0; padding: var(--s-3) var(--s-4); border-radius: 0;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: var(--sb-thumb-hover) transparent;
+  color: var(--text); background: transparent; font: inherit;
+  white-space: pre; word-break: normal; overflow-wrap: normal; tab-size: 4;
+}
+.text-diagram pre > code {
+  display: block; width: max-content; font: .93em/1.2 var(--font-mono);
+  font-variant-ligatures: none; font-kerning: none; letter-spacing: 0; text-autospace: no-autospace;
+}
+.text-diagram :is(.diagram-line, .diagram-wide) { display: inline-block; vertical-align: top; text-align: center; }
+.text-diagram .diagram-wide { letter-spacing: calc(2ch - 1em); text-spacing-trim: space-all; }
 .message-body .table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-1); }
 .message-body table { border-collapse: collapse; width: 100%; min-width: 260px; font-size: 13px; line-height: 1.45; }
 .message-body th, .message-body td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; word-break: break-word; color: var(--text); }
@@ -13847,4 +13871,87 @@ html[data-theme="dark"] .uistyle-contrast .uistyle-swatch b { background: #F4F4F
   .appearance-uistyle-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .appearance-uistyle-grid > .uistyle-card:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; }
   .appearance-uistyle-grid > .uistyle-card:last-child .uistyle-swatch { width: 84px; flex: none; }
+}
+
+/* 主对话模式。文字负责返回对话，箭头独立选择新对话的默认模式。 */
+.sidebar .sidebar-mode-row { padding-inline: 8px; gap: 4px; }
+.sidebar .sidebar-mode-switch { gap: 0; }
+.sidebar .sidebar-mode-btn { padding-inline: 4px; }
+.chat-mode-split { display: flex; flex: 1 0 auto; min-width: 0; align-items: center; }
+#chatModeToggle { flex: none; display: grid; place-items: center; width: 24px; padding: 0; }
+#chatModeToggle svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#chatModeToggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+@container sidebar-modes (max-width: 165px) {
+  .sidebar .sidebar-mode-btn { padding-inline: 2px; }
+  #chatModeToggle { width: 20px; }
+}
+@container sidebar-modes (max-width: 128px) {
+  .sidebar .sidebar-mode-btn { padding-inline: 0; font-size: 11px; }
+  #sidebar .sidebar-mode-btn-qualifier { display: none; }
+}
+.chat-mode-note, .chat-mode-upgrade { margin: 0 12px 4px; font-size: 12px; line-height: 1.5; color: var(--sidebar-text); }
+.chat-mode-upgrade { padding: 8px; background: var(--sidebar-hover); border-radius: var(--r-lg); }
+.chat-mode-upgrade p { margin: 4px 0 8px; }
+.chat-mode-upgrade > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.chat-mode-upgrade button { flex: auto; min-height: 32px; padding: 0 4px; border-radius: var(--r-sm); border: 1px solid var(--sidebar-line); color: inherit; background: var(--sidebar-hover); font-size: inherit; }
+.chat-mode-upgrade button:hover, .chat-mode-upgrade button:last-child { background: var(--sidebar-active); }
+.chat-mode-upgrade:not([hidden]) + .chat-mode-note,
+body:not([data-app-view="chat"]) :is(.chat-mode-note, .chat-mode-upgrade) { display: none; }
+.chat-mode-popover {
+  position: fixed; inset: auto; margin: 0; width: min(304px, calc(100vw - 16px)); max-height: calc(100dvh - 80px); overflow: auto;
+  padding: 4px; border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-2);
+  background: var(--surface); color: var(--text); font-size: 13px;
+}
+.chat-mode-popover button:not([hidden]) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: var(--r-md); background: transparent; color: inherit; text-align: left; }
+.chat-mode-popover button:hover, .chat-mode-popover button:focus-visible { background: var(--surface-2); }
+#chatModeMenu button { position: relative; flex-direction: column; align-items: flex-start; gap: 4px; padding-right: 32px; }
+#chatModeMenu [aria-pressed="true"] { background: var(--accent-soft); }
+#chatModeMenu [aria-pressed="true"] span { font-weight: 600; }
+#chatModeMenu [aria-pressed="true"]::after { content: ""; position: absolute; right: 16px; top: 12px; width: 6px; height: 10px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#chatModeMenu small, #chatModeScope { color: var(--muted); font-size: 12px; line-height: 1.5; }
+#chatModeScope { margin: 4px 12px 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#chatModeLabel, #smartMoreButton { display: none; }
+body[data-chat-mode="smart"] #chatModeLabel { display: block; flex: none; color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; }
+#smartMoreMenu { width: min(192px, calc(100vw - 16px)); }
+#smartMoreMenu svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+#smartMoreMenu :is(#fileTabsCount, #auxChatsCount) { order: 1; margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* 智能界面仅收起常规用量，圆环详情、警告和可撤销的整理卡保留。 */
+body[data-chat-mode="smart"] .topbar .agent-control,
+body[data-chat-mode="smart"] :is(#openSkills, #mcpStatus, #contextPercentLabel, .pro-agent-heading),
+body[data-chat-mode="smart"] #messages .usage-line,
+body[data-chat-mode="smart"] #messages .usage-stream:not(:has(.usage-warning)),
+body[data-chat-mode="smart"] #messages .compaction-details:not([open]) .compaction-meta { display: none; }
+body[data-chat-mode="smart"][data-branch-agent-pick="true"] #chatModeLabel,
+body[data-chat-mode="smart"][data-branch-agent-pick="true"] .agent-control :is(#agentHelpButton, #agentAbilityButton) { display: none; }
+body[data-chat-mode="smart"][data-branch-agent-pick="true"] .topbar .agent-control {
+  display: flex; flex: 0 1 auto; min-width: 0; max-width: min(240px, 40%); grid-row: 1; grid-column: 2;
+}
+body[data-chat-mode="smart"][data-branch-agent-pick="true"] #agentSelect { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+#messages .compaction-summary { flex-wrap: wrap; gap: 4px 8px; }
+#messages .compaction-label { max-width: 100%; overflow-wrap: anywhere; }
+#modelOverrideNativeCompaction { width: 16px; height: 16px; padding: 0; margin: 0; }
+#modelOverrideNativeField[hidden], body:not([data-chat-mode="smart"]) :is(#settingsSwitchPro, .smart-context-hint, #advancedCompaction > summary) { display: none; }
+#settingsSwitchPro { margin-left: auto; margin-right: 8px; }
+#advancedCompaction > summary { padding-block: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+@media (min-width: 761px) {
+  body[data-chat-mode="smart"] .topbar { flex-wrap: nowrap; }
+  body[data-chat-mode="smart"] .topbar .topbar-actions { flex: 1 0 auto; flex-wrap: nowrap; }
+  body[data-chat-mode="smart"] .topbar > #turnJumpSelect:not([hidden]) { display: inline-block; flex: 0 1 260px; max-width: min(260px, 40%); }
+}
+@media (max-width: 760px) {
+  .sidebar .chat-mode-split #chatModeToggle { width: 36px; }
+  .sidebar .sidebar-mode-switch .sidebar-mode-btn, .chat-mode-upgrade button { min-height: 40px; }
+  /* 不覆盖用户原来的专业顶栏折叠偏好；智能界面即使有 compact 类也只占一行。 */
+  body[data-chat-mode="smart"] .topbar { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-rows: auto; gap: 8px; }
+  body[data-chat-mode="smart"] .topbar #openSidebar { display: inline-grid; }
+  body[data-chat-mode="smart"] #chatModeLabel { grid-row: 1; grid-column: 2; font-size: 13px; }
+  body[data-chat-mode="smart"][data-branch-agent-pick="true"] .topbar .agent-control { width: min(32vw, 160px); max-width: none; }
+  body[data-chat-mode="smart"][data-branch-agent-pick="true"] #agentSelect { width: 100%; padding-inline: 8px 20px; }
+  body[data-chat-mode="smart"] .topbar #turnJumpSelect:not([hidden]) { display: inline-block; grid-column: 3; }
+  body[data-chat-mode="smart"] .topbar .topbar-actions { display: flex; grid-row: 1; grid-column: 4; flex-wrap: nowrap; gap: 4px; }
+  body[data-chat-mode="smart"] #toggleTopbarCompact { display: none; }
+  body[data-chat-mode="smart"] #smartMoreButton { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-md); color: var(--text); background: transparent; }
+  body[data-chat-mode="smart"] #smartMoreButton[aria-expanded="true"] { background: var(--surface-2); }
+  #smartMoreButton svg { width: 20px; height: 20px; fill: currentColor; }
 }

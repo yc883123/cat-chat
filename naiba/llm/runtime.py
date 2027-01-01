@@ -12,11 +12,13 @@ import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from naiba import net as net_io
+from naiba.core.contracts import MODEL_SESSION_SCOPE_OPTION
 from naiba.llm import thinking as thinking_module
 from naiba.llm.protocols import ProtocolMixins
 from naiba.llm.stream import (
@@ -492,6 +494,25 @@ def _network_error_code(error: BaseException) -> int | None:
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     value = getattr(reason, "winerror", None) or getattr(reason, "errno", None)
     return int(value) if isinstance(value, int) else None
+
+
+def _cockpit_session_key(
+    endpoint: str, scope: Any, headers: dict[str, str], payload: dict[str, Any],
+) -> str:
+    """Only supply a missing identity to the local Cockpit Responses endpoint."""
+    if not isinstance(scope, tuple) or len(scope) != 2:
+        return ""
+    conversation_id, job_id = scope
+    if not isinstance(conversation_id, str) or not conversation_id.strip() or not isinstance(job_id, str):
+        return ""
+    url = urllib.parse.urlsplit(endpoint)
+    if url.scheme != "http" or url.netloc.lower() not in {
+        "localhost:49687", "127.0.0.1:49687", "[::1]:49687",
+    }:
+        return ""
+    if "prompt_cache_key" in payload or any(k.lower() in {"session-id", "session_id"} for k in headers):
+        return ""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "cat-chat:" + json.dumps(scope)))
 
 
 # ---- 在线请求体过大（HTTP 413）治理 ----
@@ -1353,6 +1374,7 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 max_tokens = min(DEFAULT_THINKING_MAX_OUTPUT_TOKENS, ceiling)
                 injected_max_tokens = True
         headers = {"Content-Type": "application/json", "User-Agent": API_USER_AGENT}
+        cockpit_session = ""
         native_tools = ModelRuntime._tool_schemas(options.get("tools"), request_format)
         response_format = request_format
         # 原生思考（Claude 手动预算）要的回填参数：请求里续接的是带 tool_calls 的
@@ -1419,6 +1441,11 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
                 payload["tool_choice"] = "auto"
                 payload["parallel_tool_calls"] = True
             payload = ModelRuntime._apply_thinking(payload, profile, reasoning_effort)
+            cockpit_session = _cockpit_session_key(
+                endpoint, options.get(MODEL_SESSION_SCOPE_OPTION), headers, payload,
+            )
+            if cockpit_session:
+                payload["prompt_cache_key"] = cockpit_session
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
         elif request_format == "gemini":
@@ -1766,6 +1793,9 @@ class ModelRuntime(StreamMixins, ProtocolMixins):
 
         def open_request(target: urllib.request.Request):
             from naiba.llm.work_effort import record_request_effort
+            if cockpit_session:
+                # Apply to rebuilt retries too, without forwarding the header on redirects.
+                target.add_unredirected_header("session-id", cockpit_session)
             record_request_effort(payload, current_effort)
             if observe_sends:
                 return ModelRuntime._urlopen_cancelable(

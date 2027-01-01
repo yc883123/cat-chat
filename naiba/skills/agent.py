@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
-from naiba.core.contracts import JOB_WAIT_CALL_SLOTS_KEY, JOB_WAIT_OUTCOME_KEY, RunContext
+from naiba.core.contracts import (
+    JOB_WAIT_CALL_SLOTS_KEY, JOB_WAIT_OUTCOME_KEY, MODEL_SESSION_SCOPE_OPTION, RunContext,
+)
 from naiba.core.messages import MetadataKeys
 from naiba.core.trace_view import TraceMessages, publish_trace
 
@@ -1096,6 +1098,12 @@ class SkillAgent:
             run_context["trace_system"] = system
 
         options = dict(options)
+        # 子代理沿用父会话 ID，须按作业隔离。主会话换轮次时 run_id 会变化。
+        if run_context and str(profile.get("request_format") or "").strip().lower() == "codex_responses":
+            conversation_id = run_context.get("conversation_id") or ""
+            job_id = run_context.get("job_id") or ""
+            if conversation_id and (job_id.strip() or not run_context.get("depth")):
+                options.setdefault(MODEL_SESSION_SCOPE_OPTION, (conversation_id, job_id))
         if native_tools:
             options["tools"] = native_tools
 

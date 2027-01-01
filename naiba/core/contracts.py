@@ -22,6 +22,9 @@ import threading  # noqa: F401  (供 run_context 键类型引用；协议成员�
 REASONING_EFFORTS_FIELD = "reasoning_efforts"
 REASONING_CAPABILITY_FIELDS = frozenset({"options", "source", "preset", "model"})
 
+# SkillAgent → ModelRuntime 单次调用选项，值为 (会话 ID, 子代理作业 ID 或空串)。
+MODEL_SESSION_SCOPE_OPTION = "model_session_scope"
+
 # 首页只取聊天必需的数据。null 表示未检查/未统计，不能当成异常或零字节。
 # 局域网探测与 Skill 目录各自补读，设置页沿用 migration/health、imaging/stats。
 BOOTSTRAP_DEFERRED = "deferred"

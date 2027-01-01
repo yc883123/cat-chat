@@ -20,12 +20,14 @@ import json
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from naiba.config import TOOL_PRESETS, resolve_tool_preset, tool_catalog_entries  # noqa: E402
+from naiba.core.contracts import MODEL_SESSION_SCOPE_OPTION  # noqa: E402
 from naiba.mcp import MCPRegistry  # noqa: E402
 from naiba.skills.agent import SkillAgent  # noqa: E402
 from naiba.tools.executor import ToolExecutor  # noqa: E402
@@ -120,6 +122,37 @@ class RequestPrefixStabilityTests(unittest.TestCase):
         for before, after in zip(overview["messages"][:-1], exact["messages"][:-1]):
             self.assertEqual(before, after, "system/历史前缀必须逐字节一致")
         self.assertNotEqual(overview["messages"][-1], exact["messages"][-1])
+
+    def test_cockpit_session_scope_is_per_conversation_and_subagent(self) -> None:
+        profile = {**PROFILE, "request_format": "codex_responses"}
+        shared = {"stream": False, "max_tokens": 64, "max_steps": 1}
+
+        def capture(context):
+            seen = []
+
+            def complete(_profile, _messages, options, _event):
+                seen.append(options.get(MODEL_SESSION_SCOPE_OPTION))
+                return "收到"
+
+            SkillAgent(_EmptyCatalog(), self.executor, complete, None).run(
+                "相同问题", [], profile, shared, {"mode": "auto", "skill_ids": []}, [], "", [],
+                lambda _: None, None, tool_registry=self.registry,
+                run_context={**context, "executor": self.executor, "workspace_dir": str(self.workspace)},
+            )
+            return seen
+
+        main = {"conversation_id": "main", "owner_session_id": "main"}
+        contexts = [
+            {**main, "run_id": "first"}, {**main, "run_id": "next"},
+            {**main, "conversation_id": "branch"}, {**main, "depth": 1, "job_id": "a"},
+            {**main, "depth": 1, "job_id": "b"}, {**main, "depth": 1}, {"run_id": "probe"},
+        ]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            self.assertEqual(list(pool.map(capture, contexts)), [
+                [("main", "")], [("main", "")], [("branch", "")],
+                [("main", "a")], [("main", "b")], [None], [None],
+            ])
+        self.assertNotIn(MODEL_SESSION_SCOPE_OPTION, shared)
 
     def test_authorization_snapshot_only_controls_tools_presence(self) -> None:
         authorized = self._capture("逐帧导出", _standard_tools(with_exact=True))

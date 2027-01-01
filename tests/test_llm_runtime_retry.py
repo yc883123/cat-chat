@@ -17,9 +17,10 @@ import urllib.error
 from unittest import mock
 
 from naiba import net as net_io
+from naiba.core.contracts import MODEL_SESSION_SCOPE_OPTION
 from naiba.llm.runtime import (
     BEFORE_REQUEST_SEND_OPTION, NETWORK_SEND_COUNT_KEY, OBSERVE_NETWORK_SENDS_OPTION,
-    ERROR_DUMP_FILENAME, EmptyModelStreamError, ModelRuntime, RequestSendRejected,
+    ERROR_DUMP_FILENAME, EmptyModelStreamError, ModelRuntime, RequestSendRejected, _cockpit_session_key,
 )
 
 PROFILE = {
@@ -302,6 +303,58 @@ class OnlineRetryTests(unittest.TestCase):
             except RuntimeError as exc:
                 content, error = "", exc
         return calls, content, error
+
+    def test_cockpit_session_survives_rebuild_and_is_scoped_to_conversation_and_job(self):
+        def capture(origin, scope, stream=False, api_key="test"):
+            calls, _, error = self._run(
+                [REASONING_ONLY_CODEX_STREAM, DELTA_CODEX_STREAM] if stream else [{"output_text": "pong"}],
+                profile={**PROFILE, "base_url": origin, "api_key": api_key, "reasoning_effort": "high"},
+                options={"stream": stream, MODEL_SESSION_SCOPE_OPTION: scope},
+            )
+            self.assertIsNone(error)
+            self.assertEqual(len(calls), 2 if stream else 1)
+            key = calls[0].get_header("Session-id")
+            self.assertTrue(key)
+            for request in calls:
+                self.assertEqual(request.get_header("Session-id"), key)
+                self.assertNotIn("Session-id", request.headers)  # must not follow redirects
+                body = json.loads(request.data)
+                self.assertEqual(body["prompt_cache_key"], key)
+                self.assertNotIn(MODEL_SESSION_SCOPE_OPTION, body)
+                self.assertNotIn(scope[0], key)
+            return key
+
+        local = "http://127.0.0.1:49687/v1"
+        main = ("chat-main", "")
+        key = capture(local, main, stream=True)
+        self.assertEqual(key, capture("http://localhost:49687", main, api_key="changed"))
+        self.assertEqual(key, capture("http://[::1]:49687/v1/responses", main))
+        other = [("chat-branch", ""), ("chat-main", "job-1"), ("chat-main", "job-2")]
+        self.assertEqual(len({key, *(capture(local, scope) for scope in other)}), 4)
+
+    def test_cockpit_session_is_absent_outside_local_responses_or_without_id(self):
+        local = "http://127.0.0.1:49687"
+        options = {MODEL_SESSION_SCOPE_OPTION: ("chat-main", "")}
+        cases = [(url, "codex_responses", options) for url in (
+            "https://127.0.0.1:49687", "http://localhost:49688", "http://localhost.example:49687",
+            "http://127.0.0.1:49687@example.invalid", "http://user@localhost:49687",
+        )]
+        cases.extend([(local, "openai_chat", options), (local, "codex_responses", {}),
+                      (local, "codex_responses", {MODEL_SESSION_SCOPE_OPTION: ("", "job")})])
+        for url, fmt, opts in cases:
+            with self.subTest(url=url, fmt=fmt, options=opts):
+                response = {"output_text": "pong", "choices": [{"message": {"content": "pong"}}]}
+                calls, _, error = self._run([response], profile={**PROFILE, "base_url": url, "request_format": fmt},
+                                            options=opts)
+                self.assertIsNone(error)
+                self.assertIsNone(calls[0].get_header("Session-id"))
+                self.assertNotIn("prompt_cache_key", json.loads(calls[0].data))
+
+    def test_cockpit_does_not_mix_generated_and_explicit_identities(self):
+        for headers, body in (({"Session-Id": "custom"}, {}), ({"session_id": "custom"}, {}),
+                              ({}, {"prompt_cache_key": "custom"})):
+            self.assertFalse(_cockpit_session_key("http://localhost:49687/v1/responses",
+                                                 ("chat-main", ""), headers, body))
 
     def test_http_500_is_retried_then_raises(self) -> None:
         events: list[dict] = []

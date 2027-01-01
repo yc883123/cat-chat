@@ -60,7 +60,7 @@ const stub = {
 
 const factory = new Function(
   ...Object.keys(stub),
-  `${source}\n;return { toolRunMarkup, toolMediaMarkup, mediaTruncatedNotice, mediaMarkup, mediaKind, fileUrl, inlineMediaSources, remainingAttachments, uploadedFileMarkup, activityMarkup, mediaProducts, mediaProductsMarkup, handoffMarkup };`,
+  `${source}\n;return { toolRunMarkup, toolMediaMarkup, mediaTruncatedNotice, mediaMarkup, mediaKind, fileUrl, inlineMediaSources, remainingAttachments, uploadedFileMarkup, activityMarkup, mediaProducts, mediaProductsMarkup, fileChangesSummaryMarkup, handoffMarkup };`,
 );
 const media = factory(...Object.values(stub));
 
@@ -143,9 +143,18 @@ check('用户非媒体 chip 可点开（href 指向 /api/file）', userOther.inc
 const assistantImage = media.mediaMarkup([{ kind: 'image', name: 'a.png', source: 'C:\\a.png' }]);
 const assistantVideo = media.mediaMarkup([{ kind: 'video', name: 'v.mp4', source: 'C:\\v.mp4' }]);
 const assistantAudio = media.mediaMarkup([{ kind: 'audio', name: 'a.mp3', source: 'C:\\a.mp3' }]);
-check('助手图片带 figcaption', assistantImage.includes('<figcaption title="a.png">a.png</figcaption>'), assistantImage);
-check('助手视频带 figcaption', assistantVideo.includes('<figcaption title="v.mp4">v.mp4</figcaption>'), assistantVideo);
-check('助手音频带 figcaption', assistantAudio.includes('<figcaption title="a.mp3">a.mp3</figcaption>'), assistantAudio);
+check('助手图片显示文件名，悬停显示路径', assistantImage.includes('<figcaption title="C:\\a.png">a.png</figcaption>'), assistantImage);
+check('助手视频显示文件名，悬停显示路径', assistantVideo.includes('<figcaption title="C:\\v.mp4">v.mp4</figcaption>'), assistantVideo);
+check('助手音频显示文件名，悬停显示路径', assistantAudio.includes('<figcaption title="C:\\a.mp3">a.mp3</figcaption>'), assistantAudio);
+const product = { source: '/generated/hash-photo.png', name: 'photo.png', original_path: '/work/个人 & 集体/photo.png' };
+const withOriginal = media.mediaMarkup([product]);
+check('预览和复用仍用缓存，标题才指向原件', withOriginal.includes('title="/work/个人 &amp; 集体/photo.png"')
+  && withOriginal.includes('data-reuse-source="/generated/hash-photo.png"') && withOriginal.includes('path=%2Fgenerated%2Fhash-photo.png'), withOriginal);
+const cachedOnly = media.mediaProductsMarkup({attachments: [{ ...product, original_missing: true }]});
+check('原件丢失时提示使用缓存，另存为保留', cachedOnly.includes('原件不可用，使用缓存')
+  && cachedOnly.includes('data-file-save-as="/generated/hash-photo.png"') && !cachedOnly.includes('/work/'), cachedOnly);
+const unresolved = media.fileChangesSummaryMarkup([{path:'draft.md',op:'write',path_unresolved:true}]);
+check('旧相对路径不明时禁止误开同名文件', unresolved.includes('请重新定位') && !/data-open-file|data-file-actions/.test(unresolved), unresolved);
 
 // 清理之后保留文件名和状态，不再发起媒体请求或展示失效的复用、打开、另存为操作。
 const removedFile = { path: '/uploads/doc.pdf', name: '<文档>.pdf', cache_missing: true };

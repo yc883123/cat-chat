@@ -7,7 +7,7 @@ import { closeContextUsagePopover, closeImageLightbox, continueAfterContextWarni
 import { branchMessage, cancelActiveEdit, cancelCompaction, cancelSessionStart, confirmActiveEdit, deleteMessageFlow, fillContextResetSeed, initTurnRail, isNearBottom, jobWaitAction, openLocalCompaction, regenerateMessage, sendMessageToComfyui, setStickToBottom, startEditMessage, startNewSession, undoLastDelete } from "./04-messages.js";
 import { authenticate, enableLanAccess, initialize } from "./05-bootstrap.js";
 import { switchPermissionMode } from "./06-tasks-plans.js";
-import { checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
+import { bindSettingFolder, settingFolderTarget, checkUpdate, closeAgentAbilityPopover, closeAgentHelpPopover, closeComposerModelPicker, composerModelChoice, composerPickerState, filterComposerModelPicker, handleComposerModelPickerClick, handleComposerModelPickerKey, installUpdate, applyUpdate, cancelUpdate, discardUpdate, dismissUpdateReady, saveUpdateProxy, syncUpdateFloat, syncUpdateProxyControls, renderUpdateProxyState, positionAgentAbilityPopover, positionAgentHelpPopover, positionComposerModelPicker, renderUpdateStatus, saveAgentSelection, saveComposerModelSelection, saveModelSelection, syncComposerModelPicker, toggleAgentAbilityPopover, toggleAgentHelpPopover, toggleComposerModelPicker, unloadConfiguredProviderModel, unloadProviderModel } from "./07-models-agents.js";
 import { applySidebarViewPref, bindSidebarDragDrop, cancelTask, clearTerminalTasks, closeAgentPromptPresetPanel, closeBranchChainPanel, closeConversationMenu, closeSidebarViewMenu, conversationMenuTargetId, createWorkspace, deleteConversation, exitSidebarBatchMode, handleAgentPromptPresetPanelClick, importAgentCharacterCard, onComposerWorkspaceChange, onSidebarTreeClick, openAgentPromptPresetSaveDialog, openConversation, openRenameConversation, openSidebarViewMenu, positionAgentPromptPresetPanel, renderSidebar, renderSidebarWindow, runFullTextSearch, runSidebarBatchArchive, runSidebarBatchDelete, saveAgentPromptPreset, saveNewWorkspace, saveRenameConversation, setSidebarScrollRaf, sidebarBatchActive, sidebarBatchRunning, sidebarRowCache, sidebarScrollRaf, toggleAgentPromptPresetPanel, toggleConversationArchive, toggleSidebarBatchMode, toggleSidebarBatchSelectAll, setTaskLogOpen, setTaskLogStick, setWorkspaceSearchMode, syncSearchModeUi, SEARCH_DEBOUNCE_MS } from "./08-conversations.js";
 import { addProvider, addSearchProfile, appearanceFormValues, applyProviderCapability, applyProviderModelCapabilities, applyProviderPreset, bindModelOverrideDialog, bindModelPickerDialog, cancelProviderEdit, hideLocalPickers, cleanImageCache, compactDatabase, copyProvider, deleteAgent, deleteProvider, deleteSearchProfile, hideAgentForm, handleMcpListClick, closeMcpForm, openMcpForm, setMcpFormMode, submitMcpForm, handleAgentAvatarFile, handleAgentToolPresetCardsClick, handleAgentToolPresetSelectChange, loadMcpServers, loadProviderModels, loadStorageStats, loadUsageStats, loadWorkspaceTree, openAgentCard, duplicateAgent, openProviderCard, openProviderModelOverrideEditor, openProviderModelPicker, openProviderPresetKeyUrl, persistSearchProfiles, loadChatBackgroundPresets, pickAgentAvatar, pickWorkspace, populateChatBackgroundEditor, refreshImageCacheSize, renderAgentManager, renderAgentSkillPicker, renderImageCompressRow, renderMcp, renderProviders, renderProxyRows, renderSearchProfileFields, renderSkills, renderToolScopeList, restoreAgentPrompt, restoreAgentSkills, restoreAgentTools, saveAccessToken, saveAgentForm, saveAgentToolSet, previewDoneSound, saveDoneSound, saveDoneSoundVolume, saveInterjectDirectSend, saveTrayDoneToast, syncRangeFill, saveProvider, saveRuntimeSettings, syncRuntimeUi, resetRuntimeField, resetRuntimeDefaults, saveSkillMaxSize, saveSearchSettings, saveVisionSettings, saveWorkspaceSettings, searchProfiles, setChatBackgroundEditorEnabled, setChatBackgroundEditorError, setChatBackgroundStatus, setUsageChart, setUsageDim, setUsageGran, setUsageMetric, setUsageRange, showAgentForm, skillDisplayName, skillMatchesQuery, switchAgentTab, syncAppearanceControls, syncProviderKindOptions, testProvider, testSearchConnection, testVisionConnection, toggleAgentToolPeek, toggleAllToolGroups, toggleCustomModel, toggleProviderKey, toggleToolOnlySelected, updateAgentSkillTabCount, updateChatBackgroundControls, updateChatBackgroundEditorControls, updateProviderContextField, updateProviderFormatGuide, updateProviderVisionHint, applyUsageFilter, openUsagePrefsDialog, resetUsageFilter, saveUsagePrefs, selectUsageFilterRange, usageUnbindDialogViewport, refreshUsagePricingBadge, openUsagePricingDialog, pricingGoBackToList, pricingTogglePool, pricingConfirmCustomCurrency, pricingCloseCustomCurrency, pricingOpenCustomCurrency, pricingApplyGroupCurrency, pricingDropCurrency, pricingAddFromPool, pricingMarkRowDirty, pricingCycleRowCurrency, pricingSaveRow, pricingRemoveRow, pricingOpenGroup, populateVisionModels } from "./09-settings.js";
 import { addFolderChip, isFolderChip, readAsDataUrl, renderPendingFiles, uploadFiles } from "./10-upload.js";
@@ -935,6 +935,16 @@ async function callDesktopFileAction({ method, args, failure, success = '' }) {
 }
 
 async function runFileAction(button) {
+  const copyPath = button.getAttribute('data-file-copy-path');
+  if (copyPath) {
+    try {
+      await copyText(copyPath);
+      toast('已复制文件路径');
+    } catch {
+      toast('复制失败，请检查剪贴板权限');
+    }
+    return;
+  }
   const path = button.getAttribute('data-file-open')
     || button.getAttribute('data-file-reveal')
     || button.getAttribute('data-file-save-as')
@@ -1215,7 +1225,7 @@ function bindContextMenus() {
   // 文件动作条在手机上的「⋯」菜单：菜单挂在 body 上（挂进 #messages 迟早被消息重渲染连根拔掉），
   // 所以它的点击必须在 document 这一层接，再交给同一个 runFileAction。
   document.addEventListener('click', (event) => {
-    const item = event.target.closest?.('#fileActionMenu [data-file-open], #fileActionMenu [data-file-reveal], #fileActionMenu [data-file-save-as]');
+    const item = event.target.closest?.('#fileActionMenu [data-file-open], #fileActionMenu [data-file-reveal], #fileActionMenu [data-file-save-as], #fileActionMenu [data-file-copy-path]');
     if (!item) return;
     event.preventDefault();
     hideFileActionMenu();
@@ -2884,6 +2894,14 @@ function bindSettingsEvents() {
       }
     });
   }
+  $('#settingsDialog').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-setting-folder]');
+    if (!button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openSettingFolder(button);
+  });
+  $('#dataDir').addEventListener('input', syncPickedDataDir);
   $('#backupData').addEventListener('click', backupData);
   $('#applyDataDir').addEventListener('click', applyAndMigrateDataDir);
   $('#pickDataDir')?.addEventListener('click', pickDataDir);
@@ -3590,6 +3608,7 @@ export function renderRecycledSkills(recycledSkills) {
     nameRow.append(adminEl('b', '', skill.name));
     main.append(nameRow, adminEl('span', 'skill-admin-desc skill-admin-path', skill.path || ''));
     const side = adminEl('span', 'skill-admin-side');
+    appendSettingFolder(side, 'recycled', skill.path, `打开回收目录中的「${skill.name}」`);
     const restore = adminEl('button', 'control-button', '恢复');
     restore.type = 'button';
     restore.title = '恢复到托管 Skill 目录并重新启用';
@@ -3666,21 +3685,79 @@ export async function unhideSkill(skillId) {
   }
 }
 
+function appendSettingFolder(host, scope, path, label) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.settingFolder = scope;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  bindSettingFolder(button, path);
+  if (!button.hidden) host.append(button);
+}
+
+function settingFolderLine(scope, path, label, text = path || '-') {
+  const line = document.createElement('span');
+  line.className = 'setting-folder-line';
+  line.textContent = text;
+  appendSettingFolder(line, scope, path, label);
+  return line;
+}
+
+async function openSettingFolder(button) {
+  const target = settingFolderTarget(button);
+  if (!target || button.disabled || !button.getClientRects().length) return;
+  const { scope, path } = target;
+  if (scope === 'picked_data' && (pickedDataDir !== path || $('#dataDir').value !== path)) {
+    syncPickedDataDir();
+    return;
+  }
+  button.disabled = true;
+  try {
+    if (isPywebview()) {
+      await callDesktopFileAction({ method: 'naibaOpenFolder', args: [path], failure: '无法打开文件夹' });
+    } else {
+      await api('/api/settings/open-folder', { method: 'POST', body: { scope, path } });
+    }
+  } catch (error) {
+    toast(`无法打开文件夹：${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function dataDirKey(path) {
+  return String(path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+// 手动编辑后不再沿用选择器授权；仅比较目录是否重复时才忽略大小写和分隔符。
+let pickedDataDir = '';
+function syncPickedDataDir() {
+  if ($('#dataDir').value !== pickedDataDir) pickedDataDir = '';
+  const m = state.bootstrap?.data_migration || {};
+  const duplicate = [m.data_dir, m.configured_data_dir].some((dir) => dataDirKey(dir) === dataDirKey(pickedDataDir));
+  bindSettingFolder($('#openPickedDataDir'), duplicate ? '' : pickedDataDir);
+}
+
 export function renderDataMigration({ preserveInput = false } = {}) {
   const m = state.bootstrap?.data_migration || {};
   const configured = m.configured_data_dir || state.bootstrap?.settings?.resolved_data_dir || m.data_dir || '';
   if (!preserveInput && $('#dataDir') && document.activeElement !== $('#dataDir')) $('#dataDir').value = configured;
+  syncPickedDataDir();
   $('#migrationDbVersion').textContent = m.db_version != null ? String(m.db_version) : '-';
-  $('#migrationDataDir').textContent = m.restart_required
-    ? `${m.data_dir || '-'}（重启后切换到 ${configured}）`
-    : (configured || m.data_dir || '-');
-  const skillsDirs = Array.isArray(m.resolved_skills_dirs) ? m.resolved_skills_dirs : [];
-  $('#migrationSkillsDir').textContent = skillsDirs.length ? skillsDirs.join('；') : '-';
+  const data = $('#migrationDataDir');
+  data.replaceChildren(settingFolderLine('data', m.data_dir, '打开当前数据目录'));
+  if (m.restart_required && configured && dataDirKey(configured) !== dataDirKey(m.data_dir)) {
+    data.append(settingFolderLine('configured_data', configured, '打开重启后生效的数据目录', `重启后切换到 ${configured}`));
+  }
+  const skillsDirs = Array.isArray(m.resolved_skills_dirs) ? m.resolved_skills_dirs.filter(Boolean) : [];
+  $('#migrationSkillsDir').replaceChildren(...(skillsDirs.length
+    ? skillsDirs.map((path) => settingFolderLine('skills', path, `打开 Skills 目录：${path}`))
+    : ['-']));
   $('#migrationHealthy').textContent = m.healthy === true ? '✓ 健康' : (m.healthy === false ? '✗ 异常' : '未检查');
   $('#migrationApplied').textContent = Array.isArray(m.applied_versions)
     ? (m.applied_versions.length ? m.applied_versions.join(', ') : '无')
     : '-';
-  $('#migrationBackup').textContent = m.backup_location || '-';
+  $('#migrationBackup').replaceChildren(settingFolderLine('backups', m.backup_location, '打开备份根目录'));
 }
 
 export async function pickDataDir() {
@@ -3701,6 +3778,7 @@ export async function pickDataDir() {
       },
     });
     if (result.cancelled || !result.path) return;
+    pickedDataDir = result.path;
     input.value = result.path;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     if ($('#migrationMessage')) {
@@ -3771,9 +3849,9 @@ export async function loadDataMigrationHealth() {
 export async function backupData() {
   try {
     const r = await api('/api/migration/backup', { method: 'POST', body: {} });
-    if (r.error) { $('#migrationMessage').textContent = '备份失败：' + r.error; return; }
+    if (r.error || r.ok === false) { $('#migrationMessage').textContent = '备份失败：' + (r.error || '未知错误'); return; }
     const files = Array.isArray(r.files) ? `（${r.files.length} 个文件）` : '';
-    $('#migrationMessage').textContent = `已备份到：${r.backup_dir || ''}${files}`;
+    $('#migrationMessage').replaceChildren(settingFolderLine('backup', r.backup_dir, '打开本次备份目录', `已备份到：${r.backup_dir || '-'}${files}`));
     if (r.backup_location) { state.bootstrap.data_migration = state.bootstrap.data_migration || {}; state.bootstrap.data_migration.backup_location = r.backup_location; }
     renderDataMigration({ preserveInput: true });
   } catch (error) {
@@ -3782,6 +3860,7 @@ export async function backupData() {
 }
 
 function refreshRuntimeStats() {
+  bindSettingFolder($('#openStorageDataDir'), state.bootstrap?.data_migration?.data_dir);
   void loadStorageStats();
   void refreshImageCacheSize();
 }

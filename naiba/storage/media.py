@@ -25,8 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from naiba.core.contracts import CACHE_CLEAN_FAILED, CACHE_FILE_MISSING
-from naiba.core.media_types import IMAGE_PROCESS_EXTS, MEDIA_SHOW_MAX_BYTES
+from naiba.core.contracts import CACHE_CLEAN_FAILED, CACHE_FILE_MISSING, MEDIA_ORIGINAL_MISSING, MEDIA_ORIGINAL_PATH
+from naiba.core.media_types import IMAGE_PROCESS_EXTS, MEDIA_EXTS, MEDIA_SHOW_MAX_BYTES
 from naiba.core.messages import MetadataKeys
 from naiba.core.paths import normalized_path_key, path_within
 
@@ -652,10 +652,25 @@ def _image_cache_dirs(data_dir: Path) -> list[Path]:
     return [cache_scope_dir(data_dir, scope) for scope in CACHE_SCOPES]
 
 
+def local_media_original(path: Path) -> Path | None:
+    """只定位实际存在的本机媒体原件，不解析 URL、共享路径或进程相对路径。"""
+    if not path.is_absolute() or path.drive.startswith("\\\\") or path.suffix.lower() not in MEDIA_EXTS:
+        return None
+    try:
+        resolved = path.resolve(strict=True)
+        if (not resolved.drive.startswith("\\\\") and resolved.suffix.lower() in MEDIA_EXTS
+                and resolved.is_file()):
+            return resolved
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
 def mark_missing_cache_files(data_dir: Path, messages: list[dict[str, Any]]) -> None:
     """仅为会话详情的展示副本标注失效文件，不写回消息或追踪记录。"""
     roots = tuple(data_dir / scope for scope in CACHE_SCOPES)
     modes: dict[Path, int] = {}
+    originals: dict[Path, bool] = {}
 
     def unavailable(path: Path) -> bool:
         # 先做纯词法筛选，不探测网络、工作区或迁移前的路径；旧目录仍由 /api/file 按文件名兜底。
@@ -689,6 +704,14 @@ def mark_missing_cache_files(data_dir: Path, messages: list[dict[str, Any]]) -> 
             raw = record.get("source") or record.get("path")
             if isinstance(raw, str) and unavailable(Path(raw)):
                 record[CACHE_FILE_MISSING] = True
+            record.pop(MEDIA_ORIGINAL_MISSING, None)
+            original = record.get(MEDIA_ORIGINAL_PATH)
+            if isinstance(original, str) and original:
+                path = Path(original)
+                if path not in originals:
+                    originals[path] = local_media_original(path) == path
+                if not originals[path]:
+                    record[MEDIA_ORIGINAL_MISSING] = True
 
     for message in records(messages):
         meta = message.get("metadata")

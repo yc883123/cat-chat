@@ -3205,6 +3205,9 @@
     </form>
   </dialog>
 
+  <template id="settingFolderIcon">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6a2 2 0 0 1 2-2h4l3 3h6a2 2 0 0 1 2 2M3 18l2.5-7h16L19 18a2 2 0 0 1-2 1.5H5A2 2 0 0 1 3 18Z"></path></svg>
+  </template>
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-toolbar">
       <div><h2>设置</h2><p id="settingsToolbarSub">外观</p></div>
@@ -3914,7 +3917,9 @@
           <div class="settings-card rt-card storage-maintenance" id="rtStorage">
             <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="3"></ellipse><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"></path><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"></path></svg></span><div><h4>历史数据管理</h4><p>运行事件会随推理流自动合流；先到「异步任务 → 清理已结束」删除终态记录，再点「压缩数据库」回收磁盘空间。</p></div></div>
             <div class="storage-stat-row">
-              数据库：<code id="dbSize">-</code>
+              <span class="setting-db-size">数据库：<code id="dbSize">-</code>
+                <button type="button" id="openStorageDataDir" data-local-picker data-setting-folder="data" title="打开当前数据目录" aria-label="打开当前数据目录" hidden></button>
+              </span>
               <span class="storage-stat-sep">·</span>运行记录：<code id="storageTaskCount">-</code>
               <span class="storage-stat-sep">·</span>运行事件：<code id="eventCount">-</code>
               <span class="storage-stat-fill"></span>
@@ -4208,6 +4213,7 @@
           <label class="field-wide data-dir-field" for="dataDir">数据库与上传数据目录
             <span class="data-dir-input-row">
               <input id="dataDir" type="text" placeholder="例如 D:\\CatChatData" spellcheck="false">
+              <button type="button" id="openPickedDataDir" data-local-picker data-setting-folder="picked_data" title="打开已选择的目标目录" aria-label="打开已选择的目标目录" hidden></button>
               <button class="control-button data-dir-pick-btn" id="pickDataDir" type="button" data-local-picker title="在本机资源管理器里选择目标数据目录（只在跑服务的这台电脑上可用）">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.7l2 2.2h8.3A1.5 1.5 0 0 1 21 8.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5V6.5z"></path></svg>
                 <span>选择文件夹</span>
@@ -4222,11 +4228,11 @@
           </div>
           <div class="update-status">
             <div><span>数据库版本</span><b id="migrationDbVersion">-</b></div>
-            <div><span>数据目录</span><b id="migrationDataDir">-</b></div>
-            <div><span>当前 Skills 目录</span><b id="migrationSkillsDir">-</b></div>
+            <div><span>数据目录</span><b id="migrationDataDir" class="setting-folder-list">-</b></div>
+            <div><span>当前 Skills 目录</span><b id="migrationSkillsDir" class="setting-folder-list">-</b></div>
             <div><span>健康状态</span><b id="migrationHealthy">-</b></div>
             <div><span>已应用迁移</span><b id="migrationApplied">-</b></div>
-            <div><span>备份位置</span><b id="migrationBackup">-</b></div>
+            <div><span>备份位置</span><b id="migrationBackup" class="setting-folder-list">-</b></div>
           </div>
           <p class="hint" id="migrationMessage"></p>
         </section>
@@ -4334,13 +4340,14 @@
                 <span id="updateProgressSpeed">— MB/s</span>
               </div>
             </div>
-            <!-- 更新产物：文件放在哪、现在占多大。只读展示（路径可选中复制），不提供打开目录的能力。 -->
+            <!-- 更新产物：目录来自更新状态，可复制路径，本机可直接打开。 -->
             <div class="update-artifacts" id="updateArtifacts">
               <div class="update-artifacts-row">
                 <span>更新文件夹</span>
                 <code id="updateArtifactsDir">-</code>
+                <button type="button" id="openUpdateArtifactsDir" data-local-picker data-setting-folder="updates" title="打开更新文件夹" aria-label="打开更新文件夹" hidden></button>
                 <button type="button" class="update-artifacts-copy" id="copyUpdateArtifactsDir"
-                        aria-label="复制更新文件夹路径" title="复制更新文件夹路径">
+                        aria-label="复制更新文件夹路径" title="复制更新文件夹路径" hidden>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
                 </button>
               </div>

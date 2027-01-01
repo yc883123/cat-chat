@@ -709,16 +709,38 @@ function formatUpdateSize(bytes) {
   return `${(value / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// 只登记后端返回的本机绝对目录。事件委托按按钮实例取值，不从路径文案或 data-* 读取路径。
+const settingFolderTargets = new WeakMap();
+export function bindSettingFolder(button, path) {
+  const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname.toLowerCase());
+  const absolute = typeof path === 'string' && path === path.trim()
+    && /^[a-z]:[\\/](?![\\/])[^:*?"<>|\x00-\x1f]+$/i.test(path)
+    && !/[\\/]\.{1,2}(?:[\\/]|$)/.test(path);
+  button.hidden = !local || !absolute;
+  if (button.hidden) {
+    settingFolderTargets.delete(button);
+    return;
+  }
+  if (!button.firstElementChild) button.append($('#settingFolderIcon').content.cloneNode(true));
+  settingFolderTargets.set(button, { scope: button.dataset.settingFolder, path });
+}
+
+export function settingFolderTarget(button) {
+  return settingFolderTargets.get(button);
+}
+
 /* 「更新产物」：目录 + 当前包名 + 实际体积。字段全部来自 /api/update 的 artifacts，
    前端不自己拼路径；接口短暂缺这一段时保留上一次的有效信息，避免误报「已清理」。 */
 function renderUpdateArtifacts(artifacts) {
   if (!artifacts || typeof artifacts !== 'object') return;
-  const directory = String(artifacts.directory || '');
+  const directory = typeof artifacts.directory === 'string' ? artifacts.directory : '';
   const dirEl = $('#updateArtifactsDir');
   if (dirEl) {
     dirEl.textContent = directory || '未知';
     dirEl.title = directory;
   }
+  bindSettingFolder($('#openUpdateArtifactsDir'), directory);
+  $('#copyUpdateArtifactsDir').hidden = !directory.trim() || directory === '未知' || directory === '-';
   const fileEl = $('#updateArtifactsFile');
   if (!fileEl) return;
   const name = String(artifacts.file_name || '');

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from naiba import basalt
 from naiba.config import ConfigStore
@@ -107,6 +108,132 @@ class BasaltStatusTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class BasaltRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        install, model = _fake_install(self.root)
+        self.cfg = {"port": 18997, "install_dir": str(install), "model": str(model)}
+        self.log = self.root / "basalt.log"
+        self.owner = (43210, str(install / basalt.BASALT_EXE), "134123456789012345", self.cfg["port"])
+        self.popen = self.enterContext(mock.patch("naiba.basalt.subprocess.Popen"))
+        self.popen.return_value.pid = self.owner[0]
+        self.popen.return_value.poll.return_value = self.popen.return_value.returncode = None
+        self.probe = self.enterContext(mock.patch("naiba.basalt.probe"))
+        self.windows = self.enterContext(mock.patch("naiba.basalt.windows", autospec=True))
+        self.windows.identity.return_value = self.owner[1:3]
+        self.windows.stop_owner.return_value = False
+        # 只模拟托管层看到的 Windows，不能绕过 stop_owner 按裸 PID 终止进程。
+        system = self.enterContext(mock.patch("naiba.basalt.os", wraps=basalt.os))
+        system.name = "nt"
+        system.kill.side_effect = AssertionError("不允许直接 kill")
+        self.enterContext(mock.patch("naiba.basalt.subprocess.run", side_effect=AssertionError("不允许直接 taskkill")))
+
+    def _start(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.root)))
+        self.windows.check_owner.return_value = "match"
+        self.probe.return_value = {"kind": "unreachable"}
+        first = basalt.BasaltManager(state_dir=state)
+        self.assertTrue(first.start(self.cfg, log_path=self.log)["accepted"])
+        self.probe.return_value = {"kind": "ok", "models": ["demo-model"]}
+        return state
+
+    def _assert_external(self, manager, cfg):
+        status = manager.status(cfg)
+        self.assertEqual(status["status"], "ready")
+        self.assertFalse(status["managed"])
+        self.assertTrue(status["external"])
+        with self.assertRaises(basalt.BasaltError):
+            manager.stop(cfg)
+        self.windows.stop_owner.assert_not_called()
+
+    def test_restart_recovers_only_the_recorded_port_and_stops_once(self):
+        state = self._start()
+        self.windows.identity.assert_called_with(self.owner[0])
+        marker, = state.rglob("*.json")
+        json.loads(marker.read_text(encoding="utf-8"))
+        manager = basalt.BasaltManager(state_dir=state)
+        self._assert_external(manager, {**self.cfg, "port": self.cfg["port"] + 1})
+        status = manager.status(self.cfg)
+        self.assertEqual(status["status"], "ready")
+        self.assertTrue(status["managed"])
+        self.assertFalse(status["external"])
+        self.windows.check_owner.assert_any_call(*self.owner)
+        self.assertFalse(manager.start(self.cfg, log_path=self.log)["accepted"])
+        self.popen.assert_called_once()
+
+        def stop(*_):
+            self.windows.check_owner.return_value = "gone"
+            self.probe.return_value = {"kind": "unreachable"}
+            return True
+
+        self.windows.stop_owner.side_effect = stop
+        self.assertTrue(manager.stop(self.cfg)["accepted"])
+        self.assertEqual(manager.status(self.cfg)["status"], "stopped")
+        self.assertFalse(manager.stop(self.cfg)["accepted"])
+        self.windows.stop_owner.assert_called_once_with(*self.owner)
+
+    def test_same_port_with_stale_or_unverified_owner_is_read_only(self):
+        for verdict in ("gone", "foreign", "unknown"):
+            with self.subTest(verdict=verdict):
+                state = self._start()
+                self.windows.check_owner.return_value = verdict
+                self._assert_external(basalt.BasaltManager(state_dir=state), self.cfg)
+
+    def test_missing_or_mismatched_launch_identity_cannot_grant_ownership(self):
+        other, _ = _fake_install(self.root / "other")
+        for identity in (None, (str(other / basalt.BASALT_EXE), self.owner[2])):
+            with self.subTest(identity=identity):
+                self.windows.identity.return_value = identity
+                state = self._start()
+                self.assertFalse(list(state.rglob("*.json")))
+                self._assert_external(basalt.BasaltManager(state_dir=state), self.cfg)
+
+    def test_unreachable_with_unknown_owner_is_not_stopped(self):
+        state = self._start()
+        self.windows.check_owner.return_value = "unknown"
+        self.probe.return_value = {"kind": "unreachable"}
+        manager = basalt.BasaltManager(state_dir=state)
+        self.assertNotEqual(manager.status(self.cfg)["status"], "stopped")
+        with self.assertRaises(basalt.BasaltError):
+            manager.stop(self.cfg)
+        self.windows.stop_owner.assert_not_called()
+
+    def test_stop_rechecks_if_another_process_took_over_after_ready(self):
+        manager = basalt.BasaltManager(state_dir=self._start())
+        self.assertTrue(manager.status(self.cfg)["managed"])
+        self.windows.check_owner.return_value = "foreign"
+        with self.assertRaises(basalt.BasaltError):
+            manager.stop(self.cfg)
+        self.windows.stop_owner.assert_not_called()
+
+    def test_final_verification_refusal_never_reports_a_successful_stop(self):
+        for verdict, status in (("loading", "starting"), ("match", "ready")):
+            with self.subTest(verdict=verdict):
+                state = self._start()
+                self.windows.check_owner.return_value = verdict
+                if verdict == "loading":
+                    self.probe.return_value = {"kind": "unreachable"}
+                manager = basalt.BasaltManager(state_dir=state)
+                self.assertEqual(manager.status(self.cfg)["status"], status)
+                self.assertFalse(manager.start(self.cfg, log_path=self.log)["accepted"])
+                # 检测通过后，stop_owner 持句柄复核时发现进程已经切换。
+                with self.assertRaises(basalt.BasaltError):
+                    manager.stop(self.cfg)
+                self.windows.stop_owner.assert_called_once_with(*self.owner)
+                self.windows.stop_owner.reset_mock()
+
+    def test_different_install_cannot_claim_the_same_port(self):
+        manager = basalt.BasaltManager(state_dir=self._start())
+        other, _ = _fake_install(self.root / "other")
+        self._assert_external(manager, {**self.cfg, "install_dir": str(other)})
+
+    def test_corrupt_marker_does_not_authorize_stop(self):
+        state = self._start()
+        marker, = state.rglob("*.json")
+        marker.write_text("{", encoding="utf-8")
+        self._assert_external(basalt.BasaltManager(state_dir=state), self.cfg)
 
 
 class BasaltProviderStoreTests(unittest.TestCase):

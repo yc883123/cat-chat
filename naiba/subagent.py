@@ -478,18 +478,23 @@ def job_tool_handler_factory(app: AppContext) -> dict[str, Callable[..., tuple[b
             if not isinstance(command, str) or not command.strip():
                 return False, "shell Job 必须提供非空的 params.command"
             params["command"] = command
-            # 工作区快照：缺省时把**当前 Run 的会话工作区**冻结进 params.cwd。不能在
-            # worker 启动时读全局配置——应用全局工作区后来变动会把已提交任务挪到别处。
+            # 与前台 pwsh 一样按本轮工作区解析相对目录。只冻结 Job 副本，不能让
+            # worker 把「.」交给 Popen 按宿主进程的启动目录解释。
             cwd = str(params.get("cwd") or "").strip()
-            if not cwd:
-                cwd = str(ctx.get("workspace_dir") or "").strip()
-            if not cwd:
+            if not Path(cwd).is_absolute():
+                workspace = str(ctx.get("workspace_dir") or "").strip()
+                if not workspace:
+                    workspace = str(getattr(ctx.get("executor"), "workspace", "") or "").strip()
                 try:
-                    cwd = str(app.config.resolve_workspace_dir())
-                except Exception:  # noqa: BLE001 - 取不到就交给 worker 的兜底
-                    cwd = ""
-            if cwd:
-                params["cwd"] = cwd
+                    if not workspace:
+                        workspace = str(app.config.resolve_workspace_dir() or "").strip()
+                    target = Path(workspace) / Path(cwd).expanduser()
+                    if not target.is_absolute():
+                        return False, "shell Job 无法确定工作区，请为 params.cwd 指定绝对路径"
+                    cwd = str(target.resolve()) if cwd else workspace
+                except Exception as exc:  # noqa: BLE001 - 解析失败时不把相对路径交给 worker
+                    return False, f"shell Job 无法解析工作区或 params.cwd：{exc}"
+            params["cwd"] = cwd
         if kind == "comfyui" and not (
             isinstance(params.get("workflow"), dict)
             or (isinstance(params.get("workflows"), list) and params.get("workflows"))

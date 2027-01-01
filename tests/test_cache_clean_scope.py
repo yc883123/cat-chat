@@ -588,6 +588,165 @@ class CacheFolderTests(unittest.TestCase):
         self.open_folder.assert_not_called()
 
 
+class SettingsFolderTests(unittest.TestCase):
+    """走真实请求分发，目录和配置只用临时实例，不启动服务、选择器或资源管理器。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="naiba_settings_folder_")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.app = NaibaChatApp.__new__(NaibaChatApp)
+        paths = PathContext.local(self.root, self.root / "config.json")
+        self.app.paths = self.app._paths = paths
+        self.data = paths.data_dir
+        self.data.mkdir()
+        self.app.config = ConfigStore(paths.config_path, paths=paths)
+        self.app.storage = mock.Mock()
+        self.app.updater = app_module.UpdateManager.__new__(app_module.UpdateManager)
+        self.app.updater.data_dir = self.root / "updater"
+        self.app._picked_data_dir = self.app._migration_backup_dir = None
+        opener = mock.patch.object(app_module, "open_folder")
+        self.open_folder = opener.start()
+        self.addCleanup(opener.stop)
+
+    def _post(self, body, *, host="127.0.0.1", auth=True, route="/api/settings/open-folder"):
+        import io
+        from types import SimpleNamespace
+        from naiba.http import RequestHandler
+
+        raw = json.dumps(body).encode()
+        handler = RequestHandler.__new__(RequestHandler)
+        handler.server = SimpleNamespace(app=self.app)
+        handler.path = route
+        handler.client_address = (host, 1234)
+        handler.headers = {"Content-Length": str(len(raw))}
+        if auth:
+            handler.headers["Authorization"] = f"Bearer {self.app.config.data['access_token']}"
+        handler.rfile = io.BytesIO(raw)
+        handler._json = mock.Mock()
+        handler.do_POST()
+        handler._json.assert_called_once()
+        args = handler._json.call_args.args
+        return args[0], args[1] if len(args) > 1 else 200
+
+    def _check(self, scope, folder, status=200):
+        self.open_folder.reset_mock()
+        result, actual = self._post({"scope": scope, "path": str(folder)})
+        self.assertEqual(actual, status, (scope, folder, result))
+        if status == 200:
+            self.assertTrue(result["ok"])
+            self.open_folder.assert_called_once_with(folder)
+        else:
+            self.assertIn("error", result)
+            self.open_folder.assert_not_called()
+
+    def test_local_only_and_strict_request(self):
+        valid = {"scope": "data", "path": str(self.data)}
+        self.assertEqual(self._post(valid, host="192.0.2.1", auth=False)[1], 401)
+        self.assertEqual(self._post(valid, host="192.0.2.1")[1], 403)
+        for body in ([], {}, {"scope": "data"}, {**valid, "extra": 1}, {**valid, "scope": []},
+                     {**valid, "scope": "uploads"}, {**valid, "path": 1}):
+            self.assertEqual(self._post(body)[1], 400, body)
+        for path in ("", "data", str(self.data / ".." / self.data.name), r"\\server\share\folder",
+                     "//server/share/folder", "\\\\?\\" + str(self.data), str(self.data) + "\x00"):
+            self.assertEqual(self._post({**valid, "path": path})[1], 400, path)
+        self.open_folder.assert_not_called()
+        self.open_folder.side_effect = OSError("打不开")
+        self.assertEqual(self._post(valid, host="::1", auth=False)[1], 500)
+        self.open_folder.assert_called_once_with(self.data)
+
+    def test_known_directories_are_exact_and_current(self):
+        configured = self.root / "目标目录"
+        custom = self.root / "自定义 Skill"
+        self.app.config.data.update(data_dir=str(configured), skills_dirs=[str(custom)])
+        updates = self.app.updater._update_dir()
+        self._check("updates", updates, 404)
+        self.assertFalse(updates.exists())
+        for scope, folder in (("data", self.data), ("configured_data", configured),
+                              ("skills", configured / "skills"), ("skills", custom),
+                              ("backups", self.data / "backups"), ("updates", updates)):
+            folder.mkdir(parents=True, exist_ok=True)
+            self._check(scope, folder)
+            self._check(scope, self.root, 403)
+        self._check("data", configured, 403)
+        self._check("configured_data", self.data, 403)
+        self._check("updates", self.data / "update", 403)
+        self.app.config.data["skills_dirs"] = []
+        self._check("skills", custom, 403)
+        custom.rmdir()
+        custom.touch()
+        self.app.config.data["data_dir"] = str(custom)
+        self._check("configured_data", custom, 404)
+
+    def test_recycled_requires_a_current_skill_entry(self):
+        folder = self.data / "skills_recycle" / "demo"
+        folder.mkdir(parents=True)
+        self._check("recycled", folder, 403)
+        (folder / "SKILL.md").write_text("# demo", encoding="utf-8")
+        self._check("recycled", folder)
+        self._check("recycled", folder.parent, 403)
+        self._check("recycled", self.root, 403)
+
+    def test_only_successful_backup_result_is_known(self):
+        def backup(folder):
+            folder.mkdir(parents=True, exist_ok=True)
+            return {"backup_dir": str(folder), "files": [str(folder / "chat.db")], "error": None}
+
+        forged = self.data / "backups" / "migration-20000101-000000"
+        forged.mkdir(parents=True)
+        self._check("backup", forged, 403)
+        self.app.storage.backup_for_migration.side_effect = backup
+        result, _ = self._post({}, route="/api/migration/backup")
+        self._check("backup", Path(result["backup_dir"]))
+        self._check("backup", forged, 403)
+        self.app.storage.backup_for_migration.side_effect = lambda folder: {**backup(folder), "error": "失败"}
+        result, _ = self._post({}, route="/api/migration/backup")
+        self._check("backup", Path(result["backup_dir"]), 403)
+
+    def test_only_latest_local_directory_selection_counts(self):
+        tk = mock.Mock()
+        tk.filedialog.askdirectory.side_effect = ["", str(self.root), str(self.data), str(self.root)]
+        tk.filedialog.askopenfilename.return_value = str(self.root)
+        body = {"mode": "dir", "initial": str(self.root), "local_request": True}
+        with mock.patch.dict(sys.modules, {"tkinter": tk}):
+            self.assertTrue(self._post(body, route="/api/fs/pick")[0]["cancelled"])
+            self._check("picked_data", self.root, 403)
+            self._post(body, route="/api/fs/pick", host="192.0.2.1")
+            self._check("picked_data", self.root, 403)
+            self._post({**body, "mode": "file"}, route="/api/fs/pick")
+            self._check("picked_data", self.root, 403)
+            self._post(body, route="/api/fs/pick")
+            self._check("picked_data", self.root, 403)
+            self._check("picked_data", self.data)
+            self._post(body, route="/api/fs/pick")
+            self._check("picked_data", self.data, 403)
+            self._check("picked_data", self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows 网络映射盘")
+    def test_mapped_network_drive_is_not_local(self):
+        with mock.patch("ctypes.windll.kernel32.GetDriveTypeW", return_value=4):
+            self._check("data", self.data, 403)
+
+    def test_junction_in_parent_or_target_is_rejected(self):
+        link = self.data / "skills_recycle"
+        self.app.updater.data_dir = link
+        outside = self.root / "outside"
+        (outside / "update").mkdir(parents=True)
+        if os.name == "nt":
+            import subprocess
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                           check=True, capture_output=True, timeout=10)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self._check("updates", link / "update", 403)
+        self._check("updates", outside / "update", 403)
+        with mock.patch.object(self.app, "_recycled_skill_entries") as entries:
+            self._check("recycled", link / "update", 403)
+            entries.assert_not_called()
+        self.app._picked_data_dir = link
+        self._check("picked_data", link, 403)
+
+
 class AsyncCleanTests(unittest.TestCase):
     """A：自动清理异步化——触发不阻塞调用方，占锁如实报 busy。"""
 

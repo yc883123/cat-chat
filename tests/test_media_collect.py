@@ -251,6 +251,34 @@ class CollectTruncationTests(_TempCase):
         )
 
 
+class MediaOriginalPathTests(_TempCase):
+    def test_identical_content_has_one_cache_but_keeps_each_producer_path(self):
+        first = self._make_png("第一张.png")
+        second = self._make_png("第二张.png")
+        rows = []
+        for tool, path in (("pwsh", first), ("job:shell", second)):
+            run = _run(json.dumps({"path": str(path), "original_path": "untrusted"}), tool=tool)
+            record, = self.collector.collect(run, STRUCTURED)["media"]
+            self.assertEqual(record["original_path"], str(path.resolve()))
+            self.assertTrue(Path(record["source"]).is_relative_to((self.data_dir / "generated").resolve()))
+            run["media"] = [record]
+            self.assertEqual(display_tool_run(run)["media"], [record])
+            before = model_visible_run(run)
+            rows.append(record.copy())
+            del record["original_path"]
+            self.assertEqual(model_visible_run(run), before)
+        self.assertEqual(rows[0]["source"], rows[1]["source"])
+
+    def test_cache_upload_and_remote_url_do_not_claim_an_original(self):
+        cached = self.collector.collect(_run(str(self._make_png("first.png"))), INLINE)["media"][0]
+        upload = self.data_dir / "uploads" / "ref.png"
+        upload.parent.mkdir()
+        upload.write_bytes(PNG_BYTES)
+        for source in (cached["source"], str(upload), "https://example.invalid/out.png"):
+            record, = self.collector.collect(_run(json.dumps({"source": source})), STRUCTURED)["media"]
+            self.assertNotIn("original_path", record)
+
+
 class GeneratedDedupeWriteGuardTests(_TempCase):
     """重复写入护栏：同一份内容再次采集时**不得**再整份写一遍盘。
 

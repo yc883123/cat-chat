@@ -135,6 +135,10 @@ class PageConfigDrivesTheServiceTests(unittest.TestCase):
         self.assertEqual(NaibaChatApp._local_service_active_usage(app, "http://127.0.0.1:8080/v1"), ["t1"])
         self.assertEqual(NaibaChatApp._local_service_active_usage(app, "http://127.0.0.1:7/v1"), [])
         self.assertEqual(NaibaChatApp._local_service_active_usage(app, ""), [])
+        for address in ("http://localhost:8080/v1", "http://[::1]:8080/v1/", "http://127.0.0.1:8080"):
+            self.assertEqual(NaibaChatApp._local_service_active_usage(app, address, loopback=True), ["t1"])
+        self.assertEqual(NaibaChatApp._local_service_active_usage(app, "http://localhost:8081/v1", loopback=True), [])
+        self.assertEqual(NaibaChatApp._local_service_active_usage(app, "http://localhost.invalid:8080/v1", loopback=True), [])
 
 
 class LocalPresetsAreOrdinaryTests(unittest.TestCase):

@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from naiba.core.contracts import FILE_PATH_UNRESOLVED
 from naiba.core.media_types import media_kind_of
 from naiba.core.paths import path_within
 
@@ -72,8 +73,10 @@ _FILE_REF_RE = re.compile(r'(?<!\S)@(?:"(?P<quoted>[^"\n]+)"|(?P<plain>[^\s]+))'
 _REF_TRAILING_PUNCT = "。，、；：！？）】》」』”’.,;:!?)]}>"
 
 
-def _conv_touched_files(conversation: dict[str, Any] | None) -> list[str]:
-    """该会话所有 assistant 消息 metadata.files 里的原始路径（去重）。"""
+def _conv_touched_files(
+    conversation: dict[str, Any] | None, *, unresolved: bool = False,
+) -> list[str]:
+    """会话文件去重；无法核实的旧相对路径单独列出，不作为读写授权。"""
     result: list[str] = []
     seen: set[str] = set()
     for message in (conversation or {}).get("messages") or []:
@@ -82,8 +85,16 @@ def _conv_touched_files(conversation: dict[str, Any] | None) -> list[str]:
         if not isinstance(files, list):
             continue
         for item in files:
-            raw = str((item if isinstance(item, dict) else {}).get("path") or "").strip()
+            if not isinstance(item, dict):
+                continue
+            raw = str(item.get("path") or "").strip()
             if not raw:
+                continue
+            # 即使调用方传入未投影的历史，也不能用当前工作区替旧相对路径背书。
+            unknown = bool(item.get(FILE_PATH_UNRESOLVED)) or (
+                not Path(raw).is_absolute() and not media_kind_of(raw)
+            )
+            if unknown != unresolved:
                 continue
             key = raw.replace("\\", "/").rstrip("/").lower()
             if key in seen:
@@ -122,6 +133,11 @@ def _conv_file_allow(
     """返回 (目标文件, listed, within_root, root)。listed=本会话改动过；within_root=在工作区内。"""
     raw = str(raw_path or "").strip()
     root = _conv_workspace_root(conversation, config)
+    if raw and not Path(raw).is_absolute():
+        # 拦住旧链接的相对路径请求；工作区浏览仍可按明确的绝对路径打开同名文件。
+        relative = Path(os.path.normpath(raw))
+        if any(relative == Path(os.path.normpath(item)) for item in _conv_touched_files(conversation, unresolved=True)):
+            return None, False, False, root
     target = _conv_file_target(raw, root)
     touched_lower = {item.replace("\\", "/").rstrip("/").lower() for item in _conv_touched_files(conversation)}
     raw_key = raw.replace("\\", "/").rstrip("/").lower()

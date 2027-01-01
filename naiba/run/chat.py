@@ -45,7 +45,7 @@ from naiba.core.attachments import (
 from naiba.core.conv_files import _conv_workspace_root, resolve_file_references
 from naiba.core.choices import detect_choice_groups
 from naiba.core.exceptions import ActiveRunError
-from naiba.core.file_changes import file_changes_from_runs
+from naiba.core.file_changes import FILE_MODIFY_TOOLS, file_changes_from_runs
 from naiba.core.history import build_model_history, local_brain
 from naiba.core.tool_results import display_tool_run
 from naiba.core.usage_stats import cost_for
@@ -1517,7 +1517,7 @@ class ConversationRunMixin:
                 response, plan = self.app.plans.process_response(plan_id, response)
                 plan_status = str((plan or {}).get("status") or "")
             choice_groups = detect_choice_groups(response)
-            changed_files = file_changes_from_runs(runs)
+            changed_files = file_changes_from_runs(runs, workspace_dir=snapshot.get("workspace_dir"))
             # 消息级媒体 = 各次工具调用携带的媒体记录汇总（采集已在产出点完成；
             # 这里只做去重 + 分桶上限，超限带自述信息，前端渲染提示块）。
             attachments, attachments_truncated = union_run_media(runs)
@@ -2209,6 +2209,13 @@ class ConversationRunMixin:
             after = last_seq
         return events
 
+    def _partial_file_changes(self, run_id: str, tool_runs: list[dict[str, Any]]) -> list[dict[str, str]]:
+        # 看门狗和重启恢复没有活的 RunContext；有成功写入才回读该轮快照。
+        if not any(run.get("success") and run.get("tool") in FILE_MODIFY_TOOLS for run in tool_runs):
+            return []
+        snapshot = self.app.storage.get_run_snapshot(run_id) or {}
+        return file_changes_from_runs(tool_runs, workspace_dir=snapshot.get("workspace_dir"))
+
     def _persist_aborted_message(
         self,
         run_id: str,
@@ -2245,7 +2252,7 @@ class ConversationRunMixin:
         reasoning, tool_runs, content, activity = self._rebuild_partial_run(run_id, events)
         if not content:
             content = "（已中止）"
-        changed_files = file_changes_from_runs(tool_runs)
+        changed_files = self._partial_file_changes(run_id, tool_runs)
         # 中止/取消的轮次同样展示已生成的媒体：runs 由事件重建，media 随事件带回
         # （采集发生在产出点，不依赖"重新扫原始结果"——那条路在中止时已不可达）。
         attachments, attachments_truncated = union_run_media(tool_runs)
@@ -2531,7 +2538,7 @@ class ConversationRunMixin:
         reasoning, tool_runs, content, activity = self._rebuild_partial_run(run_id, events)
         if not content:
             content = placeholder
-        changed_files = file_changes_from_runs(tool_runs)
+        changed_files = self._partial_file_changes(run_id, tool_runs)
         # 失败轮次同样展示已生成的媒体（同取消路径：media 随事件带回）。
         attachments, attachments_truncated = union_run_media(tool_runs)
         metadata: dict[str, Any] = {

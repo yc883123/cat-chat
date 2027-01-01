@@ -4,7 +4,7 @@
 所以这里直接由 Cat Chat 以参数数组拉起它、探测它、停止它。
 
 边界：
-- 只停止 *本程序启动的* 进程（持有句柄）；端口上已经有别的 Basalt 在跑时只读状态，不接管、不终止。
+- 只停止本程序启动的进程。重开时核对启动记录、进程身份和端口归属，不能凭端口接管。
 - 命令行从不经过 shell；附加参数按空白拆成数组，并拒绝会改变安全边界的开关。
 - 密钥不落盘：Basalt 的 ``--api-key`` 只在命令行上有效，这里不传，推理口只监听 127.0.0.1。
 """
@@ -19,7 +19,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+
+from naiba import basalt_windows as windows
+from naiba.core.fsutil import atomic_write_json
 
 DEFAULT_PORT = 8080
 DEFAULT_MAX_CONTEXT = 32768
@@ -152,37 +155,101 @@ def _log_tail(path: Path | None, limit: int = 400) -> str:
     return " | ".join(lines[-3:])[-limit:]
 
 
-class BasaltManager:
-    """持有本程序拉起的 Basalt 进程句柄。线程安全。"""
+class _Owner(NamedTuple):
+    pid: int
+    exe: str
+    created: str
+    port: int
 
-    def __init__(self) -> None:
+
+_READ_ONLY = "无法确认这个端口上的服务由 Cat Chat 启动，只显示状态，不会停止它。"
+
+
+class BasaltManager:
+    """保留本次启动句柄；重开后的归属由本机进程和端口共同确认。"""
+
+    def __init__(self, state_dir: Path | None = None) -> None:
+        self._state_dir = state_dir
         self._handles: dict[int, dict[str, Any]] = {}
         self._lock = threading.RLock()
+
+    def _owner_path(self, port: int) -> Path | None:
+        if self._state_dir is None:
+            return None
+        return self._state_dir / f"owner-{port}.json"
+
+    def _read_owner(self, port: int) -> _Owner | None:
+        path = self._owner_path(port)
+        if path is None:
+            return None
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict) or record.get("port") != port:
+            return None
+        pid, exe, created = (record.get(key) for key in ("pid", "exe", "created"))
+        if (type(pid) is not int or not 0 < pid <= 0xFFFFFFFF
+                or not isinstance(exe, str) or not Path(exe).is_absolute()
+                or Path(exe).name.lower() != BASALT_EXE.name or "\x00" in exe
+                or not isinstance(created, str) or not created.isdecimal()):
+            return None
+        return _Owner(pid, exe, created, port)
+
+    def _forget(self, owner: _Owner) -> None:
+        path = self._owner_path(owner.port)
+        if path is not None and self._read_owner(owner.port) == owner:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # 进程已经退出；残留记录仍须通过创建时间校验，不能据此停止新进程。
+                pass
 
     def _owned(self, port: int) -> dict[str, Any] | None:
         handle = self._handles.get(int(port))
         return handle if handle and handle["process"].poll() is None else None
 
+    def _ownership(self, port: int, config: dict[str, Any] | None = None) -> tuple[str, _Owner | None]:
+        live = self._owned(port)
+        owner = live.get("owner") if live else self._read_owner(port)
+        if owner is None:
+            return ("live" if live else "none"), None
+        state = windows.check_owner(*owner)
+        if state == "gone":
+            self._forget(owner)
+            return "none", None
+        if config is not None:
+            install = config["install_dir"]
+            if not install or (Path(install) / BASALT_EXE).resolve() != Path(owner.exe):
+                return "foreign", None
+        return state, owner
+
     def owned_running(self, port: int) -> bool:
         with self._lock:
-            return self._owned(port) is not None
+            state, _ = self._ownership(int(port))
+            return state in {"live", "loading", "match"}
 
     def status(self, config: dict[str, Any]) -> dict[str, Any]:
         cfg = normalize_config(config)
         port = cfg["port"]
-        with self._lock:
-            owned = self._owned(port)
-            dead = self._handles.get(port) if not owned else None
         found = probe(port)
+        with self._lock:
+            state, _ = self._ownership(port, cfg)
+            dead = self._handles.get(port) if state == "none" else None
+        managed = state in {"match", "loading", "live"}
         payload: dict[str, Any] = {"ok": True, "port": port, "inference_url": inference_url(port),
                                    "model": Path(cfg["model"]).name if cfg["model"] else "",
-                                   "managed": bool(owned)}
+                                   "managed": managed}
         if found["kind"] == "ok":
-            payload.update(status="ready", external=not owned, models=found.get("models", []))
-        elif found["kind"] == "foreign":
-            payload.update(status="failed", error=f"端口 {port} 被其他程序占用：{found.get('error', '')}")
-        elif owned:
+            payload.update(status="ready", external=not managed, models=found.get("models", []))
+            if not managed:
+                payload["hint"] = _READ_ONLY
+        elif state in {"foreign", "unknown"}:
+            payload.update(status="unknown", external=True, error=_READ_ONLY)
+        elif managed:
             payload.update(status="starting")
+        elif found["kind"] == "foreign":
+            payload.update(status="failed", external=True, error=f"端口 {port} 被其他程序占用：{found.get('error', '')}")
         elif dead and dead.get("stopping"):
             payload.update(status="stopped")
         elif dead:
@@ -198,8 +265,11 @@ class BasaltManager:
         cfg = normalize_config(config)
         port = cfg["port"]
         with self._lock:
-            if self._owned(port):
+            state, _ = self._ownership(port, cfg)
+            if state in {"live", "match", "loading"}:
                 return {"ok": True, "accepted": False, "message": "Basalt 正在运行或加载中"}
+            if state != "none":
+                raise BasaltError(_READ_ONLY)
             found = probe(port)
             if found["kind"] != "unreachable":
                 raise BasaltError(f"端口 {port} 已有服务在响应，不会重复启动；如需重启请先在原处停止它")
@@ -219,21 +289,44 @@ class BasaltManager:
                 raise BasaltError(f"无法启动 Basalt：{exc}") from None
             finally:
                 log.close()
-            self._handles[port] = {"process": process, "log_path": log_path, "started": time.time()}
-        return {"ok": True, "accepted": True, "message": "已请求启动 Basalt，等待模型加载"}
+            handle = {"process": process, "log_path": log_path, "started": time.time()}
+            self._handles[port] = handle
+            result = {"ok": True, "accepted": True, "message": "已请求启动 Basalt，等待模型加载"}
+            path = self._owner_path(port)
+            if path is not None and os.name == "nt":
+                # 仅记录本次 Popen 返回且仍存活的进程，不从已占用的端口推断启动者。
+                try:
+                    identity = windows.identity(process.pid)
+                    if not identity or Path(identity[0]) != Path(argv[0]).resolve() or process.poll() is not None:
+                        raise OSError("无法核实启动进程")
+                    owner = _Owner(process.pid, identity[0], identity[1], port)
+                    handle["owner"] = owner
+                    atomic_write_json(path, owner._asdict())
+                except OSError:
+                    result["warning"] = "已发出启动请求，但未能记录进程身份。重开 Cat Chat 后可能只能查看状态。"
+            return result
 
     def stop(self, config: dict[str, Any]) -> dict[str, Any]:
         cfg = normalize_config(config)
         port = cfg["port"]
         with self._lock:
-            owned = self._owned(port)
-            if not owned:
-                if probe(port)["kind"] == "ok":
-                    raise BasaltError("该 Basalt 不是由 Cat Chat 启动的，为避免误杀不会停止它；请在启动它的地方关闭")
+            state, owner = self._ownership(port, cfg)
+            if state == "none":
+                if probe(port)["kind"] != "unreachable":
+                    raise BasaltError(_READ_ONLY)
                 return {"ok": True, "accepted": False, "message": "Basalt 已经停止"}
-            owned["stopping"] = True
-            process: subprocess.Popen = owned["process"]
-            self._terminate(process)
+            if state == "live":
+                # 无持久化身份时只允许使用当前实例实际持有的进程对象。
+                self._terminate(self._handles[port]["process"])
+            elif owner is not None and state in {"match", "loading"}:
+                if not windows.stop_owner(*owner):
+                    raise BasaltError("无法确认 Basalt 的进程归属或退出状态，请刷新后重试")
+                self._forget(owner)
+            else:
+                raise BasaltError(_READ_ONLY)
+            if port in self._handles:
+                # 只在确认退出后标记，刷新时才不会把主动停止当作进程崩溃。
+                self._handles[port]["stopping"] = True
         return {"ok": True, "accepted": True, "message": "已停止 Basalt 并释放显存"}
 
     @staticmethod

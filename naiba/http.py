@@ -1632,6 +1632,11 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._json(*self.app.api_clean_image_cache(
                 str(body.get("scope") or ""), mode=body.get(CACHE_CLEAN_MODE, ""),
             ))
+        elif path == "/api/settings/open-folder":
+            if not self._is_local_request():
+                self._json({"error": "请在运行 Cat Chat 的电脑上打开文件夹"}, HTTPStatus.FORBIDDEN)
+            else:
+                self._json(*self.app.api_open_settings_folder(body))
         elif path == "/api/settings":
             try:
                 self._json(*self.app.api_update_runtime_settings(body))
@@ -1676,6 +1681,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                     str(body.get("mode") or "dir"),
                     str(body.get("initial") or ""),
                     str(body.get("title") or ""),
+                    local_request=self._is_local_request(),
                 ))
             except (OSError, ValueError, RuntimeError) as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)

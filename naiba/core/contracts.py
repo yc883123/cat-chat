@@ -60,6 +60,10 @@ CACHE_CLEAN_INCLUDE_HISTORY = "include_history"
 CACHE_CLEAN_FAILED = "failed"
 # 只用于会话详情的附件/产物展示，不改写消息、模型历史或撤销快照。
 CACHE_FILE_MISSING = "cache_missing"
+# 嵌套文件记录：原件路径只供界面定位，不替代媒体 source，不进入模型历史。
+MEDIA_ORIGINAL_PATH = "original_path"
+MEDIA_ORIGINAL_MISSING = "original_missing"  # 仅历史展示时判定
+FILE_PATH_UNRESOLVED = "path_unresolved"  # 旧 files 记录缺少可核实的运行目录
 # 编辑/重发提交本次实际使用的附件路径，截断前与 /api/uploads/check 同口径校验。
 MESSAGE_EDIT_PATHS = "paths"
 
@@ -1290,7 +1294,7 @@ class EventPayload(TypedDict, total=False):
     # 动作来源（计划 2026-10-01 §3.1）：native / bare_protocol_tail / fenced。
     # fenced（整条响应就是一个围栏块里的工具动作）无论会话档位都先要一次确认。
     action_source: str
-    # 媒体（宿主在工具产出时提取的托管记录：kind/name/source/thumb_path；
+    # 媒体（宿主在工具产出时提取的托管记录：kind/name/source/thumb_path，可选 original_path；
     # media_truncated 为分桶截断的自述信息，前端据此渲染提示块）
     media: list[dict[str, Any]]
     media_truncated: dict[str, Any]

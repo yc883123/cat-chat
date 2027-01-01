@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from naiba.core.attachments import _is_media_product_path
@@ -11,13 +13,35 @@ from naiba.core.attachments import _is_media_product_path
 FILE_MODIFY_TOOLS = frozenset({"write_file", "edit_file"})
 
 
-def file_changes_from_runs(runs: list[dict[str, Any]]) -> list[dict[str, str]]:
+def file_change_path(
+    raw: str, workspace_dir: str | Path | None, *, historical: bool = False,
+) -> str | None:
+    """按 Run 冻结目录定位，不能确定时不借用进程目录或当前会话目录。"""
+    if not isinstance(workspace_dir, (str, Path)) or not workspace_dir:
+        return None
+    root = Path(workspace_dir)
+    if not root.is_absolute() or "\x00" in str(root) or "\x00" in raw:
+        return None
+    path = Path(raw)
+    if historical:
+        # 历史快照不含当时的用户主目录。展示时也不探测磁盘或跟随今天的链接。
+        if raw.startswith(("http://", "https://")) or (path.parts and path.parts[0].startswith("~")):
+            return None
+        target = root / path
+        return os.path.normpath(target) if target.is_absolute() else None
+    # 与写入/编辑工具一致：先展开用户目录，再相对运行工作区解析真实地址。
+    target = root / path.expanduser()
+    return str(target.resolve()) if target.is_absolute() else None
+
+
+def file_changes_from_runs(
+    runs: list[dict[str, Any]], workspace_dir: str | Path | None = None,
+) -> list[dict[str, str]]:
     """从一轮工具调用里汇总"本轮修改过的文件"。
 
     规则：
     - 只统计 FILE_MODIFY_TOOLS 且 success 的调用；
-    - 参数里取 path（write_file/edit_file 的既有字段），相对路径保留原样，
-      由前端/读取接口按该会话工作区再解析；
+    - 只在汇总副本里把 path 固化到本轮的工作区，不改工具参数；
     - 同一路径多次写入只保留一条，操作类型以后一次为准（edit 覆盖 write）。
 
     返回 [{path, name, op}]，op ∈ {write, edit}；无改动返回 []。
@@ -41,12 +65,13 @@ def file_changes_from_runs(runs: list[dict[str, Any]]) -> list[dict[str, str]]:
         if _is_media_product_path(raw):
             continue
         op = "edit" if tool == "edit_file" else "write"
-        # Windows 路径大小写不敏感：统一小写斜杠作去重键，展示仍用原始路径。
-        key = raw.replace("\\", "/").rstrip("/").lower()
+        path = file_change_path(raw, workspace_dir) or raw
+        # Windows 路径大小写不敏感：按同一落盘地址去重，展示名取自原始参数。
+        key = path.replace("\\", "/").rstrip("/").lower()
         if key in index_by_key:
             result[index_by_key[key]]["op"] = op
             continue
         name = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or raw
         index_by_key[key] = len(result)
-        result.append({"path": raw, "name": name, "op": op})
+        result.append({"path": path, "name": name, "op": op})
     return result

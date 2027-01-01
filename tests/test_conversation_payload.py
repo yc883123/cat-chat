@@ -165,6 +165,26 @@ class OutboundMessagePayloadTests(unittest.TestCase):
         for key in ("attachments", "tool_runs", "activity"):
             self.assertEqual(refreshed["messages"][0]["metadata"][key], before[1]["metadata"][key])
 
+    def test_original_availability_is_independent_from_cache_and_only_projected(self) -> None:
+        root = Path(self.tmp.name).resolve()
+        generated = root / "generated"
+        generated.mkdir()
+        cached = generated / "photo.png"
+        cached.write_bytes(b"cache")
+        original = root / "photo.png"
+        record = {"source": str(cached), "original_path": str(original)}
+        messages = [{"metadata": {"attachments": [record]}}]
+        mark_missing_cache_files(root, messages)
+        self.assertTrue(record["original_missing"])
+        self.assertNotIn("cache_missing", record)
+        original.write_bytes(b"original")
+        cached.unlink()
+        mark_missing_cache_files(root, messages)
+        self.assertNotIn("original_missing", record)
+        self.assertTrue(record["cache_missing"])
+        self.assertEqual(record["source"], str(cached))
+        self.assertEqual(record["original_path"], str(original))
+
     def test_cache_projection_checks_only_current_cache_paths_once(self) -> None:
         root = Path(self.tmp.name)
         generated = root / "generated"

@@ -231,6 +231,28 @@ class RequestPrefixStabilityTests(unittest.TestCase):
         self.assertEqual(self._sha(first["messages"]), self._sha(second["messages"]))
         self.assertEqual(self._sha(first["tools"]), self._sha(second["tools"]))
 
+    def test_display_paths_never_change_replayed_messages_or_tools(self) -> None:
+        from naiba.core.history import build_model_history
+        from naiba.core.tool_results import display_tool_run
+
+        def request(trace, **display):
+            photo = {"kind": "image", "source": "generated/photo.png", "name": "photo.png", **display}
+            run = {"tool": "pwsh", "result": "exit_code=0", "success": True, "media": [photo]}
+            meta = {"attachments": [photo], "tool_runs": [display_tool_run(run)], "trace": trace,
+                    "files": [{"path": "draft.md", "path_unresolved": bool(display)}]}
+            history = build_model_history([{"role": "user", "content": "生成图片"},
+                                           {"role": "assistant", "content": "已生成", "metadata": meta}])
+            captured = self._capture("继续", ["pwsh", "write_file"], history)
+            return json.dumps(captured, ensure_ascii=False).encode("utf-8")
+
+        for trace in ([], [{"role": "assistant", "content": "已生成"}]):
+            baseline = request(trace)
+            for missing in (False, True):
+                current = request(trace, original_path=str(self.workspace / "私有目录" / "photo.png"),
+                                  original_missing=missing)
+                self.assertEqual(current, baseline)
+                self.assertNotIn("私有目录".encode(), current)
+
     def test_job_result_tail_does_not_touch_prefix(self) -> None:
         """Job 结果只作为新增 tool 消息出现；前缀（system/tools/旧消息）不受影响。"""
         allowed = _standard_tools(with_exact=True)

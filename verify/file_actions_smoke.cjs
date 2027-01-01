@@ -63,6 +63,10 @@ async function preparePage(browser, { desktop }) {
   await page.addInitScript(() => { try { localStorage.setItem('naibaOnboardingDismissed', '1'); } catch (_) {} });
   await page.addInitScript(() => {
     window.__downloads = [];
+    window.__copiedPaths = [];
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.__copiedPaths.push(text); },
+    }});
     const originalClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function patchedClick() {
       if (this.hasAttribute('download') || /[?&]download=1(?:&|$)/.test(this.href)) {
@@ -118,7 +122,7 @@ const css = (page, selector, prop) => page.evaluate(
   }, [selector, prop]);
 
 (async () => {
-  const server = spawn(PY, ['-m', 'http.server', String(PORT), '--directory', path.join(ROOT, 'public')], {
+  const server = spawn(PY, ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '--directory', path.join(ROOT, 'public')], {
     cwd: ROOT, windowsHide: true,
   });
   server.stderr.on('data', (d) => console.error(String(d).trim()));
@@ -195,6 +199,24 @@ const css = (page, selector, prop) => page.evaluate(
     check('⑬ chip 本体仍是「打开文件面板」那条链（data-open-file 与实际路径没变）',
       (await page.locator('[data-smoke="file-change"] [data-open-file]').count()) === 1
       && (await page.getAttribute('[data-smoke="file-change"] [data-open-file]', 'data-open-file')) === TEXT_PATH);
+    const location = await page.evaluate(({ original, cache }) => {
+      const media = window.__m.media;
+      window.__m.core.state.bootstrap = { media_exts: { exts: { image: ['.png'] } } };
+      const row = document.createElement('div');
+      row.dataset.smoke = 'original';
+      row.innerHTML = media.mediaProductsMarkup({ attachments: [{ source: cache, name: '图.png', original_path: original }] });
+      document.querySelector('#messages').append(row);
+      return { title: row.querySelector('.media-product-name')?.title, save: row.querySelector('[data-file-save-as]')?.dataset.fileSaveAs };
+    }, { original: TEXT_PATH + ' & 原件.png', cache: TEXT_PATH + '.cache.png' });
+    await page.evaluate(() => { window.__bridgeCalls = []; });
+    calls = await clickAction('[data-smoke="original"] [data-file-reveal]');
+    check('原件定位不打开缓存文件夹，另存仍走缓存', location.title === TEXT_PATH + ' & 原件.png'
+      && location.save === TEXT_PATH + '.cache.png' && calls[0]?.[0] === 'naibaRevealInFolder' && calls[0]?.[1] === location.title,
+      JSON.stringify({location, calls}));
+    await page.locator('[data-smoke="original"] [data-file-more]').click();
+    check('桌面更多菜单中的复制路径指向原件', await page.locator('#fileActionMenu [data-file-copy-path]').getAttribute('data-file-copy-path') === location.title);
+    await page.locator('#fileActionMenu [data-file-copy-path]').click();
+    check('桌面复制只写入原件路径', await page.evaluate(() => window.__copiedPaths.join('')) === location.title);
     check('⑭ 桌面零 pageerror / 零 console.error（404 噪音除外）',
       desk.errors.length === 0, desk.errors.join(' | '));
     await desk.context.close();
@@ -230,9 +252,8 @@ const css = (page, selector, prop) => page.evaluate(
         role: el.getAttribute('role'),
       };
     });
-    check('⑱ 点「⋯」弹出动作菜单，菜单项正好是「打开 / 另存为」两项',
-      menu.open && menu.items.length === 2
-      && menu.items[0] === '打开' && menu.items[1] === '另存为',
+    check('⑱ 点「⋯」弹出打开、另存为和复制文件路径',
+      menu.open && menu.items.join('|') === '打开|另存为|复制文件路径',
       JSON.stringify(menu));
     check('⑲ 菜单完整落在 360px 屏内（右侧对齐后会贴边，不许溢出）',
       menu.open && menu.onScreen && menu.role === 'menu', JSON.stringify(menu));
@@ -269,6 +290,11 @@ const css = (page, selector, prop) => page.evaluate(
     await m.waitForTimeout(120);
     check('㉓ 点别处菜单自动收起（不挡住下面的消息）',
       (await m.evaluate(() => document.querySelector('#fileActionMenu').hidden)) === true);
+    await m.locator('[data-smoke="file-change"] [data-file-more]').click();
+    await m.locator('#fileActionMenu [data-file-copy-path]').click();
+    check('手机点复制得到原始绝对路径，不额外弹预览或下载', await m.evaluate((path) =>
+      window.__copiedPaths.join('') === path && window.__opened.length === 1 && window.__downloads.length === 0,
+    TEXT_PATH));
     check('㉔ 手机零 pageerror / 零 console.error（404 噪音除外）',
       mob.errors.length === 0, mob.errors.join(' | '));
     await mob.context.close();

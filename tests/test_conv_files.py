@@ -10,15 +10,25 @@ GBK 文件必须返回 encoding_required 而不是静默 U+FFFD；指定编码�
 非 UTF-8 打开的文本强制只读。
 """
 
+import json
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from server import _conv_file_allow, _conv_file_open, _conv_file_save  # noqa: E402
 from naiba.core.conv_files import ConvFilePreviewError  # noqa: E402
+from naiba.core.file_changes import file_changes_from_runs  # noqa: E402
+from naiba.http import RequestHandler  # noqa: E402
+from naiba.run.manager import ConversationRunManager  # noqa: E402
+from naiba.storage.store import ChatStorage  # noqa: E402
 
 
 class StubConfig:
@@ -104,6 +114,131 @@ class ConversationFileBoundaryTests(unittest.TestCase):
         self.assertTrue(_file_path)
         self.assertTrue(within_root)
         self.assertFalse(listed)
+
+
+class ConversationFileHistoryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.a, self.b = root / "A", root / "B"
+        for folder in (self.a, self.b):
+            folder.mkdir()
+            (folder / "draft.md").write_text(folder.name, encoding="utf-8")
+        self.storage = ChatStorage(root / "chat.db")
+        self.cid = self.storage.create_conversation(workspace_dir=str(self.a))["id"]
+        self.app = SimpleNamespace(storage=self.storage, config=StubConfig(root), paths=SimpleNamespace(data_dir=root))
+        self.entry = {"path": "draft.md", "name": "原展示名.md", "op": "edit"}
+        self.tool = {"tool": "edit_file", "success": True, "arguments": {"path": "draft.md"}}
+
+    def _run(self, workspace, cid=None):
+        run = self.storage.create_run(cid or self.cid, "写入", {}, {"workspace_dir": str(workspace)})
+        self.storage.update_background_task(run["id"], status="completed", finished=True)
+        return run["id"]
+
+    def _legacy(self, run_id):
+        self.storage.add_message(self.cid, "assistant", "已改", {
+            "run_id": run_id, "files": [self.entry], "tool_runs": [self.tool],
+            "trace": [{"role": "assistant", "content": "原始轨迹"}],
+        })
+
+    def _request(self, suffix, body=None):
+        # 在内存里走真实 HTTP 路由，不监听端口。
+        method = "GET" if body is None else "POST"
+        payload = b"" if body is None else json.dumps(body).encode()
+        headers = (f"{method} /api/conversations/{self.cid}{suffix} HTTP/1.0\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n")
+        output = BytesIO()
+        request = SimpleNamespace(makefile=lambda *_: BytesIO(headers.encode() + payload), sendall=output.write)
+        RequestHandler(request, ("127.0.0.1", 0), SimpleNamespace(app=self.app))
+        header, _, data = output.getvalue().partition(b"\r\n\r\n")
+        return int(header.split()[1]), data
+
+    def test_write_and_edit_use_frozen_workspace_without_mutating_tools(self):
+        runs = [
+            {"tool": "write_file", "success": True, "arguments": {"path": "./draft.md"}},
+            self.tool,
+            {"tool": "write_file", "success": True, "arguments": {"path": "sub/new.md"}},
+            {"tool": "write_file", "success": True, "arguments": {"path": "image.png"}},
+            {"tool": "edit_file", "success": False, "arguments": {"path": "failed.md"}},
+        ]
+        before = json.dumps(runs)
+        self.assertEqual(file_changes_from_runs(runs, workspace_dir=self.a), [
+            {"path": str(self.a / "draft.md"), "name": "draft.md", "op": "edit"},
+            {"path": str(self.a / "sub" / "new.md"), "name": "new.md", "op": "write"},
+        ])
+        self.assertEqual(json.dumps(runs), before)
+
+    def test_aborted_and_failed_runs_persist_their_own_file_paths(self):
+        manager = ConversationRunManager(self.app)
+        self.storage.update_conversation_settings(self.cid, workspace_dir=str(self.b))
+        for persist in (manager._persist_aborted_message, manager._persist_failed_message):
+            run_id = self.storage.create_run(self.cid, "写入", {}, {"workspace_dir": str(self.a)})["id"]
+            self.storage.append_run_event(run_id, {"type": "tool_result", **self.tool})
+            persist(run_id, self.cid, [])
+            meta = self.storage.get_conversation(self.cid)["messages"][-1]["metadata"]
+            self.assertEqual(meta["run_id"], run_id)
+            self.assertEqual(meta["files"][0]["path"], str(self.a / "draft.md"))
+            self.assertEqual(meta["tool_runs"], [self.tool])
+            self.storage.update_background_task(run_id, status="failed", finished=True)
+
+    def test_history_open_and_save_do_not_follow_workspace_switch(self):
+        self._legacy(self._run(self.a))
+        before = self.storage.get_conversation(self.cid)["messages"]
+        self.storage.update_conversation_settings(self.cid, workspace_dir=str(self.b))
+        status, data = self._request("?page_size=1")
+        self.assertEqual(status, 200)
+        meta = json.loads(data)["messages"][0]["metadata"]
+        old_path = str(self.a / "draft.md")
+        self.assertEqual(meta["files"], [{**self.entry, "path": old_path}])
+        self.assertEqual(meta["tool_runs"], [self.tool])
+        self.assertNotIn("trace", meta)
+        query = "?" + urlencode({"path": meta["files"][0]["path"]})
+        status, data = self._request("/file/open" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["content"], "A")
+        self.assertFalse(json.loads(data)["savable"])
+        self.assertEqual(self._request("/file/raw" + query), (200, b"A"))
+        for path in (old_path, "draft.md", str(self.b / "draft.md")):
+            self.assertEqual(self._request("/file/save", {"path": path, "content": "误写"})[0], 400)
+        self.assertEqual(self.storage.get_conversation(self.cid)["messages"], before)
+        self.assertEqual((self.b / "draft.md").read_text(), "B")
+        self.storage.update_conversation_settings(self.cid, workspace_dir=str(self.a))
+        self.assertEqual(self._request("/file/save", {"path": old_path, "content": "更新"})[0], 200)
+        self.assertEqual((self.a / "draft.md").read_text(encoding="utf-8"), "更新")
+
+    def test_unverified_paths_do_not_open_or_authorize_same_name_in_current_workspace(self):
+        foreign = self.storage.create_conversation()["id"]
+        invalid = self._run(self.a)
+        with self.storage._connect() as db:
+            db.execute("UPDATE background_tasks SET snapshot = 'bad' WHERE id = ?", (invalid,))
+        for run_id in ("", "missing", invalid, self._run("relative"), self._run(self.a, foreign)):
+            self._legacy(run_id)
+        self.storage.update_conversation_settings(self.cid, workspace_dir=str(self.b))
+        view = self.storage.get_conversation(self.cid, include_trace=False)
+        for message in view["messages"]:
+            self.assertEqual(message["metadata"]["files"], [{**self.entry, "path_unresolved": True}])
+        self.assertEqual(self._request("/file/open?path=draft.md")[0], 400)
+        self.assertEqual(self._request("/file/raw?path=./draft.md")[0], 400)
+        self.assertEqual(self._request("/file/save", {"path": "draft.md", "content": "误写"})[0], 400)
+        opened = _conv_file_open(view, self.app.config, str(self.b / "draft.md"))
+        self.assertEqual(opened["content"], "B")
+        self.assertFalse(opened["savable"])
+        self.assertEqual(self.storage.get_conversation(self.cid)["messages"][0]["metadata"]["files"], [self.entry])
+
+    def test_queries_only_visible_legacy_runs_in_one_batch(self):
+        for workspace in (self.a, self.b):
+            self._legacy(self._run(workspace))
+        self.storage.add_message(self.cid, "assistant", "新记录", {"files": [{"path": str(self.b / "draft.md")}]})
+        with self.storage._connect() as db, patch.object(self.storage, "_connect", return_value=nullcontext(db)):
+            queries = []
+            db.set_trace_callback(queries.append)
+            self.storage.get_conversation(self.cid, include_trace=False, recent_messages=1)
+            self.assertFalse(any("background_tasks" in sql for sql in queries))
+            view = self.storage.get_conversation(self.cid, include_trace=False)
+            self.assertEqual(sum("background_tasks" in sql for sql in queries), 1)
+        self.assertEqual([m["metadata"]["files"][0]["path"] for m in view["messages"]],
+                         [str(ws / "draft.md") for ws in (self.a, self.b, self.b)])
 
 
 class ConvFileEncodingTests(unittest.TestCase):

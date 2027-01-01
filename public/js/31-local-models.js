@@ -1,6 +1,6 @@
 // 「设置 → 本地模型」：KVMem / Basalt / Strata 的控制台。
 // 只负责把本机模型启动起来、停下来、看占用；启动后到「API 供应商」里添加对应的本地预设即可使用。
-// 页面里填的路径和参数直接随请求发给后端，不要求先保存，也不依赖任何供应商卡片。
+// 不依赖供应商卡片；Basalt / KVMem 启动前自动保存本次部署配置，重开后用它核对服务。
 import { $, api, state, toast } from './01-core.js';
 import { ensureResourceMonitor, KVMEM_FAIL_STATES, KVMEM_POLL_INTERVAL_MS, KVMEM_POLL_LIMITS } from './07-models-agents.js';
 
@@ -18,8 +18,8 @@ const STRATA_DEFAULTS = { port: 8080, max_context: 32768, kv: 'int8' };
 const KVMEM_DEFAULTS = { manager_url: 'http://127.0.0.1:18199', base_url: 'http://127.0.0.1:18200/v1' };
 
 const runtime = {
-  kvmem: { busy: false, request: 0, status: 'unknown' },
-  basalt: { busy: false, request: 0, status: 'unknown' },
+  kvmem: { busy: false, saving: false, request: 0, status: 'unknown' },
+  basalt: { busy: false, saving: false, request: 0, status: 'unknown' },
   strata: { busy: false, request: 0, status: 'unknown' },
 };
 let bound = false;
@@ -156,13 +156,36 @@ function syncKvmemFields() {
 
 // ---- 状态行 ----
 
+function controlConflict(kind, payload) {
+  if (kind === 'strata') return '';
+  if (payload?.status === 'port_mismatch') return payload.error || payload.hint || '推理端口不一致，请核对配置后刷新。';
+  if (payload?.external) return payload.error || payload.hint || '无法确认服务归属，不能在这里启动或停止。';
+  return '';
+}
+
 function render(kind, payload) {
   const rt = runtime[kind];
   const status = payload?.status || 'unknown';
   rt.status = status;
   field(kind, 'Dot').dataset.status = status;
   field(kind, 'Text').textContent = `状态：${statusLabel(status)}`;
-  const external = kind !== 'kvmem' && payload?.external;
+  if (kind !== 'strata') {
+    rt.payload = payload;
+    const conflict = controlConflict(kind, payload);
+    const running = status === 'ready' || status === 'running';
+    const unready = kind === 'kvmem' && payload?.managed && ['failed', 'model_missing'].includes(status);
+    const canStop = running || unready || (kind === 'basalt' && status === 'starting' && payload?.managed);
+    const locked = !loaded || rt.busy || rt.saving;
+    if (unready && !conflict) field(kind, 'Text').textContent = '状态：模型运行中，推理未就绪';
+    field(kind, 'Hint').textContent = [conflict || payload?.error || payload?.hint, payload?.warning].filter(Boolean).join(' ');
+    field(kind, 'Refresh').disabled = rt.busy;
+    field(kind, 'Save').disabled = locked;
+    const blocked = locked || Boolean(conflict);
+    field(kind, 'Start').disabled = blocked || running || unready || status === 'starting' || status === 'stopping';
+    field(kind, 'Stop').disabled = blocked || !canStop;
+    return;
+  }
+  const external = payload?.external;
   field(kind, 'Hint').textContent = payload?.error
     || (external ? '该服务不是 Cat Chat 启动的，这里只显示状态，不能停止它。' : (payload?.hint || ''));
   field(kind, 'Refresh').disabled = rt.busy && !rt.waiting;
@@ -172,6 +195,11 @@ function render(kind, payload) {
 
 function requestBody(kind) {
   return { [KINDS[kind].body]: collect(kind) };
+}
+
+function controlTarget({ basalt_config: basalt, kvmem_deploy: kvmem }) {
+  return JSON.stringify(basalt ? [basalt.install_dir, basalt.port]
+    : [kvmem.install_dir, kvmem.manager_url, kvmem.base_url]);
 }
 
 // 必填项没填完时不请求后端，只在状态行提示；填完才有意义。
@@ -192,12 +220,25 @@ function localPost(kind, path, body, timeout = 12000) {
   return api(path, options);
 }
 
-async function fetchStatus(kind, body = requestBody(kind)) {
-  return localPost(kind, `/api/${kind}/status`, body);
+async function fetchStatus(kind, body) {
+  try {
+    return await localPost(kind, `/api/${kind}/status`, body);
+  } catch (error) {
+    if (controlConflict(kind, error.payload)) return error.payload;
+    throw error;
+  }
 }
 
-export async function refreshLocalModel(kind, { quiet = true } = {}) {
+export async function refreshLocalModel(kind, { quiet = true, body } = {}) {
   const rt = runtime[kind];
+  if (kind !== 'strata' && !loaded) {
+    if (!quiet) await loadDeploy();
+    if (!loaded) {
+      render(kind, { status: 'error', hint: '未能读取已保存的配置，请点「刷新」重试。' });
+      return null;
+    }
+    void refreshLocalModel(kind === 'basalt' ? 'kvmem' : 'basalt');
+  }
   if (rt.busy) {
     if (!rt.waiting || quiet) return null;
     const current = rt.request;
@@ -211,11 +252,10 @@ export async function refreshLocalModel(kind, { quiet = true } = {}) {
     return null;
   }
   const request = ++rt.request;
-  const missing = missingHint(kind);
+  const missing = body ? '' : missingHint(kind);
   if (missing) { render(kind, { status: 'unknown', hint: missing }); return null; }
-  let body;
   try {
-    body = requestBody(kind);
+    body ??= requestBody(kind);
   } catch (error) {
     render(kind, { status: 'unknown', error: error.message });
     return null;
@@ -223,6 +263,7 @@ export async function refreshLocalModel(kind, { quiet = true } = {}) {
   try {
     const payload = await fetchStatus(kind, body);
     if (request !== rt.request || rt.busy) return null;
+    if (kind !== 'strata') rt.target = controlTarget(body);
     render(kind, payload);
     if (!quiet && kind === 'strata') toast(payload.error || 'Strata：' + statusLabel(payload.status));
     return payload;
@@ -238,6 +279,7 @@ async function runAction(kind, action) {
   const rt = runtime[kind];
   const label = KINDS[kind].label;
   if (rt.busy && !(rt.waiting && action === 'stop')) return;
+  if (kind !== 'strata' && field(kind, action === 'start' ? 'Start' : 'Stop').disabled) return;
   const missing = rt.waiting ? '' : missingHint(kind);
   if (missing) { toast(missing); return; }
   let body;
@@ -247,58 +289,94 @@ async function runAction(kind, action) {
     toast(error.message);
     return;
   }
+  if (kind !== 'strata' && action === 'stop' && rt.target !== controlTarget(body)) {
+    toast(`${label} 服务地址或安装目录已变更，请核对刷新后的状态再停止`);
+    void refreshLocalModel(kind, { body });
+    return;
+  }
   const request = ++rt.request;
   rt.waiting = null;
   rt.busy = true;
   const alive = () => rt.busy && request === rt.request;
+  const previous = rt.status;
+  let final = null;
+  let warning = '';
   render(kind, { status: action === 'start' ? 'starting' : 'stopping' });
   try {
-    // 启动成功后要能记住这套配置，下次打开页面直接是填好的；失败不影响启动本身。
-    if (action === 'start') await saveLocalModel(kind, { silent: true }).catch(() => {});
-    await localPost(kind, '/api/' + kind + '/' + action, { ...body, confirm: true }, 75000);
+    // 保存、启停和状态核对共用点击时的配置，不让等待期间的表单编辑改变目标。
+    if (action === 'start') {
+      try {
+        await saveLocalModel(kind, { silent: true, deploy: body[KINDS[kind].body] });
+      } catch (error) {
+        if (kind !== 'strata') {
+          final = { status: previous, error: `${label} 配置保存失败，未启动：${error.message}` };
+          if (alive()) toast(final.error);
+          return;
+        }
+      }
+      if (!alive()) return;
+    }
+    const result = await localPost(kind, '/api/' + kind + '/' + action, { ...body, confirm: true }, 75000);
     if (!alive()) return;
+    if (controlConflict(kind, result)) final = result;
+    if (kind !== 'strata' && result?.warning) {
+      warning = result.warning;
+      field(kind, 'Hint').textContent = warning;
+      toast(warning);
+    }
     if (kind === 'strata' && action === 'start') {
       rt.waiting = body;
       render(kind, { status: 'starting' });
     }
     const targets = action === 'start' ? ['ready', 'running'] : ['stopped'];
     const deadline = Date.now() + (rt.waiting ? 605000 : KVMEM_POLL_LIMITS[action]);
-    let final = null;
-    while (Date.now() < deadline) {
+    while (!final && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, KVMEM_POLL_INTERVAL_MS));
       if (!alive()) return;
-      const payload = kind === 'strata' ? await fetchStatus(kind, body) : await fetchStatus(kind).catch(() => null);
+      const pending = fetchStatus(kind, body);
+      const payload = kind === 'strata' ? await pending : await pending.catch(() => null);
       if (!alive()) return;
       if (!payload) continue;
-      render(kind, targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)
-        ? payload : { ...payload, status: action === 'start' ? 'starting' : 'stopping', error: '' });
-      if (targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)) { final = payload; break; }
+      if (controlConflict(kind, payload) || targets.includes(payload.status) || KVMEM_FAIL_STATES.includes(payload.status)) {
+        final = payload;
+        if (kind === 'strata') render(kind, payload);
+      } else {
+        render(kind, { warning, ...payload, status: action === 'start' ? 'starting' : 'stopping', error: '' });
+      }
     }
     if (!alive()) return;
-    if (final && targets.includes(final.status)) {
+    const conflict = controlConflict(kind, final);
+    if (final && !conflict && targets.includes(final.status)) {
       toast(action === 'start' ? `${label} 模型已就绪，可以在「API 供应商」里添加本地预设使用` : `${label} 模型已停止，显存已释放`);
     } else if (final) {
-      toast(`${label} ${action === 'start' ? '启动' : '停止'}未完成：${final.error || statusLabel(final.status)}`);
+      toast(`${label} ${action === 'start' ? '启动' : '停止'}未完成：${conflict || final.error || statusLabel(final.status)}`);
     } else {
       toast(action === 'start' ? `${label} 启动仍在进行，可稍后点「刷新」查看` : `${label} 停止仍未确认，可稍后点「刷新」查看`);
     }
   } catch (error) {
+    if (controlConflict(kind, error.payload)) final = error.payload;
     if (alive()) toast(`${label} 操作失败：${error.message}`);
   } finally {
     if (request === rt.request) {
       rt.busy = false;
       rt.waiting = null;
-      void refreshLocalModel(kind);
+      if (kind === 'strata') {
+        void refreshLocalModel(kind);
+      } else {
+        rt.target = controlTarget(body);
+        render(kind, { warning, ...(final || rt.payload) });
+        if (!final) void refreshLocalModel(kind, { body });
+      }
     }
   }
 }
 
 // ---- 保存 / 读取 ----
 
-export async function saveLocalModel(kind, { silent = false } = {}) {
+export async function saveLocalModel(kind, { silent = false, deploy = collect(kind) } = {}) {
   const label = KINDS[kind].label;
-  const deploy = collect(kind);
   const result = await localPost(kind, '/api/local-deploy', { [kind]: deploy });
+  if (kind !== 'strata' && !result.deploy?.[kind]) throw new Error(result.error || '未收到已保存的部署配置');
   state.localDeploy = result.deploy || {};
   if (!silent) toast(`${label} 配置已保存`);
   return state.localDeploy;
@@ -306,13 +384,25 @@ export async function saveLocalModel(kind, { silent = false } = {}) {
 
 async function onSave(kind) {
   const button = field(kind, 'Save');
-  button.disabled = true;
+  const rt = runtime[kind];
+  if (kind !== 'strata') {
+    if (button.disabled) return;
+    rt.saving = true;
+    render(kind, rt.payload);
+  } else {
+    button.disabled = true;
+  }
   try {
     await saveLocalModel(kind);
   } catch (error) {
     toast(`保存失败：${error.message}`);
   } finally {
-    button.disabled = false;
+    if (kind !== 'strata') {
+      rt.saving = false;
+      render(kind, rt.payload);
+    } else {
+      button.disabled = false;
+    }
   }
 }
 
@@ -351,8 +441,11 @@ export async function openLocalModels() {
 
 async function captureKvmem() {
   if (captureInFlight) return;
-  const managerUrl = field('kvmem', 'ManagerUrl').value.trim() || KVMEM_DEFAULTS.manager_url;
-  const installDir = field('kvmem', 'InstallDir').value.trim();
+  const body = {
+    manager_url: field('kvmem', 'ManagerUrl').value.trim() || KVMEM_DEFAULTS.manager_url,
+    install_dir: field('kvmem', 'InstallDir').value.trim(),
+    base_url: field('kvmem', 'BaseUrl').value.trim() || KVMEM_DEFAULTS.base_url,
+  };
   const button = field('kvmem', 'Capture');
   const hint = field('kvmem', 'CaptureHint');
   captureInFlight = true;
@@ -361,14 +454,14 @@ async function captureKvmem() {
   try {
     let payload;
     try {
-      payload = await api('/api/kvmem/capture', { method: 'POST', body: { manager_url: managerUrl, install_dir: installDir } });
+      payload = await api('/api/kvmem/capture', { method: 'POST', body });
     } catch (error) {
       if (error.status !== 409 || !error.payload?.needs_confirm) throw error;
       if (!confirm('KVMem 控制程序未运行。要后台拉起它读取默认参数吗？\n不会启动模型，也不会弹控制台窗口。')) {
         hint.textContent = '';
         return;
       }
-      payload = await api('/api/kvmem/capture', { method: 'POST', body: { manager_url: managerUrl, install_dir: installDir, confirm: true } });
+      payload = await api('/api/kvmem/capture', { method: 'POST', body: { ...body, confirm: true } });
     }
     applyCapture(payload);
     hint.textContent = payload.source === 'active' ? '已导入当前运行配置。' : '已导入默认参数，记得填写模型路径。';
@@ -428,8 +521,14 @@ export function bindLocalModelsEvents() {
   // 设置窗口关闭后占用轮询会自行停掉；再次打开时若仍停在本地模型页，没有切标签动作，需要在这里重新启动。
   const settingsDialog = $('#settingsDialog');
   if (settingsDialog) {
-    new MutationObserver(() => { if (settingsDialog.open) ensureResourceMonitor(); })
-      .observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
+    new MutationObserver(() => {
+      if (!settingsDialog.open) return;
+      ensureResourceMonitor();
+      if (loaded && !$('#localModelsPanel').hidden) {
+        void refreshLocalModel('kvmem');
+        void refreshLocalModel('basalt');
+      }
+    }).observe(settingsDialog, { attributes: true, attributeFilter: ['open'] });
   }
   for (const kind of Object.keys(KINDS)) {
     field(kind, 'Refresh').addEventListener('click', () => void refreshLocalModel(kind, { quiet: false }));

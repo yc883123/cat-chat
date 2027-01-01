@@ -8,6 +8,7 @@ active_config / ApiKey 脱敏），覆盖：状态取 active_config、完整参�
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import tempfile
 import threading
@@ -35,6 +36,7 @@ class _Console(BaseHTTPRequestHandler):
     calls = []
     token = "temporary-secret"
     state = "stopped"
+    status_fields = {}
     exit_code = None
     active = {"schema_version": 1, "parameters": dict(ACTIVE_PARAMETERS)}
     draft = {"schema_version": 1, "parameters": {"Model": "", "Backend": "ninfer"}}
@@ -53,6 +55,7 @@ class _Console(BaseHTTPRequestHandler):
     def reset(cls):
         cls.calls = []
         cls.state = "stopped"
+        cls.status_fields = {}
         cls.exit_code = None
         cls.active = {"schema_version": 1, "parameters": dict(ACTIVE_PARAMETERS)}
         cls.draft = {"schema_version": 1, "parameters": {"Model": "", "Backend": "ninfer"}}
@@ -70,12 +73,13 @@ class _Console(BaseHTTPRequestHandler):
         return {"schema_version": 1, "parameters": parameters}
 
     def _status(self):
-        busy = self.state_field() in {"starting", "ready", "exited"}
-        return {"state": self.state_field(), "pid": 4321 if self.state_field() in {"starting", "ready"} else None,
+        live = self.state_field() in {"starting", "running", "ready"}
+        busy = live or self.state_field() == "exited"
+        return {"state": self.state_field(), "pid": 4321 if live else None,
                 "exit_code": self.exit_code,
                 "active_config": self.active_public() if busy else None,
                 "api_key_configured": self.auth_required, "url": None,
-                "owner": "temporary" if busy else None}
+                "owner": "temporary" if busy else None, **self.status_fields}
 
     def state_field(self):
         return self.__class__.state
@@ -424,6 +428,142 @@ class ConsoleLauncherTests(KVMemFixture):
         with self.assertRaises(KVMemError) as caught:
             wait_for_console(dead, None, timeout=1.0)
         self.assertIn("超时", str(caught.exception))
+
+
+class KVMemReopenTests(KVMemFixture):
+    def setUp(self):
+        super().setUp()
+        self.data_dir = self.enterContext(tempfile.TemporaryDirectory())
+        _Console.backend_root = self.data_dir
+        _Console.state = "ready"
+        launch = self.enterContext(mock.patch.object(ConsoleLauncher, "launch", side_effect=AssertionError("重复拉起")))
+        self.addCleanup(launch.assert_not_called)
+
+    def reopen(self, **overrides):
+        profile = self.profile(kvmem_install_dir=self.data_dir, api_key=INFERENCE_KEY)
+        profile.update(overrides)
+        return self.make_app(self.data_dir, profile)
+
+    def test_reopen_recognizes_existing_model_then_stops_and_restarts_once(self):
+        _Console.auth_required = True
+        _Console.active["parameters"]["ApiKey"] = INFERENCE_KEY
+        _Console.draft["parameters"].update(Model="old.gguf", Port=self.manager.server_port)
+        with mock.patch.object(_Console, "token", "before-reopen"):
+            before, code = self.reopen().api_kvmem_status("kv")
+            self.assertEqual((code, before["status"]), (200, "ready"))
+
+        # 重开只保留磁盘记录和仍在运行的控制台，不复用应用、进程句柄或旧令牌。
+        app = self.reopen()
+        current, code = app.api_kvmem_status("kv")
+        self.assertEqual((code, current["status"], current["model"], current["actual_port"]),
+                         (200, "ready", "model.gguf", self.inference.server_port))
+        self.assertFalse(current.get("external"))
+        duplicate, code = app.api_kvmem_start("kv", {"confirm": True})
+        self.assertEqual((code, duplicate["accepted"]), (200, False))
+        self.assertEqual(self.start_posts(), [])
+        stopped, code = app.api_kvmem_stop("kv", {"confirm": True})
+        self.assertEqual((code, stopped["status"]), (202, "stopped"))
+        self.assertEqual(len(self.stop_posts()), 1)
+        restarted, code = app.api_kvmem_start("kv", {"confirm": True})
+        self.assertEqual((code, restarted["status"]), (202, "starting"))
+        self.assertEqual([json.loads(body)["parameters"] for body in self.start_posts()],
+                         [{**ACTIVE_PARAMETERS, "ApiKey": INFERENCE_KEY}])
+
+        auth_hosts = {headers["Host"] for _, _, headers, _ in _Console.calls if headers.get("Authorization")}
+        self.assertEqual(auth_hosts, {urlsplit(self.inference_url).netloc})
+        public = json.dumps([before, current, duplicate, stopped, restarted])
+        self.assertNotIn('"parameters"', public)
+        self.assertNotIn("FastPrefill", public)
+        cache = last_start_path(self.data_dir).read_text(encoding="utf-8")
+        for secret in (INFERENCE_KEY, "before-reopen", _Console.token):
+            self.assertNotIn(secret, public + cache)
+
+    def test_live_port_overrides_stale_draft_for_restart_without_mutating_console_payload(self):
+        _Console.draft["parameters"]["Port"] = self.manager.server_port
+        parameters = dict(ACTIVE_PARAMETERS)
+        port = parameters.pop("Port")
+        for fields in ({"port": port}, {"inference_port": port}, {"url": self.inference_url}):
+            with self.subTest(fields=fields):
+                _Console.state = "running"
+                _Console.active = {"schema_version": 1, "parameters": parameters}
+                _Console.status_fields = fields
+                client = KVMemClient(self.url, self.inference_url)
+                status = client.status()
+                self.assertEqual((status["status"], status["actual_port"]), ("running", port))
+                self.assertEqual(client.console_info["status"]["active_config"], _Console.active)
+                self.assertEqual(client.last_active_parameters, ACTIVE_PARAMETERS)
+
+                stopped, code = self.reopen().api_kvmem_stop("kv", {"confirm": True})
+                self.assertEqual(code, 202, stopped)
+                record = read_last_run(last_start_path(self.data_dir), "kv", self.url)
+                self.assertEqual(record["config"]["parameters"], ACTIVE_PARAMETERS)
+                _Console.status_fields = {}
+                restarted, code = self.reopen().api_kvmem_start("kv", {"confirm": True})
+                self.assertEqual(code, 202, restarted)
+                self.assertEqual(json.loads(self.start_posts()[-1])["parameters"]["Port"], port)
+
+    def assert_read_only(self, **overrides):
+        app = self.reopen(kvmem_launch_config={"schema_version": 1, "parameters": dict(ACTIVE_PARAMETERS)}, **overrides)
+        status, _ = app.api_kvmem_status("kv")
+        start, _ = app.api_kvmem_start("kv", {"confirm": True})
+        stop, _ = app.api_kvmem_stop("kv", {"confirm": True})
+        for result in (status, start, stop):
+            self.assertIs(result.get("external"), True, result)
+            self.assertTrue(result.get("error"), result)
+            self.assertNotEqual(result["status"], "stopped")
+            self.assertFalse(result.get("accepted"), result)
+        self.assertEqual(self.start_posts(), [])
+        self.assertEqual(self.stop_posts(), [])
+        self.assertNotIn(INFERENCE_KEY, repr((_Console.calls, status, start, stop)))
+        self.assertFalse(last_start_path(self.data_dir).exists())
+        return status
+
+    def test_mismatched_active_port_blocks_both_actions(self):
+        _Console.draft["parameters"].update(ACTIVE_PARAMETERS)
+        _Console.active["parameters"]["Port"] = self.manager.server_port
+        for state in ("running", "starting", "ready"):
+            with self.subTest(state=state):
+                _Console.state = state
+                status = self.assert_read_only()
+                self.assertIn(status["status"], {"port_mismatch", "error"})
+
+    def test_missing_active_port_cannot_be_proved_by_matching_draft(self):
+        del _Console.active["parameters"]["Port"]
+        _Console.draft["parameters"].update(ACTIVE_PARAMETERS)
+        self.assert_read_only()
+
+    def test_other_install_is_read_only(self):
+        _Console.backend_root = str(Path(self.data_dir) / "other-install")
+        self.assert_read_only()
+
+    def test_missing_control_token_is_read_only(self):
+        with mock.patch.object(_Console, "token", ""):
+            self.assert_read_only()
+
+    def test_incompatible_console_with_live_inference_is_read_only(self):
+        _Console.protocol_broken = True
+        self.assert_read_only()
+
+    def test_unreachable_console_with_live_inference_is_read_only(self):
+        with socket.socket() as down:
+            down.bind(("127.0.0.1", 0))  # 占住端口但不监听，避免碰到本机其他服务。
+            self.assert_read_only(service_manager_url=f"http://127.0.0.1:{down.getsockname()[1]}")
+
+    def test_starting_model_cannot_be_stopped(self):
+        _Console.state = "starting"
+        result, code = self.reopen().api_kvmem_stop("kv", {"confirm": True})
+        self.assertEqual(code, 409, result)
+        self.assertEqual(self.stop_posts(), [])
+
+    def test_unhealthy_inference_with_verified_console_can_still_stop(self):
+        _Console.auth_required = True
+        app = self.reopen(api_key="")
+        status, _ = app.api_kvmem_status("kv")
+        self.assertEqual(status["status"], "failed")
+        self.assertFalse(status.get("external"))
+        result, code = app.api_kvmem_stop("kv", {"confirm": True})
+        self.assertEqual((code, result["status"]), (202, "stopped"))
+        self.assertEqual(len(self.stop_posts()), 1)
 
 
 class KVMemAppTests(KVMemFixture):

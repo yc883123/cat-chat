@@ -117,6 +117,51 @@ class RunInBackgroundPreflightTests(unittest.TestCase):
         self.assertEqual(self.jobs.started[0].params["cwd"], "D:/session-ws",
                          "cwd 必须冻结当前 Run 的会话工作区，而不是 worker 启动时读全局配置")
 
+    def test_shell_relative_cwd_is_frozen_without_changing_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp).resolve()
+            child = workspace / "子 目录"
+            child.mkdir()
+            ctx = {**self._ctx(), "workspace_dir": str(workspace)}
+            for cwd, expected in ((".", workspace), ("子 目录", child), ("./子 目录/..", workspace)):
+                with self.subTest(cwd=cwd):
+                    args = {"spec": {"kind": "shell", "params": {"command": "Get-Location", "cwd": cwd}}}
+                    original = json.dumps(args)
+                    ok, text = self.handler(args, [], ctx)
+                    self.assertTrue(ok, text)
+                    self.assertEqual(Path(self.jobs.started[-1].params["cwd"]), expected)
+                    self.assertEqual(json.dumps(args), original, "只允许改 Job 的执行副本")
+
+    def test_shell_cwd_uses_run_executor_before_config_when_snapshot_is_absent(self) -> None:
+        handler = job_tool_handler_factory(_FakeApp(self.jobs, workspace=str(ROOT)))["run_in_background"]
+        args = {"spec": {"kind": "shell", "params": {"command": "Get-Location", "cwd": "."}}}
+        executor = SimpleNamespace(workspace=ROOT / "tests")
+        for current, expected in ((executor, executor.workspace), (None, ROOT)):
+            with self.subTest(executor=current):
+                ok, text = handler(args, [], {"conversation_id": "conv_1", "executor": current})
+                self.assertTrue(ok, text)
+                self.assertEqual(Path(self.jobs.started[-1].params["cwd"]), expected)
+
+    def test_shell_absolute_cwd_does_not_require_a_workspace(self) -> None:
+        handler = job_tool_handler_factory(_FakeApp(self.jobs))["run_in_background"]
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp).as_posix()
+            args = {"spec": {"kind": "shell", "params": {"command": "Get-Location", "cwd": cwd}}}
+            ok, text = handler(args, [], {"conversation_id": "conv_1"})
+            self.assertTrue(ok, text)
+            self.assertEqual(self.jobs.started[0].params["cwd"], cwd)
+
+    def test_shell_rejects_unanchored_cwd_before_creation(self) -> None:
+        handler = job_tool_handler_factory(_FakeApp(self.jobs))["run_in_background"]
+        for workspace in ("", "relative-workspace"):
+            for cwd in ("", ".", "sub"):
+                with self.subTest(workspace=workspace, cwd=cwd):
+                    args = {"spec": {"kind": "shell", "params": {"command": "Get-Location", "cwd": cwd}}}
+                    ok, text = handler(args, [], {**self._ctx(), "workspace_dir": workspace})
+                    self.assertFalse(ok, text)
+                    self.assertIn("工作区", text)
+                    self.assertEqual(self.jobs.started, [])
+
     def test_subagent_requires_instruction(self) -> None:
         ok, text = self.handler({"spec": {"kind": "subagent", "params": {}}}, [], self._ctx())
         self.assertFalse(ok)

@@ -14,6 +14,7 @@ import logging
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import tempfile
 import threading
@@ -297,6 +298,9 @@ class NaibaChatApp:
         # 会话级「允许读取工作区外文件夹」的确认记录（口径二，见 core.conv_files.FolderConfirmRequired）。
         # 只存内存：它表达的是"这一次对话里用户点过同意"，进程重启后重新问一次没有损失。
         self._confirmed_folders: dict[str, set[str]] = {}
+        # 设置页只记本实例最近一次本机选目录和迁移备份的成功结果，不持久化。
+        self._picked_data_dir: Path | None = None
+        self._migration_backup_dir: Path | None = None
         # ConfigStore may reveal a custom data directory after the legacy
         # bootstrap migration has already run. Rebind all runtime globals and
         # carry over the bootstrap directory so the same process reads the
@@ -322,7 +326,7 @@ class NaibaChatApp:
         from naiba.kvmem import ConsoleLauncher
         self.kvmem_launcher = ConsoleLauncher()
         from naiba.basalt import BasaltManager
-        self.basalt = BasaltManager()
+        self.basalt = BasaltManager(state_dir=self._paths.data_dir / "basalt")
         self._basalt_op_lock = threading.RLock()
         from naiba.strata import StrataManager
         self.strata = StrataManager()
@@ -755,7 +759,9 @@ class NaibaChatApp:
         self.config.ensure_workspace_writable(resolved)
         return {"cancelled": False, "path": selected, "resolved": str(resolved)}
 
-    def pick_filesystem_path(self, mode: str = "dir", initial: str = "", title: str = "") -> dict[str, Any]:
+    def pick_filesystem_path(
+        self, mode: str = "dir", initial: str = "", title: str = "", *, local_request: bool = False,
+    ) -> dict[str, Any]:
         """本机原生对话框选目录或选文件；取消返回空串。
 
         只对跑服务的这台机器有意义（窗口弹在它的屏幕上）：手机/局域网访问时前端
@@ -799,7 +805,10 @@ class NaibaChatApp:
             return {"cancelled": True, "path": ""}
         # 用 Windows 原生反斜杠形式返回：界面上看到的和资源管理器地址栏里的一致，
         # 填完能直接截图对照；下游 Path/http JSON 两种分隔符都吃。
-        return {"cancelled": False, "path": str(Path(selected).expanduser()), "mode": kind}
+        picked = Path(selected).expanduser()
+        if local_request and kind == "dir":
+            self._picked_data_dir = picked
+        return {"cancelled": False, "path": str(picked), "mode": kind}
 
     def browse_workspace(self, raw: str = "", conversation_id: str = "") -> dict[str, Any]:
         """Return a shallow, read-only project tree limited to a workspace root.
@@ -1077,11 +1086,87 @@ class NaibaChatApp:
             "resolved_skills_dirs": [str(path) for path in self.config.skills_dirs_resolved()],
         }
 
+    @staticmethod
+    def _check_settings_directory(target: Path) -> None:
+        if sys.platform == "win32":
+            from ctypes import windll
+            # 盘符也可能映射到共享目录，只接受本机的可移动盘、固定盘、光盘和内存盘。
+            if windll.kernel32.GetDriveTypeW(target.anchor) not in (2, 3, 5, 6):
+                raise PermissionError("只能打开本机目录")
+        # 从盘根逐级检查，不能先跟随父目录联接再检查末级。
+        for part in (*reversed(target.parents), target):
+            info = part.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise PermissionError("目录指向其他位置")
+            if not stat.S_ISDIR(info.st_mode):
+                raise NotADirectoryError
+
+    def _settings_folder_target(self, scope: str, requested: Path) -> Path | None:
+        """按当前服务端状态找目录；请求路径仅用来匹配，不据此构造打开目标。"""
+        data = self._paths.data_dir
+        if scope == "data":
+            return data
+        if scope == "configured_data":
+            return self.config.resolve_data_dir()
+        if scope == "picked_data":
+            return self._picked_data_dir
+        if scope == "skills":
+            return next((p for p in self.config.skills_dirs_resolved() if p == requested), None)
+        if scope == "backups":
+            return data / "backups"
+        if scope == "backup":
+            backup = self._migration_backup_dir
+            return backup if backup and backup.parent == data / "backups" else None
+        if scope == "updates":
+            return self.updater._update_dir()  # 与更新产物的 artifacts.directory 同源，不创建目录。
+        if scope == "recycled":
+            if requested.parent != data / "skills_recycle":
+                return None
+            # 回收列表会读取 SKILL.md，先拦截被联接替换的根或条目。
+            self._check_settings_directory(requested)
+            for item in self._recycled_skill_entries():
+                folder = Path(item["path"])
+                if folder == requested:
+                    return folder
+            return None
+        raise ValueError("未知的设置目录类型")
+
+    def api_open_settings_folder(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """只打开设置页已知且仍存在的本机目录，不创建目录或跟随联接。"""
+        if (set(body) != {"scope", "path"} or not isinstance(body["scope"], str)
+                or not isinstance(body["path"], str)):
+            return {"error": "请指定目录类型和完整路径"}, HTTPStatus.BAD_REQUEST
+        raw = body["path"]
+        requested = Path(raw)
+        if (not requested.is_absolute() or raw.replace("\\", "/").startswith("//")
+                or ".." in requested.parts or "\x00" in raw or raw != raw.strip()):
+            return {"error": "请使用本机目录的绝对路径"}, HTTPStatus.BAD_REQUEST
+        try:
+            target = self._settings_folder_target(body["scope"], requested)
+            if target != requested:
+                return {"error": "目录与当前设置不符，请刷新或重新选择"}, HTTPStatus.FORBIDDEN
+            self._check_settings_directory(target)
+        except (ValueError, RuntimeError) as exc:
+            return {"error": str(exc)}, HTTPStatus.BAD_REQUEST
+        except (FileNotFoundError, NotADirectoryError):
+            return {"error": "文件夹不存在或已移动"}, HTTPStatus.NOT_FOUND
+        except OSError as exc:
+            return {"error": f"无法访问文件夹：{exc}"}, HTTPStatus.FORBIDDEN
+        try:
+            open_folder(target)
+        except OSError as exc:
+            return {"error": f"无法打开文件夹：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"ok": True}, HTTPStatus.OK
+
     def migration_backup(self) -> dict[str, Any]:
         """迁移前备份数据库及其 WAL/SHM  siblings。"""
         stamp = time.strftime("%Y%m%d-%H%M%S")
         backup_dir = self._paths.data_dir / "backups" / f"migration-{stamp}"
-        return self.storage.backup_for_migration(backup_dir)
+        result = self.storage.backup_for_migration(backup_dir)
+        self._migration_backup_dir = (
+            backup_dir if not result["error"] and result["files"] and result["backup_dir"] == str(backup_dir) else None
+        )
+        return result
 
     def migration_run(self) -> dict[str, Any]:
         """执行待应用的数据迁移；执行前禁止存在活动 Run。"""
@@ -1924,13 +2009,13 @@ class NaibaChatApp:
         try:
             profile, config = self._basalt_provider(provider_id, body)
             from naiba.basalt import inference_url
-            active = (self._local_service_active_usage(inference_url(config.get("port") or 8080))
-                      if isinstance(body.get("basalt_config"), dict)
-                      else self._kvmem_active_usage(str(profile.get("id") or provider_id)))
-            if active:
-                return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 Basalt 配置，请先等待或取消任务",
-                        "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
             with self._basalt_op_lock:
+                active = (self._local_service_active_usage(inference_url(config.get("port") or 8080), loopback=True)
+                          if isinstance(body.get("basalt_config"), dict)
+                          else self._kvmem_active_usage(str(profile.get("id") or provider_id)))
+                if active:
+                    return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 Basalt 配置，请先等待或取消任务",
+                            "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
                 result = self.basalt.stop(config)
             result["status"] = "stopped"
             return result, HTTPStatus.OK
@@ -2024,7 +2109,8 @@ class NaibaChatApp:
     def _kvmem_client(self, provider_id: str, body: dict[str, Any] | None = None):
         from naiba.kvmem import KVMemClient
         profile, manager_url = self._kvmem_provider(provider_id, body)
-        return profile, KVMemClient(manager_url, str(profile.get("base_url") or ""))
+        return profile, KVMemClient(manager_url, str(profile.get("base_url") or ""),
+                                    install_dir=str(profile.get("kvmem_install_dir") or ""))
 
     def _kvmem_manager_lock(self, manager_url: str) -> threading.RLock:
         with self._kvmem_locks_guard:
@@ -2041,15 +2127,15 @@ class NaibaChatApp:
         配置直接启动会丢视觉等模块。草稿后端与配置后端一致才合并；显式保存的键一律
         优先，另一后端的参数绝不混入。
         """
-        try:
-            info = client.info()
-        except KVMemError:
-            return dict(params)
+        # 仅使用本次状态校验过的控制台快照；离线摘要不重复请求控制台。
+        info = client.console_info
         draft = info.get("draft") if isinstance(info.get("draft"), dict) else {}
         draft_params = draft.get("parameters") if isinstance(draft.get("parameters"), dict) else {}
         if str(draft_params.get("Backend") or "").strip().casefold() != str(params.get("Backend") or "").strip().casefold():
             return dict(params)
         merged = dict(draft_params)
+        # 草稿中的旧端口不能覆盖本次推理地址；显式保存的 Port 仍需在启动前核对。
+        merged.pop("Port", None)
         merged.update(params)
         merged.pop("ApiKey", None)
         return merged
@@ -2077,11 +2163,8 @@ class NaibaChatApp:
                     params.setdefault("Port", port)
             if str(params.get("Model") or "").strip():
                 return {"schema_version": 1, "parameters": params}, record["source"]
-        try:
-            info = client.info()
-        except KVMemError:
-            info = None
-        if isinstance(info, dict):
+        info = client.console_info
+        if info:
             draft = info.get("draft") if isinstance(info.get("draft"), dict) else {}
             params = draft.get("parameters") if isinstance(draft.get("parameters"), dict) else {}
             backends = info.get("backends") if isinstance(info.get("backends"), list) else []
@@ -2093,7 +2176,7 @@ class NaibaChatApp:
 
     def _kvmem_ensure_console(self, profile: dict[str, Any], manager_url: str, client) -> None:
         """控制地址明确不可达时后台拉起 KVMem 控制程序（不打开窗口）。"""
-        from naiba.kvmem import _nested, _port_from_url, wait_for_console
+        from naiba.kvmem import KVMemReadOnly, _nested, _port_from_url, wait_for_console
         install_dir = str(profile.get("kvmem_install_dir") or "").strip()
         if self.kvmem_launcher.owned_running(manager_url):
             handle = self.kvmem_launcher.handle(manager_url) or {}
@@ -2114,7 +2197,7 @@ class NaibaChatApp:
         except OSError:
             match = False
         if not match:
-            raise KVMemError("拉起的 KVMem 控制程序与配置的安装目录不一致，请检查设置中的安装目录")
+            raise KVMemReadOnly("拉起的 KVMem 控制程序与配置的安装目录不一致，请检查设置中的安装目录")
 
     def api_kvmem_status(self, provider_id: str, body: dict[str, Any] | None = None) -> tuple[dict[str, Any], int]:
         try:
@@ -2125,8 +2208,7 @@ class NaibaChatApp:
                 status = client.readiness(str(profile.get("model") or ""),
                                           auth_token=str(profile.get("api_key") or ""))
             except KVMemUnreachable:
-                # 控制程序没开 = 服务还没启动，是正常状态，不是故障：返回 stopped，
-                # 顶栏显示「未启动」且「启动」可点（启动时再后台拉起控制程序）。
+                # 本机推理口有监听时适配层已返回只读状态，只有未发现监听才允许重新启动。
                 status = {"ok": True, "status": "stopped", "raw_status": "console_down", "console_running": False,
                           "backend": "", "model": "", "manager_url": manager_url,
                           "inference_url": client.inference_url}
@@ -2148,12 +2230,20 @@ class NaibaChatApp:
         except Exception as exc:  # noqa: BLE001 - adapter returns only safe text
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
 
-    def _local_service_active_usage(self, base_url: str) -> list[str]:
-        """哪些进行中的任务所在会话用的供应商指向这个推理地址（KVMem / Basalt 共用）。"""
-        target = str(base_url or "").strip().rstrip("/")
+    def _local_service_active_usage(self, base_url: str, *, loopback: bool = False) -> list[str]:
+        """检查进行中的任务；本机引擎不能因供应商用了 localhost 别名而被误停。"""
+        def endpoint(value: str) -> str:
+            url = str(value or "").strip().rstrip("/")
+            if loopback:
+                local = re.fullmatch(r"(https?)://(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(?:/v1)?", url, re.I)
+                if local:
+                    return f"{local[1].lower()}://127.0.0.1:{local[2]}"
+            return url
+
+        target = endpoint(base_url)
         if not target:
             return []
-        urls = {str(item.get("model_key") or ""): str(item.get("base_url") or "").strip().rstrip("/")
+        urls = {str(item.get("model_key") or ""): endpoint(item.get("base_url"))
                 for item in self.config.model_profiles("local")}
         active: list[str] = []
         for task in self.storage.list_background_tasks(active_only=True, limit=200):
@@ -2180,17 +2270,13 @@ class NaibaChatApp:
     def api_kvmem_start(self, provider_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         if body.get("confirm") is not True:
             return {"error": "启动 KVMem 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.kvmem import KVMemReadOnly
         try:
-            profile, manager_url = self._kvmem_provider(provider_id, body)
-        except ValueError as exc:
-            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
-        from naiba.kvmem import KVMemError, KVMemClient
-        client = KVMemClient(manager_url, str(profile.get("base_url") or ""))
-        try:
-            with self._kvmem_manager_lock(manager_url):
-                return self._kvmem_start_locked(profile, manager_url, client)
-        except KVMemError as exc:
-            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+            profile, client = self._kvmem_client(provider_id, body)
+            with self._kvmem_manager_lock(client.manager_url):
+                return self._kvmem_start_locked(profile, client.manager_url, client)
+        except KVMemReadOnly as exc:
+            return exc.payload, HTTPStatus.BAD_REQUEST
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
 
@@ -2221,12 +2307,12 @@ class NaibaChatApp:
         raise KVMemError("未检测到可用 GPU；请确认显卡驱动与 KVMem 安装目录后重试")
 
     def _kvmem_start_locked(self, profile: dict[str, Any], manager_url: str, client):
-        probe = client.probe()
-        if probe.get("kind") == "foreign":
-            raise KVMemError(probe.get("error") or "控制地址被其他程序占用")
-        if probe.get("kind") == "unreachable":
+        from naiba.kvmem import KVMemReadOnly, KVMemUnreachable
+        try:
+            current = client.control_status()
+        except KVMemUnreachable:
             self._kvmem_ensure_console(profile, manager_url, client)
-        current = client.status()
+            current = client.control_status()
         if current.get("status") in {"ready", "running"}:
             return {**current, "accepted": False, "message": "KVMem 模型已在运行"}, HTTPStatus.OK
         if current.get("status") == "starting":
@@ -2235,6 +2321,9 @@ class NaibaChatApp:
                     "message": "KVMem 模型正在加载，请等待当前启动完成"}, HTTPStatus.OK
         config, source = self._kvmem_start_config(profile, manager_url, client)
         params = dict(config.get("parameters") or {})
+        port = params.setdefault("Port", client.inference_port)
+        if str(port).strip() != str(client.inference_port):
+            raise KVMemReadOnly("KVMem 启动参数中的端口与推理地址不一致，请核对后重试", status="port_mismatch")
         self._kvmem_autofill_gpu(params, client)
         api_key = str(profile.get("api_key") or "")
         if api_key and not str(params.get("ApiKey") or "").strip():
@@ -2255,22 +2344,19 @@ class NaibaChatApp:
     def api_kvmem_stop(self, provider_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         if body.get("confirm") is not True:
             return {"error": "停止 KVMem 服务需要用户确认"}, HTTPStatus.CONFLICT
+        from naiba.kvmem import KVMemReadOnly
         try:
-            profile, manager_url = self._kvmem_provider(provider_id, body)
-        except ValueError as exc:
-            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
-        # 页面里的配置没有供应商 id，按推理地址判断；已保存的供应商沿用按供应商判断。
-        active = (self._local_service_active_usage(str(profile.get("base_url") or ""))
-                  if isinstance(body.get("kvmem_deploy"), dict) else self._kvmem_active_usage(provider_id))
-        if active:
-            return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 KVMem 配置，请先等待或取消任务", "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
-        from naiba.kvmem import KVMemError, KVMemClient
-        client = KVMemClient(manager_url, str(profile.get("base_url") or ""))
-        try:
-            with self._kvmem_manager_lock(manager_url):
-                return self._kvmem_stop_locked(profile, manager_url, client)
-        except KVMemError as exc:
-            return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
+            profile, client = self._kvmem_client(provider_id, body)
+            with self._kvmem_manager_lock(client.manager_url):
+                # 排队等锁期间也可能开始新任务，拿到锁后再按原来的地址或供应商口径检查。
+                active = (self._local_service_active_usage(str(profile.get("base_url") or ""), loopback=True)
+                          if isinstance(body.get("kvmem_deploy"), dict) else self._kvmem_active_usage(provider_id))
+                if active:
+                    return {"ok": False, "status": "blocked", "error": "当前仍有任务使用该 KVMem 配置，请先等待或取消任务",
+                            "active_task_ids": active[:20]}, HTTPStatus.CONFLICT
+                return self._kvmem_stop_locked(profile, client.manager_url, client)
+        except KVMemReadOnly as exc:
+            return exc.payload, HTTPStatus.BAD_REQUEST
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "status": "error", "error": str(exc)}, HTTPStatus.BAD_REQUEST
 
@@ -2286,8 +2372,8 @@ class NaibaChatApp:
         return False
 
     def _kvmem_stop_locked(self, profile: dict[str, Any], manager_url: str, client):
-        current = client.status()
-        if current.get("status") == "stopped":
+        current = client.control_status()
+        if current.get("status") in {"stopped", "failed"}:
             return {**current, "accepted": False, "message": "KVMem 模型已经停止"}, HTTPStatus.OK
         if current.get("status") == "starting":
             return {"ok": False, "status": "busy",
@@ -2318,27 +2404,27 @@ class NaibaChatApp:
 
     def api_kvmem_capture(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """读取控制程序当前运行配置或默认参数，回填设置表单；不启动模型。"""
-        from naiba.kvmem import DEFAULT_INFERENCE_URL, KVMemError, KVMemClient, validate_manager_url
+        from naiba.kvmem import KVMemClient, KVMemReadOnly, validate_manager_url
         try:
             manager_url = validate_manager_url(str(body.get("manager_url") or ""))
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST
-        install_dir = str(body.get("install_dir") or "").strip()
-        client = KVMemClient(manager_url, DEFAULT_INFERENCE_URL)
-        try:
-            probe = client.probe()
-            if probe.get("kind") == "foreign":
-                raise KVMemError(probe.get("error") or "控制地址被其他程序占用")
-            if probe.get("kind") == "unreachable":
-                if body.get("confirm") is not True:
-                    return {"ok": False, "needs_confirm": True,
-                            "error": "KVMem 控制程序未运行。需要后台拉起它来读取默认参数（不会启动模型）"}, HTTPStatus.CONFLICT
-                if not install_dir:
-                    raise KVMemError("控制程序未运行，且没有填写安装目录；请先填写安装目录再读取")
-                self._kvmem_ensure_console({"kvmem_install_dir": install_dir}, manager_url, client)
-            capture = client.capture()
-        except KVMemError as exc:
-            return {"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST
+            install_dir = str(body.get("install_dir") or "").strip()
+            client = KVMemClient(manager_url, str(body.get("base_url") or ""), install_dir=install_dir)
+            with self._kvmem_manager_lock(manager_url):
+                probe = client.probe()
+                if probe.get("kind") == "foreign":
+                    raise KVMemReadOnly(probe.get("error") or "控制地址被其他程序占用")
+                if probe.get("kind") == "unreachable":
+                    if body.get("base_url") or (body.get("confirm") is True and install_dir):
+                        client.check_unreachable()
+                    if body.get("confirm") is not True:
+                        return {"ok": False, "needs_confirm": True,
+                                "error": "KVMem 控制程序未运行。需要后台拉起它来读取默认参数（不会启动模型）"}, HTTPStatus.CONFLICT
+                    if not install_dir:
+                        raise KVMemError("控制程序未运行，且没有填写安装目录；请先填写安装目录再读取")
+                    self._kvmem_ensure_console({"kvmem_install_dir": install_dir}, manager_url, client)
+                capture = client.capture()
+        except KVMemReadOnly as exc:
+            return exc.payload, HTTPStatus.BAD_REQUEST
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST
         return {"ok": True, **capture}, HTTPStatus.OK

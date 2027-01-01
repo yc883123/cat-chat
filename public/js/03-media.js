@@ -749,16 +749,18 @@ const FILE_ACTION_ICONS = {
   saveAs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9"></path><path d="M8.5 9.5 12 13l3.5-3.5"></path><path d="M5 18h14"></path></svg>',
 };
 
-export function fileActionBarMarkup(path, name = '') {
+export function fileActionBarMarkup(path, name = '', originalPath = '') {
   const raw = String(path || '');
   if (!raw) return '';
   const safePath = escapeHtml(raw);
+  const location = escapeHtml(originalPath || raw);
   const safeName = escapeHtml(String(name || raw.split(/[\\/]/).filter(Boolean).pop() || raw));
-  const reveal = isPywebview()
-    ? `<button type="button" class="file-action" data-file-reveal="${safePath}" title="在资源管理器中定位" aria-label="打开文件夹">${FILE_ACTION_ICONS.folder}</button>`
+  const desktop = isPywebview();
+  const reveal = desktop && !/^https?:\/\//i.test(raw)
+    ? `<button type="button" class="file-action" data-file-reveal="${location}" title="在资源管理器中定位" aria-label="打开文件夹">${FILE_ACTION_ICONS.folder}</button>`
     : '';
-  return `<span class="file-actions" data-file-actions data-file-path="${safePath}" data-file-name="${safeName}">`
-    + `<button type="button" class="file-action" data-file-open="${safePath}" title="用系统默认程序打开" aria-label="打开">${FILE_ACTION_ICONS.open}</button>`
+  return `<span class="file-actions" data-file-actions data-file-path="${location}" data-file-name="${safeName}">`
+    + `<button type="button" class="file-action" data-file-open="${desktop ? location : safePath}" title="用系统默认程序打开" aria-label="打开">${FILE_ACTION_ICONS.open}</button>`
     + reveal
     + `<button type="button" class="file-action" data-file-save-as="${safePath}" title="另存为" aria-label="另存为">${FILE_ACTION_ICONS.saveAs}</button>`
     + `<button type="button" class="file-action file-action-more" data-file-more title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false">⋯</button>`
@@ -807,7 +809,11 @@ export function showFileActionMenu(trigger) {
   for (const button of bar.querySelectorAll('button')) {
     const attr = NAME_ATTRS.find((name) => button.hasAttribute(name));
     if (!attr) continue;
-    items.push(`<button type="button" role="menuitem" ${attr}="${button.getAttribute(attr)}" data-file-name="${escapeHtml(bar.getAttribute('data-file-name') || '')}">${LABELS[attr]}</button>`);
+    items.push(`<button type="button" role="menuitem" ${attr}="${escapeHtml(button.getAttribute(attr))}" data-file-name="${escapeHtml(bar.getAttribute('data-file-name') || '')}">${LABELS[attr]}</button>`);
+  }
+  const path = bar.getAttribute('data-file-path') || '';
+  if (path && !/^https?:\/\//i.test(path)) {
+    items.push(`<button type="button" role="menuitem" data-file-copy-path="${escapeHtml(path)}">复制文件路径</button>`);
   }
   if (!items.length) return;
   const menu = ensureFileActionMenu();
@@ -900,6 +906,18 @@ export function folderIndexMarkup(indexes = []) {
   return `<div class="folder-indexes">${blocks}</div>`;
 }
 
+function mediaLocationTitle(file) {
+  const source = String(file.source || file.path || '');
+  if (file.original_missing) return file.cache_missing ? '原文件和缓存均不可用' : `原文件不可用，当前使用缓存：${source}`;
+  if (file.original_path) return file.original_path;
+  if (/^https?:\/\//i.test(source)) return file.name || '远程文件';
+  const dataDir = state.bootstrap?.data_migration?.data_dir;
+  if (dataDir && mediaProductKey(source).startsWith(mediaProductKey(`${dataDir}/generated/`))) {
+    return `缓存位置：${source}`;
+  }
+  return source || file.name || '';
+}
+
 export function mediaMarkup(attachments = []) {
   if (!attachments.length) return '';
   const items = attachments.map((attachment) => {
@@ -909,16 +927,17 @@ export function mediaMarkup(attachments = []) {
     const url = fileUrl(source);
     const safeUrl = escapeHtml(url);
     const name = escapeHtml(attachment.name || '生成文件');
+    const title = escapeHtml(mediaLocationTitle(attachment));
     // 每种媒体都带文件名标签（figcaption）：气泡里的图/视频/音频不再是无名之物，
     // 也便于与"修改文件"或工具块里的路径对应。
     if (kind === 'image') {
       const thumbUrl = attachmentThumbUrl(attachment);
       const reusePath = attachment.source || attachment.path || '';
       const reuseThumb = attachment.thumb_path || '';
-      return `<figure class="media-item"><img class="media-image thumbnail" src="${escapeHtml(thumbUrl)}" alt="${name}" loading="lazy" draggable="true" data-large-url="${safeUrl}"><button class="thumb-reuse" type="button" title="发送到输入框（复用此图）" aria-label="发送到输入框" data-reuse-source="${escapeHtml(reusePath)}" data-reuse-name="${name}" data-reuse-thumb="${escapeHtml(reuseThumb)}">↩</button><figcaption title="${name}">${name}</figcaption></figure>`;
+      return `<figure class="media-item"><img class="media-image thumbnail" src="${escapeHtml(thumbUrl)}" alt="${name}" loading="lazy" draggable="true" data-large-url="${safeUrl}"><button class="thumb-reuse" type="button" title="发送到输入框（复用此图）" aria-label="发送到输入框" data-reuse-source="${escapeHtml(reusePath)}" data-reuse-name="${name}" data-reuse-thumb="${escapeHtml(reuseThumb)}">↩</button><figcaption title="${title}">${name}</figcaption></figure>`;
     }
-    if (kind === 'video') return `<figure class="media-item"><video src="${safeUrl}" controls playsinline preload="metadata"></video><figcaption title="${name}">${name}</figcaption></figure>`;
-    if (kind === 'audio') return `<figure class="media-item"><audio src="${safeUrl}" controls preload="metadata"></audio><figcaption title="${name}">${name}</figcaption></figure>`;
+    if (kind === 'video') return `<figure class="media-item"><video src="${safeUrl}" controls playsinline preload="metadata"></video><figcaption title="${title}">${name}</figcaption></figure>`;
+    if (kind === 'audio') return `<figure class="media-item"><audio src="${safeUrl}" controls preload="metadata"></audio><figcaption title="${title}">${name}</figcaption></figure>`;
     return fileChipWithActionsMarkup({ url: safeUrl, path: source, name: attachment.name || '生成文件' });
   }).join('');
   return `<div class="media-grid">${items}</div>`;
@@ -951,10 +970,13 @@ export function mediaProducts(metadata = {}) {
     const name = String(record.name || '') || source.split(/[\\/]/).filter(Boolean).pop() || source;
     const kind = mediaKind(source, name);
     if (kind === 'other') return;
-    const key = mediaProductKey(source);
-    if (!key || seen.has(key)) return;
+    const key = mediaProductKey(record.original_path || source);
+    if (seen.has(key)) return;
     seen.add(key);
-    items.push({ kind, name, source, thumb_path: String(record.thumb_path || ''), cache_missing: record.cache_missing });
+    items.push({
+      kind, name, source, thumb_path: String(record.thumb_path || ''), cache_missing: record.cache_missing,
+      original_path: record.original_path, original_missing: record.original_missing,
+    });
   };
   (Array.isArray(metadata.attachments) ? metadata.attachments : []).forEach(add);
   (Array.isArray(metadata.tool_runs) ? metadata.tool_runs : []).forEach((run) => {
@@ -968,10 +990,15 @@ export function mediaProductsMarkup(metadata = {}) {
   const items = mediaProducts(metadata);
   if (!items.length) return '';
   // 每项是**清单行**而不是媒体卡：不产出 img / video / audio 标签（预览仍归原有的媒体卡）。
-  const rows = items.map((item) => `<div class="media-product" data-media-kind="${escapeHtml(item.kind)}">
-      <span class="media-product-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
-      ${item.cache_missing ? missingCacheHint : fileActionBarMarkup(item.source, item.name)}
-    </div>`).join('');
+  const rows = items.map((item) => {
+    const original = item.original_missing ? '' : item.original_path;
+    const target = item.cache_missing ? (isPywebview() && original) : item.source;
+    return `<div class="media-product" data-media-kind="${escapeHtml(item.kind)}">
+      <span class="media-product-name" title="${escapeHtml(mediaLocationTitle(item))}">${escapeHtml(item.name)}</span>
+      ${item.original_missing && !item.cache_missing ? '<span class="hint">原件不可用，使用缓存</span>' : ''}
+      ${target ? fileActionBarMarkup(target, item.name, original) : missingCacheHint}
+    </div>`;
+  }).join('');
   return `<div class="media-products"><div class="media-products-label">本轮媒体产物</div><div class="media-products-list">${rows}</div></div>`;
 }
 
@@ -1865,6 +1892,9 @@ export function fileChangesSummaryMarkup(files = []) {
     if (mediaKind(raw, f.name) !== 'other') return '';
     const rawName = String(f.name || raw.replace(/\\/g, '/').split('/').pop() || raw);
     const name = escapeHtml(rawName);
+    if (f.path_unresolved) {
+      return `<span class="file-with-actions" title="${escapeHtml(raw)}"><span class="file-change-name">${name}</span><span class="hint">原位置不明，请重新定位</span></span>`;
+    }
     const isEdit = f.op === 'edit';
     return '<span class="file-with-actions">'
       + `<button type="button" class="file-change-chip" data-file-op="${isEdit ? 'edit' : 'write'}" data-open-file="${escapeHtml(raw)}" title="${isEdit ? '编辑' : '新建'}：${escapeHtml(raw)}"><span class="file-change-op">${isEdit ? '改' : '新'}</span><span class="file-change-name">${name}</span></button>`

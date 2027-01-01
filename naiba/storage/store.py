@@ -17,13 +17,15 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from naiba.core.contracts import (
-    CHAT_CONTEXT_CHECKPOINT_KEY, HISTORY_HAS_MORE,
+    CHAT_CONTEXT_CHECKPOINT_KEY, FILE_PATH_UNRESOLVED, HISTORY_HAS_MORE,
     JOB_RESUMED_FROM_KEY, JOB_RESUMED_INTO_KEY, JOB_WAIT_ACTIVE_STATUSES,
     JOB_WAIT_DEADLINE_SECONDS, JOB_WAIT_MAX_ACTIVE_GLOBAL, JOB_WAIT_MAX_TARGETS,
     JOB_WAIT_STATUSES, LOCAL_COMPACTION_GENERATOR, TERMINAL_RUN_EVENT_TYPES,
 )
 from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
+from naiba.core.file_changes import file_change_path
+from naiba.core.media_types import is_media_path
 from naiba.core.messages import MetadataKeys, is_local_compaction_candidate, is_local_compaction_ignored
 from naiba.core.paths import normalized_path_key
 from naiba.storage.crew_activity import migrate_activity as migrate_crew_activity
@@ -2550,7 +2552,42 @@ class ChatStorage:
                     self._message_dict(db, message, trace_cache, include_trace)
                     for message in messages
                 ]
+                if not include_trace:
+                    self._project_file_paths(db, conversation_id, result["messages"])
             return result
+
+    @staticmethod
+    def _project_file_paths(
+        db: sqlite3.Connection, conversation_id: str, messages: list[dict[str, Any]],
+    ) -> None:
+        """只改展示副本；旧相对路径仅信任同会话、同 Run 的冻结工作区。"""
+        pending: list[tuple[str, dict[str, Any], str]] = []
+        for message in messages:
+            meta = message["metadata"]
+            files = meta.get(MetadataKeys.FILES)
+            if message["role"] != "assistant" or not isinstance(files, list):
+                continue
+            run_id = str(meta.get(MetadataKeys.RUN_ID) or "")
+            for item in files:
+                if not isinstance(item, dict):
+                    continue
+                raw = str(item.get("path") or "").strip()
+                if raw and not Path(raw).is_absolute() and not is_media_path(raw):
+                    pending.append((run_id, item, raw))
+
+        # 仅查本页涉及的 Run，JSON 参数不受 SQLite IN 占位符数量限制。
+        run_ids = {run_id for run_id, _, _ in pending if run_id}
+        workspaces = dict(db.execute(
+            "SELECT id, CASE WHEN json_valid(snapshot) THEN json_extract(snapshot, '$.workspace_dir') END "
+            "FROM background_tasks WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))",
+            (conversation_id, json.dumps(list(run_ids))),
+        )) if run_ids else {}
+        for run_id, item, raw in pending:
+            path = file_change_path(raw, workspaces.get(run_id), historical=True)
+            if path:
+                item["path"] = path
+            else:
+                item[FILE_PATH_UNRESOLVED] = True
 
     @_retry_transient_write
     def set_conversation_skill_policy(

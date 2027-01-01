@@ -7,7 +7,7 @@
 1. 目录与文件信息**只来自** `/api/update` 的 ``artifacts``，前端不得自己拼路径；
 2. 四个状态各有用户视角文案，清理失败必须显示残留而不是「已清理」，且接口缺字段时
    保留上一次的有效信息（不能把已知信息清空成「没有保留」）；
-3. 路径用 ``textContent`` 写入、可换行、可选中；不提供打开目录的能力。
+3. 路径用 ``textContent`` 写入、可换行、可选中；本机设置页只打开后端提供的独立目录。
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ class UpdateArtifactsUiTests(unittest.TestCase):
         self.assertIn('id="copyUpdateArtifactsDir"', self.index)
         self.assertIn('aria-label="复制更新文件夹路径"', self.index, "图标按钮必须有可访问名称")
         self.assertIn("更新文件夹", self.index)
-        # 不承诺「打开目录」：面板里不出现资源管理器入口。
+        self.assertIn('data-setting-folder="updates"', self.index)
+        self.assertIn('aria-label="打开更新文件夹"', self.index)
         self.assertNotIn("explorer.exe", self.index)
 
     def test_render_status_feeds_artifacts_from_backend_only(self) -> None:
@@ -51,6 +52,8 @@ class UpdateArtifactsUiTests(unittest.TestCase):
         self.assertIn("renderUpdateArtifacts(status.artifacts);", render)
         artifacts = _function(self.source, "function renderUpdateArtifacts(artifacts) {")
         self.assertIn("artifacts.directory", artifacts, "目录必须用后端字段")
+        self.assertIn("bindSettingFolder($('#openUpdateArtifactsDir'), directory)", artifacts)
+        self.assertIn("$('#copyUpdateArtifactsDir').hidden", artifacts)
         self.assertNotIn("data_dir", artifacts)
         self.assertNotIn("naiba-chat-", artifacts, "前端不得自己拼安装包文件名")
         self.assertIn("if (!artifacts || typeof artifacts !== 'object') return;", artifacts,
@@ -72,6 +75,50 @@ class UpdateArtifactsUiTests(unittest.TestCase):
         self.assertIn("copyUpdateArtifactsDir", self.bind)
         self.assertIn("await copyText(path);", self.bind)
         self.assertIn("复制失败，请手动选择路径", self.bind, "剪贴板被拒时要给出普通文本路径")
+
+    def test_setting_folders_use_individual_backend_paths(self) -> None:
+        migration = _function(self.bind, "export function renderDataMigration(")
+        for pair in ("'data', m.data_dir", "'configured_data', configured", "'backups', m.backup_location"):
+            self.assertIn(f"settingFolderLine({pair}", migration)
+        self.assertIn("skillsDirs.map((path) => settingFolderLine('skills', path", migration)
+        self.assertNotIn("skillsDirs.join", migration)
+        backup = _function(self.bind, "export async function backupData()")
+        self.assertLess(backup.index('if (r.error'), backup.index("settingFolderLine('backup', r.backup_dir"))
+        recycled = _function(self.bind, "export function renderRecycledSkills(")
+        self.assertIn("appendSettingFolder(side, 'recycled', skill.path", recycled)
+        runtime = _function(self.bind, "function refreshRuntimeStats()")
+        self.assertIn("bindSettingFolder($('#openStorageDataDir'), state.bootstrap?.data_migration?.data_dir)", runtime)
+
+    def test_picked_target_requires_unchanged_picker_result(self) -> None:
+        self.assertIn('data-setting-folder="picked_data"', self.index)
+        self.assertIn("$('#dataDir').addEventListener('input', syncPickedDataDir)", self.bind)
+        pick = _function(self.bind, "export async function pickDataDir()")
+        self.assertLess(pick.index('result.cancelled'), pick.index('pickedDataDir = result.path'))
+        sync = _function(self.bind, "function syncPickedDataDir()")
+        self.assertIn("if ($('#dataDir').value !== pickedDataDir) pickedDataDir = ''", sync)
+        self.assertIn("duplicate ? '' : pickedDataDir", sync)
+        action = _function(self.bind, "async function openSettingFolder(")
+        self.assertIn("pickedDataDir !== path || $('#dataDir').value !== path", action)
+
+    def test_setting_folder_actions_are_local_and_do_not_save(self) -> None:
+        register = _function(self.source, "export function bindSettingFolder(")
+        self.assertIn('location.hostname', register)
+        self.assertIn(r'^[a-z]:[\\/]', register, '不接受相对路径和 UNC')
+        self.assertIn('button.hidden = !local || !absolute', register)
+        self.assertIn('settingFolderTargets.delete(button)', register)
+        self.assertIn("event.target.closest('button[data-setting-folder]')", self.bind)
+        button = _function(self.bind, "function appendSettingFolder(")
+        self.assertIn("button.type = 'button'", button)
+        self.assertIn("button.setAttribute('aria-label', label)", button)
+        action = _function(self.bind, "async function openSettingFolder(")
+        self.assertIn('settingFolderTarget(button)', action)
+        self.assertIn('isPywebview()', action)
+        self.assertIn("callDesktopFileAction({ method: 'naibaOpenFolder', args: [path]", action)
+        self.assertIn("api('/api/settings/open-folder', { method: 'POST', body: { scope, path }", action)
+        for unsafe in ('textContent', 'dataset.path', 'applyAndMigrateDataDir', 'saveRuntimeSettings'):
+            self.assertNotIn(unsafe, action)
+        self.assertIn('.settings-dialog [data-setting-folder] { display: none; }', self.css)
+        self.assertIn('#recycledSkillList .skill-admin-path { white-space: normal; overflow-wrap: anywhere', self.css)
 
     def test_long_path_wraps_and_is_selectable(self) -> None:
         self.assertIn(".settings-dialog .update-status > div.update-artifacts { display: block;", self.css,

@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from naiba import net as net_io
+from naiba.core.contracts import MEDIA_ORIGINAL_PATH
 from naiba.core.media_types import (
     MEDIA_BUCKET_LIMITS,
     media_kind_of,
@@ -41,6 +42,7 @@ from naiba.storage.media import (
     _ensure_webp_thumb,
     existing_content_path,
     is_managed_cache_path,
+    local_media_original,
 )
 
 logger = logging.getLogger("naiba.storage.media_collect")
@@ -186,6 +188,7 @@ class MediaCollector:
             or "生成结果"
         )
         thumb_path = str(candidate.get("thumb_path") or "")
+        original = None
         if crew_artifacts and is_local_file:
             path = local_path.resolve()
             if path.is_relative_to(crew_artifacts.directory):
@@ -240,6 +243,9 @@ class MediaCollector:
                         source, local_path, is_local_comfy, generated_dir, name,
                         head=head, existing=cached_before,
                     )
+                    # 缓存按内容复用，原件位置属于本次调用，不能由缓存名反推。
+                    if is_local_file and not crew_artifacts:
+                        original = local_media_original(local_path)
                     source = str(destination)
                     # 写盘成功才通知宿主（generated 目录自己的后台清理触发点）；
                     # 命中既有缓存时没有新写盘，不必触发（清理由上一次落盘的那轮负责）。
@@ -264,7 +270,10 @@ class MediaCollector:
             except OSError as exc:
                 logger.warning("媒体候选落地校验失败，丢弃：source=%s error=%s", source, exc)
                 return None
-        return {"kind": kind, "name": name, "source": source, "thumb_path": thumb_path}
+        record = {"kind": kind, "name": name, "source": source, "thumb_path": thumb_path}
+        if original is not None:
+            record[MEDIA_ORIGINAL_PATH] = str(original)
+        return record
 
     def _notify_cached(self) -> None:
         """通知宿主"刚往 generated 落了一份产物"；回调异常不得影响采集链路。"""

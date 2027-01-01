@@ -147,6 +147,23 @@ check('助手图片带 figcaption', assistantImage.includes('<figcaption title="
 check('助手视频带 figcaption', assistantVideo.includes('<figcaption title="v.mp4">v.mp4</figcaption>'), assistantVideo);
 check('助手音频带 figcaption', assistantAudio.includes('<figcaption title="a.mp3">a.mp3</figcaption>'), assistantAudio);
 
+// 清理之后保留文件名和状态，不再发起媒体请求或展示失效的复用、打开、另存为操作。
+const removedFile = { path: '/uploads/doc.pdf', name: '<文档>.pdf', cache_missing: true };
+const removedImage = { source: '/generated/a.png', name: 'a.png', cache_missing: true };
+const removedRun = { tool: 'show_media', success: true, media: [removedImage] };
+for (const [label, markup, name] of [
+  ['用户文件', media.uploadedFileMarkup([removedFile]), '&lt;文档&gt;.pdf'],
+  ['用户图片', media.uploadedFileMarkup([removedImage]), 'a.png'],
+  ['助手视频', media.mediaMarkup([{ source: '/generated/v.mp4', cache_missing: true }]), 'v.mp4'],
+  ['工具媒体', media.toolMediaMarkup(removedRun), 'a.png'],
+  ['时间线', media.activityMarkup([{ type: 'tool', run: removedRun }]), 'a.png'],
+  ['产物清单', media.mediaProductsMarkup({ tool_runs: [removedRun] }), 'a.png'],
+]) {
+  check(`${label}已清理时保留文件名且无失效操作`,
+    markup.includes('文件已清理或不可用') && markup.includes(name)
+      && !/(?:<img|<video|<audio|<文档>|\/api\/file|data-large-url|data-reuse-source|data-file-actions|href=)/.test(markup), markup);
+}
+
 // 10. 活动时间线只渲染最后一段正文（工具调用前的过程播报不得堆满一条回复，§九.97）
 // 这是**真执行**渲染函数：源码级断言只能证明"代码里有过滤"，证明不了"渲染结果对"。
 const noisy = [

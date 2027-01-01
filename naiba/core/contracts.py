@@ -37,6 +37,16 @@ HISTORY_HAS_MORE = "has_more"
 HISTORY_BEFORE = "before"
 HISTORY_MAX_PAGE_SIZE = 200
 
+# POST /api/imaging/clean：显式模式仅限单个目录。缺省沿用按阈值保留历史的旧行为。
+CACHE_CLEAN_MODE = "mode"
+CACHE_CLEAN_UNUSED = "unused"
+CACHE_CLEAN_INCLUDE_HISTORY = "include_history"
+CACHE_CLEAN_FAILED = "failed"
+# 只用于会话详情的附件/产物展示，不改写消息、模型历史或撤销快照。
+CACHE_FILE_MISSING = "cache_missing"
+# 编辑/重发提交本次实际使用的附件路径，截断前与 /api/uploads/check 同口径校验。
+MESSAGE_EDIT_PATHS = "paths"
+
 # Crew sessions retain full messages independently of finite SuperAgent threads.
 CREW_RULE_DEFAULTS = {"show_handoffs": True, "ask_before_execute": True, "wait_after_review": False, "cross_group": False}
 # collaboration_presets stores only id/name, ordered CREW_MEMBER_FIELDS and rules.

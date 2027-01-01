@@ -53,12 +53,15 @@ from naiba.mcp import MCPRegistry
 from naiba.paths import PathContext, default_path_context
 from naiba.core.contracts import (
     BOOTSTRAP_DEFERRED,
+    CACHE_CLEAN_FAILED, CACHE_CLEAN_INCLUDE_HISTORY, CACHE_CLEAN_MODE, CACHE_CLEAN_UNUSED,
     CONVERSATION_BATCH_ACTIONS,
     CONVERSATION_BATCH_MAX_IDS,
+    MESSAGE_EDIT_PATHS,
     NEW_CONVERSATION_DEFAULT_FIELDS,
 )
 from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
+from naiba.core.shell_open import open_folder
 from naiba.plans import PlanManager
 from naiba.run.manager import ConversationRunManager
 from naiba.search import WebSearchRuntime
@@ -2639,6 +2642,14 @@ class NaibaChatApp:
         message_id = str(body.get("message_id") or "")
         if not conversation_id or not message_id:
             return self._reply({"error": "conversation_id 和 message_id 不能为空"}, HTTPStatus.BAD_REQUEST)
+        # 重发会先截断再提交。仅校验编辑后仍需的附件，允许用户移除或替换失效文件。
+        if MESSAGE_EDIT_PATHS in body:
+            check, status = self.api_check_uploads(body)
+            if status != HTTPStatus.OK:
+                return check, status
+            if check["missing"]:
+                return self._reply({"error": "附件已清理或不可用，原对话已保留。请移除附件或重新上传。"},
+                                   HTTPStatus.CONFLICT)
         try:
             removed, metadata = self.storage.truncate_from_user_message(conversation_id, message_id)
         except ActiveRunError as exc:
@@ -3453,14 +3464,14 @@ class NaibaChatApp:
         except Exception as exc:  # noqa: BLE001 - 采集链路的副作用绝不打断工具执行
             logger.warning("generated 缓存清理触发失败：%s", exc)
 
-    def _referenced_cache_keys(self, scopes: Iterable[str]) -> set[str]:
-        """批量判定：一次扫表拿到被引用的缓存路径键集合（外加当前聊天背景图）。"""
+    def _referenced_cache_keys(self, scopes: Iterable[str], *, include_history: bool = False) -> set[str]:
+        """批量保护范围与删除前的 _upload_path_in_use 一致。"""
         try:
             self.storage.prune_orphan_message_traces()
         except Exception:  # noqa: BLE001 - 回收失败不得阻断普通缓存统计
             logger.exception("回收孤儿 message trace 失败，按保守策略继续扫描")
         roots = [cache_scope_dir(self._paths.data_dir, item) for item in scopes]
-        keys = self.storage.referenced_cache_paths(roots)
+        keys = self.storage.referenced_cache_paths(roots, active_only=include_history)
         crews = getattr(self, 'crews', None)
         if crews is not None:
             keys.update(crews.store.referenced_upload_paths())
@@ -3597,22 +3608,10 @@ class NaibaChatApp:
         report.update(cleaned)
         return report
 
-    def _upload_path_in_use(self, target: Path) -> bool:
-        """上传文件是否"在用"：消息/快照引用（storage 判定）之外，聊天背景图也算。
-
-        背景图路径只写在 config.json 里（不是消息附件），不补这条判定的话，缓存清理
-        会把它当无人引用的旧图删掉——用户什么都没做，背景图就"自己没了"
-        （前端兜底只会清空设置并提示）。
-
-        **自动清理与设置页「清理旧缓存文件」共用本判定**（2026-09-24 修：手动路径此前
-        刻意不带引用保护，UI 也照实写了"不区分引用"，结果就是点一下按钮把背景图删了）。
-        本函数是"缓存树里哪些文件不许删"的**唯一口径**，两处入口都从它取。
-
-        应用图标不在此列也不需在此列：`custom-icon.*` 落在 ``app_dir``（不是 data_dir），
-        而缓存清理只遍历 ``data_dir/uploads`` 与 ``data_dir/generated``，物理上碰不到它。
-        """
+    def _upload_path_in_use(self, target: Path, *, include_history: bool = False) -> bool:
+        """删除前复核。仅在明确清理历史时跳过非活动会话，背景图、协作和工作台始终受保护。"""
         try:
-            if self.storage.upload_path_referenced(target):
+            if self.storage.upload_path_referenced(target, active_only=include_history):
                 return True
             crews = getattr(self, 'crews', None)
             if crews is not None and crews.store.upload_in_use(target):
@@ -3649,32 +3648,33 @@ class NaibaChatApp:
         if not image:
             return False
         try:
-            return Path(image).expanduser().resolve() == target
+            return Path(image).expanduser().resolve() == target.resolve()
         except (OSError, ValueError):
-            return False
+            return True
 
-    def api_clean_image_cache(self, scope: str = "") -> tuple[dict[str, Any], int]:
-        """手动清理缓存文件（设置页按钮）：**同步**执行，按 scope 分开清理。
+    def api_open_cache_folder(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """只打开当前实例的固定缓存目录，不接受客户端路径或目录联接。"""
+        scope = body.get("scope")
+        if set(body) != {"scope"} or scope not in CACHE_SCOPES:
+            return {"error": "请选择上传缓存或产物缓存"}, HTTPStatus.BAD_REQUEST
+        try:
+            target = self._paths.data_dir.resolve() / scope
+            target.mkdir(exist_ok=True)
+            if target.resolve(strict=True) != target:
+                return {"error": "缓存目录指向其他位置，无法打开"}, HTTPStatus.FORBIDDEN
+            open_folder(target)
+        except OSError as exc:
+            return {"error": f"无法打开缓存文件夹：{exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"ok": True}, HTTPStatus.OK
 
-        - `scope` 为空（旧调用口径）= 依次清理 uploads 与 generated，各自用自己的阈值，
-          返回分目录明细（`scopes`）与合计；
-        - `scope` 为 `uploads` / `generated` 时只清理该目录。
-
-        阈值口径：自动清理阈值为 0（=关闭自动清理）时，手动清理回落到该目录的默认值
-        （uploads 256MB / generated 512MB）——"关掉自动"不该等于"手动也清不了"。
-
-        **必须带引用保护**：与自动清理传同一个 ``_upload_path_in_use``——被消息、快照或
-        「聊天背景图」引用的文件一律保留。2026-09-24 修：此前手动路径传 ``None``
-        （"不区分引用"，UI 文案也这么写），于是用户点一下「清理旧缓存文件」就把自己设的
-        **背景图**删了，卡片随即变成「背景图文件暂不可用」——用户视角是"清缓存把背景清没了"。
-        引用文件过多时允许超限（宁可缓存大，不删用户在用的图）；确实没得清时前端会说明原因。
-
-        占锁（后台清理正在扫表）时返回 ``{"busy": True, ...}``，前端据此**不显示**
-        误导性的完成提示。
-        """
+    def api_clean_image_cache(self, scope: str = "", *, mode: str = "") -> tuple[dict[str, Any], int]:
+        """显式清理指定目录，不受自动阈值限制。旧请求无 mode，仍按阈值清理未引用文件。"""
         scope = str(scope or "").strip()
         if scope and scope not in CACHE_SCOPES:
             return {"error": f"未知的缓存范围：{scope}"}, HTTPStatus.BAD_REQUEST
+        if mode not in ("", CACHE_CLEAN_UNUSED, CACHE_CLEAN_INCLUDE_HISTORY) or (mode and not scope):
+            return {"error": "请指定有效的清理方式和缓存目录"}, HTTPStatus.BAD_REQUEST
+        include_history = mode == CACHE_CLEAN_INCLUDE_HISTORY
         if not _CACHE_CLEAN_LOCK.acquire(blocking=False):
             return {"busy": True, "message": "正在清理，请稍后再试"}, HTTPStatus.OK
         try:
@@ -3682,18 +3682,26 @@ class NaibaChatApp:
             results: dict[str, dict[str, Any]] = {}
             for item in targets:
                 default_mb = 256 if item == SCOPE_UPLOADS else 512
-                limit = self.cache_clean_limit_bytes(item) or default_mb * 1024 * 1024
+                limit = 0 if mode else (self.cache_clean_limit_bytes(item) or default_mb * 1024 * 1024)
                 try:
+                    protected = self._referenced_cache_keys([item], include_history=include_history)
+                    # 已发到历史的文件可立即清理，刚上传待发或尚未写回的产物仍受保护。
+                    history = self.storage.referenced_cache_paths(
+                        [cache_scope_dir(self._paths.data_dir, item)]
+                    ) if include_history else None
                     cleaned = _clean_uploads_cache(
                         limit=limit,
                         data_dir=self._paths.data_dir,
-                        referenced_checker=self._upload_path_in_use,
+                        referenced_checker=lambda path: self._upload_path_in_use(path, include_history=include_history),
                         scope=item,
-                        referenced_keys=self._referenced_cache_keys([item]),
+                        referenced_keys=protected,
+                        grace_exempt_keys=history,
                     )
-                except OSError as exc:
+                except (OSError, ValueError, sqlite3.Error) as exc:
                     return {"error": str(exc)}, HTTPStatus.BAD_REQUEST
                 cleaned = {**cleaned, "trigger": "manual", "ts": int(time.time())}
+                if mode:
+                    cleaned[CACHE_CLEAN_MODE] = mode
                 results[item] = cleaned
                 with self._cache_clean_state_lock:
                     self._cache_clean_reports[item] = cleaned
@@ -3704,7 +3712,7 @@ class NaibaChatApp:
                 "unreachable": bool(results) and all(item["unreachable"] for item in results.values()),
             }
             for key in (
-                "removed", "freed", "size",
+                "removed", "freed", "size", CACHE_CLEAN_FAILED,
                 "skipped_recent", "skipped_protected", "skipped_referenced", "referenced_bytes",
             ):
                 merged[key] = sum(int(item.get(key) or 0) for item in results.values())

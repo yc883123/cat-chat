@@ -2654,6 +2654,22 @@ function bindSettingsEvents() {
   document.querySelectorAll('input[name="proxyMode"]').forEach((radio) => {
     radio.addEventListener('change', renderProxyRows);
   });
+  const refreshCacheOnReturn = () => {
+    if ($('#settingsDialog').open && !runtimePanel.hidden) void refreshImageCacheSize();
+  };
+  $$('[data-open-cache-folder]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('/api/imaging/open-folder', { method: 'POST', body: { scope: button.dataset.openCacheFolder } });
+        window.addEventListener('focus', refreshCacheOnReturn, { once: true });
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
   // 缓存清理按 scope 分成两个按钮：各自只清自己的目录，互不牵连。
   $('#cleanUploadsCache')?.addEventListener('click', () => cleanImageCache('uploads'));
   $('#cleanGeneratedCache')?.addEventListener('click', () => cleanImageCache('generated'));

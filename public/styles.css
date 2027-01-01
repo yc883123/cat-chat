@@ -3229,10 +3229,25 @@ html[data-theme="dark"] .settings-dialog .skill-admin-detail.is-sheet-open {
 .storage-stat-sep { color: var(--line-strong); }
 .storage-stat-fill { flex: 1; }
 .image-cache-row .control-button, .storage-stat-row .control-button { min-height: 28px; padding: 0 10px; font-size: 12px; }
-.image-cache-row .control-button { margin-left: auto; }
+.image-cache-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 /* 每个 scope 的「被引用而无法释放」提示：紧跟在字节数后面，空着时整段不占位。 */
 .cache-ref-hint { color: var(--muted); }
 .cache-ref-hint:empty { display: none; }
+.image-cache-row .cache-ref-hint:not(:empty) { order: 1; flex-basis: 100%; line-height: 1.5; }
+.cache-clean-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.cache-clean-dialog form { padding: 24px; }
+.cache-clean-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.cache-clean-heading h2 { margin: 0; font-size: 18px; }
+.cache-clean-heading span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cache-clean-dialog p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.cache-clean-dialog .checkbox-field { margin-top: 16px; gap: 8px; font-weight: 600; line-height: 20px; }
+.cache-clean-dialog .checkbox-field:has(:checked) + p { color: var(--text); }
+.cache-clean-dialog .form-actions { margin-top: 24px; }
+.cache-clean-dialog button { border-radius: var(--r-md); min-height: 38px; }
+.cache-clean-dialog .danger-button { color: color-mix(in srgb, var(--danger) 55%, var(--text)); }
+@media (max-width: 480px) {
+  .cache-clean-dialog form { padding: 16px; }
+}
 #imageCompressRow[hidden] { display: none; }
 /* 代理卡：它同时是 .settings-card（内边距/边框由卡片统一给），这里只管内容布局。
    历史上这条规则用 padding/border-top 覆盖了卡片样式，导致内容贴边 + 卡片上多一条虚线。 */

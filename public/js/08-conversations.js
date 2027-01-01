@@ -1598,7 +1598,20 @@ export function conversationSnapshot(conversation) {
     id, metadata.job_wait, metadata.attachments,
     Array.isArray(metadata.tool_runs) && metadata.tool_runs.map(run => run?.media),
   ]);
-  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey, JSON.stringify(conversation?.member_queue || []), JSON.stringify(waits)].join('|');
+  // 资源管理器删除或恢复文件不会更新会话时间。让同步也能刷新相应的预览和操作。
+  const missing = new Set();
+  const collect = files => {
+    if (Array.isArray(files)) for (const file of files) {
+      if (file?.cache_missing) missing.add(file.source || file.path);
+    }
+  };
+  for (const { metadata } of messages) {
+    collect(metadata?.attachments);
+    if (Array.isArray(metadata?.tool_runs)) metadata.tool_runs.forEach(run => collect(run?.media));
+    if (Array.isArray(metadata?.activity)) metadata.activity.forEach(item => collect(item?.run?.media));
+  }
+  return [conversation?.updated_at || '', messages.length, last?.id || '', last?.role || '', todoKey,
+    JSON.stringify(conversation?.member_queue || []), JSON.stringify(waits), JSON.stringify([...missing])].join('|');
 }
 
 const CONVERSATION_SYNC_TIMEOUT_MS = 15000;

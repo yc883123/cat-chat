@@ -32,6 +32,7 @@ from naiba.config import tool_catalog_entries, tool_group_entries, tool_preset_e
 from naiba.core.choices import backfill_turn_choice_groups
 from naiba.core.contracts import (
     BOOTSTRAP_NETWORK_PATH, BOOTSTRAP_SKILLS_PATH, STARTUP_HEADER,
+    CACHE_CLEAN_MODE,
     HISTORY_BEFORE, HISTORY_HAS_MORE, HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE,
     COMFYUI_HISTORY_CURSOR_KEY,
     COMFYUI_HISTORY_IDS_KEY,
@@ -55,7 +56,7 @@ from naiba.core.paths import path_within
 from naiba.paths import PathContext, default_path_context, static_asset_version
 from naiba.storage.app_icon import APP_ICON_MAX_BYTES
 from naiba.storage.avatars import AVATAR_MAX_BYTES
-from naiba.storage.media import UPLOAD_MAX_BYTES
+from naiba.storage.media import UPLOAD_MAX_BYTES, mark_missing_cache_files
 from naiba.storage.store import PRIMARY_RUN_KINDS as _PRIMARY_RUN_KINDS
 
 logger = logging.getLogger("naiba.http")
@@ -628,6 +629,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 # 读取侧已跳过 hydrate（include_trace=False），这里再剥一遍只是兜底
                 # （存量行 metadata 里仍内联 trace 的极端形态）。
                 strip_message_traces(conversation["messages"])
+                mark_missing_cache_files(self.app.paths.data_dir, conversation["messages"])
                 if not conversation.get("todos"):
                     # 兼容 v36 之前的旧会话：数据库快照为空时，从历史 tool_runs 里回填最近一次 todo_write。
                     for msg in reversed(conversation["messages"]):
@@ -1615,9 +1617,15 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._json(self.app.api_upsert_model_profile(body))
             except Exception as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        elif path == "/api/imaging/open-folder":
+            if not self._is_local_request():
+                self._json({"error": "请在运行 Cat Chat 的电脑上打开缓存文件夹"}, HTTPStatus.FORBIDDEN)
+            else:
+                self._json(*self.app.api_open_cache_folder(body))
         elif path == "/api/imaging/clean":
-            # 按 scope 清理（"uploads" / "generated"）；不带 scope 时两者都清（兼容旧调用）。
-            self._json(*self.app.api_clean_image_cache(str(body.get("scope") or "")))
+            self._json(*self.app.api_clean_image_cache(
+                str(body.get("scope") or ""), mode=body.get(CACHE_CLEAN_MODE, ""),
+            ))
         elif path == "/api/settings":
             try:
                 self._json(*self.app.api_update_runtime_settings(body))

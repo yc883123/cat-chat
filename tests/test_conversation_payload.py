@@ -24,12 +24,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from naiba.core.messages import strip_message_traces  # noqa: E402
 from naiba.http import AppHTTPServer, RequestHandler  # noqa: E402
+from naiba.storage.media import mark_missing_cache_files  # noqa: E402
 from naiba.storage.store import ChatStorage  # noqa: E402
 
 TRACE = [{"role": "user", "content": "问"}, {"role": "assistant", "content": "答"}]
@@ -78,6 +80,7 @@ class OutboundMessagePayloadTests(unittest.TestCase):
 
     def _serve(self, conversation: dict | None = None, app=None) -> str:
         app = app or _StubApp(conversation or self.conversation)
+        app.paths = SimpleNamespace(data_dir=Path(self.tmp.name))
         server = AppHTTPServer(("127.0.0.1", 0), RequestHandler, app)
         server.daemon_threads = True
         thread = threading.Thread(
@@ -125,6 +128,62 @@ class OutboundMessagePayloadTests(unittest.TestCase):
             self.assertEqual(message["metadata"]["tool_runs"], [{"tool": "read_file"}])
             self.assertEqual(message["metadata"]["usage"], {"context_tokens": 100})
             self.assertTrue(message["content"])
+
+    def test_missing_cache_flags_only_in_conversation_view(self) -> None:
+        root = Path(self.tmp.name)
+        storage = ChatStorage(root / "chat.db")
+        cid = storage.create_conversation(title="已清理的附件")["id"]
+        upload = root / "uploads" / "day" / "输入.png"
+        output = root / "generated" / "产物.mp4"
+        upload.parent.mkdir(parents=True)
+        output.parent.mkdir()
+        kept = upload.with_name("保留.pdf")
+        kept.write_bytes(b"kept")
+        storage.add_message(cid, "user", "请处理", {"attachments": [
+            {"path": str(upload)}, {"path": str(kept)},
+        ]})
+        run = {"tool": "show_media", "media": [{"source": str(output)}]}
+        storage.add_message(cid, "assistant", "已处理", {
+            "attachments": run["media"], "tool_runs": [run], "activity": [{"type": "tool", "run": run}],
+        })
+        before = storage.get_conversation(cid)["messages"]
+        app = _StubApp({})
+        app.storage = storage
+        url = f"{self._serve(app=app)}/api/conversations/{cid}"
+        status, payload = self._get(url)
+        self.assertEqual(status, 200)
+        user, assistant = (item["metadata"] for item in payload["messages"])
+        self.assertEqual(user["attachments"], [
+            {"path": str(upload), "cache_missing": True}, {"path": str(kept)},
+        ])
+        for records in (assistant["attachments"], assistant["tool_runs"][0]["media"],
+                        assistant["activity"][0]["run"]["media"]):
+            self.assertEqual(records, [{"source": str(output), "cache_missing": True}])
+        self.assertEqual(storage.get_conversation(cid)["messages"], before)
+        output.write_bytes(b"restored")
+        _, refreshed = self._get(url + "?page_size=1")
+        for key in ("attachments", "tool_runs", "activity"):
+            self.assertEqual(refreshed["messages"][0]["metadata"][key], before[1]["metadata"][key])
+
+    def test_cache_projection_checks_only_current_cache_paths_once(self) -> None:
+        root = Path(self.tmp.name)
+        generated = root / "generated"
+        generated.mkdir()
+        gone = generated / "gone.png"
+        records = [{"source": str(gone)} for _ in range(40)]
+        external = [
+            {"source": "https://example.invalid/a.png"}, {"path": r"\\host\share\file.png"},
+            {"path": str(root.parent / "old_data" / "uploads" / "gone.png")},
+            {"path": str(generated / ".." / "workspace" / "a.png")},
+            {"path": str(root / "generated_other" / "gone.png")},
+        ]
+        messages = [{"metadata": {"attachments": records + external}}]
+        with (patch.object(Path, "lstat", autospec=True, side_effect=Path.lstat) as probe,
+              patch.object(Path, "rglob", side_effect=AssertionError("会话展示不能递归搜索缓存"))):
+            mark_missing_cache_files(root, messages)
+        self.assertEqual([call.args[0] for call in probe.call_args_list], [generated, gone])
+        self.assertTrue(all(item["cache_missing"] for item in records))
+        self.assertTrue(all("cache_missing" not in item for item in external))
 
     def test_branch_response_has_no_trace(self) -> None:
         base = self._serve()

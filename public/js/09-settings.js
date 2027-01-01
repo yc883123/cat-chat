@@ -4,7 +4,7 @@
 
 import { readStoredJson, readUiStyle, $, $$, agentAvatarEmoji, agentAvatarSrc, api, applyChatBackground, CHAT_FONT_PICKS, chatBackgroundCrop, chatBackgroundCropScale, chatBackgroundCropScaleLimits, chatBackgroundImageAspect, escapeHtml, isFontInstalled, isModelSkin, localFileUrl, MODEL_SKINS, modelSkinImageUrl, notifyProvidersChanged, refreshChatBackgroundImageStatus, saveAppearance, state, toast } from "./01-core.js";
 import { applyConversationAgent, invalidateModelCatalogs, loadModelCatalog, newConversationDefault, populateComposerModels, populateModels, renderAgents, syncComposerModelPicker, updateUnloadModelButton } from "./07-models-agents.js";
-import { closeAgentPromptPresetPanel, currentAgentFixedSkillIds, renderAgentPromptPresetList } from "./08-conversations.js";
+import { closeAgentPromptPresetPanel, currentAgentFixedSkillIds, renderAgentPromptPresetList, syncCurrentConversation } from "./08-conversations.js";
 import { skillList } from "./13-skill-refs.js";
 import { playDoneSound } from "./20-sound.js";
 import { switchSettingsTab } from "./15-bind-events.js";
@@ -1749,10 +1749,7 @@ export function renderCacheSizes(payload) {
   renderCacheCleanHints(data.cache_clean);
 }
 
-/* 每个 scope 的「被引用而无法释放」提示：只在真跑过清理之后才有值
-   （后端刻意不做"打开设置页就全表扫一遍"的昂贵动作）。
-   按计划 F 的口径：**被引用部分 > 该目录阈值**时才提示，并给出可操作的出路
-   （需删除对应会话才能腾出）——否则"点了清理却没腾出多少空间"会被当成按钮坏了。 */
+/* 只使用上次清理的统计，打开设置时不扫描会话。手动清理没有容量阈值。 */
 export function renderCacheCleanHints(reports) {
   const map = reports || {};
   const imaging = (state.bootstrap && state.bootstrap.settings
@@ -1765,13 +1762,19 @@ export function renderCacheCleanHints(reports) {
     const el = $(selector);
     if (!el) return;
     const report = map[scope] || {};
+    if (report.size != null && report.size !== state.bootstrap[`${scope}_cache_bytes`]) {
+      el.textContent = '';
+      return;
+    }
     const parts = [];
     const referenced = Number(report.referenced_bytes || 0);
-    // 被引用部分超过该目录阈值：自动清理永远到不了目标，如实说清并给出出路。
-    if (referenced > 0 && referenced > Number(limitMb[scope] || 0) * 1024 * 1024) {
-      parts.push(`其中 ${formatBytes(referenced)} 被历史消息引用，自动清理无法释放；需删除对应会话才能腾出`);
+    if (report.mode === 'include_history') {
+      if (referenced) parts.push(`${formatBytes(referenced)} 仍在使用，已保留`);
+    } else if (referenced && (report.mode === 'unused' || referenced > limitMb[scope] * 1024 * 1024)) {
+      parts.push(`${formatBytes(referenced)} 仍在使用。可勾选“同时清理历史会话引用的文件”`);
     }
-    if (report.unreachable) parts.push('清理后仍超过阈值（可释放的都已清理）');
+    if (report.mode && report.skipped_recent) parts.push('最近 15 分钟内新增的未引用文件已保留');
+    if (report.failed) parts.push(`${report.failed} 个文件清理失败`);
     if (report.error) parts.push(`上次清理失败：${report.error}`);
     el.textContent = parts.length ? `（${parts.join('；')}）` : '';
   });
@@ -1784,43 +1787,56 @@ export async function refreshImageCacheSize() {
   } catch (_) { /* 打开设置页时统计失败不打扰用户 */ }
 }
 
-/* 手动清理缓存：`scope` 为 'uploads' / 'generated'（空串 = 两者都清，兼容旧调用）。
-   两个按钮各自传自己的 scope，互不牵连。 */
-export async function cleanImageCache(scope = '') {
+function askCacheCleanMode(scope) {
+  const dialog = $('#cacheCleanDialog');
+  const include = $('#cacheCleanIncludeHistory');
+  const submit = $('#cacheCleanConfirm');
+  const generated = scope === 'generated';
+  $('#cacheCleanTitle').textContent = generated ? '清理产物缓存' : '清理上传缓存';
+  const bytes = state.bootstrap[generated ? 'generated_cache_bytes' : 'uploads_cache_bytes'];
+  $('#cacheCleanSize').textContent = bytes == null ? '' : `当前占用 ${formatBytes(bytes)}`;
+  // 原生 dialog 会保留上次的 returnValue，必须重置，避免 Esc 被当成再次确认。
+  dialog.returnValue = '';
+  include.checked = false;
+  const update = () => {
+    submit.textContent = include.checked ? '确认删除文件' : '清理未引用文件';
+    submit.className = include.checked ? 'danger-button' : 'primary-button';
+  };
+  update();
+  include.addEventListener('change', update);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      include.removeEventListener('change', update);
+      resolve(dialog.returnValue === 'clean' ? (include.checked ? 'include_history' : 'unused') : '');
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
+export async function cleanImageCache(scope) {
   const btn = scope === 'generated' ? $('#cleanGeneratedCache') : $('#cleanUploadsCache');
-  if (!btn) return;
+  if (!btn || btn.disabled || $('#cacheCleanDialog').open) return;
+  const mode = await askCacheCleanMode(scope);
+  if (!mode) return;
   const prev = btn.textContent;
   btn.disabled = true;
   btn.textContent = '清理中…';
   try {
-    const result = await api('/api/imaging/clean', { method: 'POST', body: { scope } });
+    const result = await api('/api/imaging/clean', { method: 'POST', body: { scope, mode } });
     if (result.busy) {
-      // 后台清理正占着进程内锁：如实说"稍后再试"，绝不显示误导性的完成提示。
       toast(result.message || '正在清理，请稍后再试');
       return;
     }
     await refreshImageCacheSize();
-    // 如实报账：删了多少 / 释放多少 / **保留了多少仍在用的**。
-    // 后端会保护被消息、快照、聊天背景图引用的文件，所以"点了清理却没删多少"是正常结果，
-    // 必须说明原因——否则会被当成按钮坏了（用户报障：清缓存把自己设的背景图清没了）。
     const removed = Number(result.removed || 0);
-    const freed = Number(result.freed || 0);
-    const keptReferenced = Number(result.skipped_referenced || 0);
-    const keptRecent = Number(result.skipped_recent || 0);
-    if (removed === 0) {
-      const reasons = [];
-      if (keptReferenced) reasons.push(`${keptReferenced} 个仍在使用（背景图 / 历史消息引用）`);
-      if (keptRecent) reasons.push(`${keptRecent} 个是最近刚用的`);
-      toast(reasons.length
-        ? `没有可清理的缓存文件：${reasons.join('、')}，已自动保留`
-        : '没有可清理的缓存文件');
-    } else {
-      const kept = [];
-      if (keptReferenced) kept.push(`${keptReferenced} 个仍在用的文件`);
-      if (keptRecent) kept.push(`${keptRecent} 个最近用过的文件`);
-      toast(`已清理 ${formatBytes(freed)}（删除 ${removed} 个文件）`
-        + (kept.length ? `，另保留 ${kept.join('、')}` : ''));
-    }
+    if (mode === 'include_history' && removed) void syncCurrentConversation();
+    const parts = [removed ? `已释放 ${formatBytes(result.freed)}，删除 ${removed} 个文件`
+      : (result.failed ? '未释放空间' : '没有可清理的缓存文件')];
+    if (result.skipped_referenced) parts.push(`保留 ${result.skipped_referenced} 个仍在用的文件`);
+    if (result.skipped_recent) parts.push(`保留 ${result.skipped_recent} 个近期文件`);
+    if (result.skipped_protected) parts.push(`另有 ${result.skipped_protected} 项受保护`);
+    if (result.failed) parts.push(`${result.failed} 个文件清理失败`);
+    toast(parts.join('，'));
   } catch (error) {
     toast(`清理失败：${error.message}`);
   } finally {

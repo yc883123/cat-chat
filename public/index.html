@@ -3166,6 +3166,25 @@
     </form>
   </dialog>
 
+  <dialog id="cacheCleanDialog" class="cache-clean-dialog" aria-labelledby="cacheCleanTitle" aria-describedby="cacheCleanScope">
+    <form method="dialog">
+      <div class="cache-clean-heading">
+        <h2 id="cacheCleanTitle">清理缓存</h2>
+        <span id="cacheCleanSize"></span>
+      </div>
+      <p id="cacheCleanScope">默认只清理未引用的文件。保留聊天背景图、任务仍需的文件和近 15 分钟内新增的未引用文件。</p>
+      <label class="checkbox-field">
+        <input id="cacheCleanIncludeHistory" type="checkbox" aria-describedby="cacheCleanWarning">
+        <span>同时清理历史会话引用的文件</span>
+      </label>
+      <p id="cacheCleanWarning">会话和文字消息会保留。已删除的附件和产物无法预览或复用。删除无法撤销，请先另存重要文件。</p>
+      <div class="form-actions">
+        <button class="control-button" type="submit" value="cancel" autofocus>取消</button>
+        <button class="primary-button" type="submit" value="clean" id="cacheCleanConfirm">清理未引用文件</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="settingsDialog" class="settings-dialog">
     <div class="dialog-toolbar">
       <div><h2>设置</h2><p id="settingsToolbarSub">外观</p></div>
@@ -3792,7 +3811,7 @@
 
           <!-- 6. 图片与缓存 -->
           <div class="settings-card rt-card imaging-settings" id="rtImaging">
-            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M4 17.5 8.5 13l4.5 4.5 3-3 4 4"></path></svg></span><div><h4>图片与缓存</h4><p>上传尺寸与磁盘清理阈值；被历史消息引用的文件永不自动删除。</p></div></div>
+            <div class="settings-card-head"><span class="set-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="M4 17.5 8.5 13l4.5 4.5 3-3 4 4"></path></svg></span><div><h4>图片与缓存</h4><p>阈值只影响自动清理。手动清理时，可以保留会话并删除关联文件。</p></div></div>
 
             <label class="checkbox-field rt-switch">
               <input id="imageUploadOriginal" type="checkbox">
@@ -3856,8 +3875,18 @@
               </div>
             </div>
 
-            <div class="hint image-cache-row">上传缓存：<code id="uploadsCacheSize">-</code><span class="cache-ref-hint" id="uploadsCacheHint"></span><button class="control-button" id="cleanUploadsCache" type="button" title="按时间从旧到新清理 uploads 里未被引用的缓存文件（图片/PDF/视频等），按上方「上传缓存清理阈值」保留最新文件；聊天背景图与历史消息里仍在使用的文件会自动保留，不会被删除">清理上传缓存</button></div>
-            <div class="hint image-cache-row">产物缓存：<code id="generatedCacheSize">-</code><span class="cache-ref-hint" id="generatedCacheHint"></span><button class="control-button" id="cleanGeneratedCache" type="button" title="按时间从旧到新清理 generated 里未被引用的工具/任务产物，按上方「生成产物清理阈值」保留最新文件；历史消息与运行记录里仍在使用的文件会自动保留，不会被删除">清理产物缓存</button></div>
+            <div class="hint image-cache-row">上传缓存：<code id="uploadsCacheSize">-</code><span class="cache-ref-hint" id="uploadsCacheHint"></span>
+              <span class="image-cache-actions">
+                <button class="control-button" id="openUploadsCacheFolder" type="button" data-local-picker data-open-cache-folder="uploads" title="打开上传缓存文件夹" aria-label="打开上传缓存文件夹">打开文件夹</button>
+                <button class="control-button" id="cleanUploadsCache" type="button" aria-haspopup="dialog" title="默认清理未引用的上传文件，可选择同时清理历史会话引用的文件。保留聊天背景图和任务仍需的文件。">清理上传缓存</button>
+              </span>
+            </div>
+            <div class="hint image-cache-row">产物缓存：<code id="generatedCacheSize">-</code><span class="cache-ref-hint" id="generatedCacheHint"></span>
+              <span class="image-cache-actions">
+                <button class="control-button" id="openGeneratedCacheFolder" type="button" data-local-picker data-open-cache-folder="generated" title="打开产物缓存文件夹" aria-label="打开产物缓存文件夹">打开文件夹</button>
+                <button class="control-button" id="cleanGeneratedCache" type="button" aria-haspopup="dialog" title="默认清理未引用的生成产物，可选择同时清理历史会话引用的文件。保留聊天背景图和任务仍需的文件。">清理产物缓存</button>
+              </span>
+            </div>
             <div class="hint image-cache-row">合计：<code id="imageCacheSize">-</code></div>
           </div>
 

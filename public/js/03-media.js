@@ -825,11 +825,19 @@ export function showFileActionMenu(trigger) {
   trigger.setAttribute('aria-expanded', 'true');
 }
 
+const missingCacheHint = '<span class="hint">文件已清理或不可用</span>';
+
+function missingCacheMarkup(file) {
+  const name = file.name || String(file.source || file.path || '').split(/[\\/]/).pop() || '附件';
+  return `<div class="file-chip"><span class="file-chip-name" title="${escapeHtml(name)}">${escapeHtml(name)}<br>${missingCacheHint}</span></div>`;
+}
+
 // 用户气泡/编辑框里的附件渲染（与助手侧同口径的媒体判定）：图片带缩略图+灯箱，
 // 视频/音频就地播放，其它类型仍是文件名 chip。放在本模块便于渲染守门真执行校验。
 export function uploadedFileMarkup(files = []) {
   if (!files.length) return '';
   const html = files.map((file) => {
+    if (file.cache_missing) return missingCacheMarkup(file);
     const source = file.source || file.path || '';
     const kind = mediaKind(source, file.name);
     const url = escapeHtml(fileUrl(source));
@@ -895,6 +903,7 @@ export function folderIndexMarkup(indexes = []) {
 export function mediaMarkup(attachments = []) {
   if (!attachments.length) return '';
   const items = attachments.map((attachment) => {
+    if (attachment.cache_missing) return missingCacheMarkup(attachment);
     const source = attachment.source || attachment.path;
     const kind = mediaKind(source, attachment.name);
     const url = fileUrl(source);
@@ -945,7 +954,7 @@ export function mediaProducts(metadata = {}) {
     const key = mediaProductKey(source);
     if (!key || seen.has(key)) return;
     seen.add(key);
-    items.push({ kind, name, source, thumb_path: String(record.thumb_path || '') });
+    items.push({ kind, name, source, thumb_path: String(record.thumb_path || ''), cache_missing: record.cache_missing });
   };
   (Array.isArray(metadata.attachments) ? metadata.attachments : []).forEach(add);
   (Array.isArray(metadata.tool_runs) ? metadata.tool_runs : []).forEach((run) => {
@@ -961,7 +970,7 @@ export function mediaProductsMarkup(metadata = {}) {
   // 每项是**清单行**而不是媒体卡：不产出 img / video / audio 标签（预览仍归原有的媒体卡）。
   const rows = items.map((item) => `<div class="media-product" data-media-kind="${escapeHtml(item.kind)}">
       <span class="media-product-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
-      ${fileActionBarMarkup(item.source, item.name)}
+      ${item.cache_missing ? missingCacheHint : fileActionBarMarkup(item.source, item.name)}
     </div>`).join('');
   return `<div class="media-products"><div class="media-products-label">本轮媒体产物</div><div class="media-products-list">${rows}</div></div>`;
 }

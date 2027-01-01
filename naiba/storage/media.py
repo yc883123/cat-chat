@@ -19,12 +19,15 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import stat
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from naiba.core.contracts import CACHE_CLEAN_FAILED, CACHE_FILE_MISSING
 from naiba.core.media_types import IMAGE_PROCESS_EXTS, MEDIA_SHOW_MAX_BYTES
+from naiba.core.messages import MetadataKeys
 from naiba.core.paths import normalized_path_key, path_within
 
 
@@ -47,7 +50,7 @@ UPLOAD_AUTO_CLEAN_LIMIT = 256 * 1024 * 1024
 # 被引用缓存（uploads + generated）本身已超阈值时，"降到上限"这个目标永远不可达，
 # 自动清理会退化成"删光所有未引用组"——其中就包括刚上传、还在输入框待发
 # （尚未落库，upload_path_referenced 必然为 False）的那个附件。
-# 窗口同时覆盖"工具刚产出、消息 metadata 还没写回"的临时态；手动清理不适用本窗口。
+# 窗口同时覆盖工具刚产出、消息 metadata 还没写回的临时态。手动清理历史仅豁免已入库的文件。
 UPLOAD_CLEAN_GRACE_SECONDS = 15 * 60
 # 缓存 scope（2026-09-29 起 uploads / generated 彻底分开：各删各的、各有各的阈值）。
 # 起因（实测）：两个目录混在**一个**额度里按 mtime 池化删除时，generated 撑爆额度会把
@@ -649,6 +652,57 @@ def _image_cache_dirs(data_dir: Path) -> list[Path]:
     return [cache_scope_dir(data_dir, scope) for scope in CACHE_SCOPES]
 
 
+def mark_missing_cache_files(data_dir: Path, messages: list[dict[str, Any]]) -> None:
+    """仅为会话详情的展示副本标注失效文件，不写回消息或追踪记录。"""
+    roots = tuple(data_dir / scope for scope in CACHE_SCOPES)
+    modes: dict[Path, int] = {}
+
+    def unavailable(path: Path) -> bool:
+        # 先做纯词法筛选，不探测网络、工作区或迁移前的路径；旧目录仍由 /api/file 按文件名兜底。
+        if not any(path.is_relative_to(root) for root in roots):
+            return False
+        parts = path.relative_to(data_dir).parts
+        if any(":" in part or part.rstrip() == ".." for part in parts):
+            return False
+        # 逐级 lstat，避免跟随联接到缓存目录外。同一响应内每个目录和文件只查一次，不递归寻址。
+        current = data_dir
+        for part in parts:
+            current /= part
+            if current not in modes:
+                try:
+                    info = current.lstat()
+                    linked = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    modes[current] = 0 if linked else info.st_mode
+                except (OSError, ValueError):
+                    modes[current] = 0
+            if current != path and not stat.S_ISDIR(modes[current]):
+                return True
+        return not stat.S_ISREG(modes[path])
+
+    def records(items: Any) -> Iterable[dict[str, Any]]:
+        if isinstance(items, list):
+            yield from (item for item in items if isinstance(item, dict))
+
+    def mark(files: Any) -> None:
+        for record in records(files):
+            record.pop(CACHE_FILE_MISSING, None)
+            raw = record.get("source") or record.get("path")
+            if isinstance(raw, str) and unavailable(Path(raw)):
+                record[CACHE_FILE_MISSING] = True
+
+    for message in records(messages):
+        meta = message.get("metadata")
+        if not isinstance(meta, dict):
+            continue
+        mark(meta.get(MetadataKeys.ATTACHMENTS))
+        for run in records(meta.get(MetadataKeys.TOOL_RUNS)):
+            mark(run.get("media"))
+        for item in records(meta.get("activity")):
+            run = item.get("run")
+            if item.get("type") == "tool" and isinstance(run, dict):
+                mark(run.get("media"))
+
+
 def missing_cache_attachment(data_dir: Path, raw_path: str | Path) -> bool:
     """宿主托管缓存（uploads / generated）里的附件是否已不在磁盘上。
 
@@ -686,6 +740,7 @@ def _clean_uploads_cache(
     scope: str | None = None,
     limits: dict[str, int] | None = None,
     referenced_keys: set[str] | None = None,
+    grace_exempt_keys: set[str] | None = None,
 ) -> dict[str, Any]:
     """清理旧缓存文件（按 scope：uploads / generated）。
 
@@ -696,10 +751,11 @@ def _clean_uploads_cache(
 
     两条路径**都应当传 referenced_checker**（生产代码无例外）：
     - 传了（正常路径，自动清理与设置页手动清理都走这条）：从最旧开始逐组删除
-      **未被引用**的组（checker 返回 True = 被消息/快照/聊天背景引用，永久保留），
+      **未受保护**的组（checker 返回 True = 当前清理模式下需要保留），
       直到剩余 ≤ limit；引用文件过多时允许超限（宁可缓存超限也不删用户正在用的图）。
       另有三道保护：
-      - ``grace_seconds`` 保护窗口：最近落盘/改动的组一律不删（刚上传待发送、工具刚产出）；
+      - ``grace_seconds`` 保护窗口：最近落盘/改动的组不删；明确清理历史时，已入库的
+        ``grace_exempt_keys`` 可跳过窗口，仍须通过引用复核；
       - ``protect_paths``：本次必须无条件保留的具体路径（上传入口传刚落盘的文件）；
       - ``referenced_keys``：**批量判定**（一次扫表，见
         ``ChatStorage.referenced_cache_paths``）得到的已引用路径键集合。它只用于
@@ -739,6 +795,7 @@ def _clean_uploads_cache(
             protect_paths=protect_paths,
             grace_seconds=grace_seconds,
             referenced_keys=referenced_keys,
+            grace_exempt_keys=grace_exempt_keys,
         )
         for item, item_limit in targets
     }
@@ -750,7 +807,7 @@ def _clean_uploads_cache(
         "scopes": per_scope,
     }
     for key in (
-        "removed", "freed", "size",
+        "removed", "freed", "size", CACHE_CLEAN_FAILED,
         "skipped_recent", "skipped_protected", "skipped_referenced", "referenced_bytes",
     ):
         merged[key] = sum(int(item.get(key) or 0) for item in per_scope.values())
@@ -765,17 +822,20 @@ def _clean_cache_scope(
     protect_paths: Iterable[str | Path] | None,
     grace_seconds: int,
     referenced_keys: set[str] | None,
+    grace_exempt_keys: set[str] | None,
 ) -> dict[str, Any]:
     """清理**单个**缓存目录：只用该目录自己的组池与阈值（uploads / generated 互不影响）。"""
     root = cache_scope_dir(data_dir, scope)
     result: dict[str, Any] = {
         "scope": scope,
-        "removed": 0, "freed": 0, "size": 0,
+        "removed": 0, "freed": 0, "size": 0, CACHE_CLEAN_FAILED: 0,
         "skipped_recent": 0, "skipped_protected": 0, "skipped_referenced": 0,
         "referenced_bytes": 0, "unreachable": False,
     }
     if not root.is_dir():
         return result
+    if root != Path(data_dir).resolve() / scope:
+        raise ValueError("缓存目录指向其他位置，已停止清理")
     # 以"主图 + 其缩略图"成组（主图名 X.ext 与其缩略图 X_thumb.webp 归为一组）。
     # 组键 = 相对 cache_dir 的路径（含分日子目录），避免不同日期下同名前缀被合并
     # （上传分日目录 2026-09 起）；scope 已由调用方分开，键里不再重复目录名。
@@ -844,7 +904,7 @@ def _clean_cache_scope(
         result.update(removed=removed, freed=freed, size=cache_scope_bytes(data_dir, scope))
         return result
 
-    # 自动/手动清理：从最旧开始删未引用组，直到 ≤ limit；引用组永远保留。
+    # 从最旧开始删未受保护的组，直到 ≤ limit。显式手动清理用 0 表示不限阈值。
     # 保护窗口 + protect_paths 见函数文档：被引用缓存本身超 limit 时"降到上限"
     # 不可达，没有这几道保护就会退化成"删光所有未引用组"（用户报障：刚上传、
     # 还没发送的附件被当场删掉 → 附件区破图 / 点击无法放大 / 模型读不到图）。
@@ -864,43 +924,46 @@ def _clean_cache_scope(
     skipped_referenced = 0
     referenced_bytes = 0
     for mtime, _key, paths in sorted(entries, key=lambda item: item[0]):  # 旧 -> 新
-        main_file = next(
-            (p for p in paths if not p.name.endswith("_thumb.webp")), paths[0]
-        )
-        if protected and normalized_path_key(main_file) in protected:
+        keys = {normalized_path_key(p) for p in paths}
+        if not keys.isdisjoint(protected):
             skipped_protected += 1
             continue
-        if grace_seconds > 0 and (now_ts - mtime) < grace_seconds:
-            skipped_recent += 1
-            continue
-        if referenced_keys is not None and normalized_path_key(main_file) in referenced_keys:
+        if referenced_keys and not keys.isdisjoint(referenced_keys):
             # 批量判定命中 = 快速保留（集合外的候选在下面还会走一次单文件复核）。
             skipped_referenced += 1
             referenced_bytes += _group_size(paths)
             continue
-        if remaining <= limit:
+        if grace_seconds > 0 and (now_ts - mtime) < grace_seconds and (
+            not grace_exempt_keys or keys.isdisjoint(grace_exempt_keys)
+        ):
+            skipped_recent += 1
+            continue
+        if limit > 0 and remaining <= limit:
             # 已降到阈值以下：不再删除，但**继续扫描**——unreachable / referenced_bytes
             # 必须是完整扫描的结果，不能是提前中断后的部分结果。
             continue
         try:
-            if referenced_checker(main_file):
+            if any(p.resolve() != p for p in paths):
+                skipped_protected += 1
+                continue
+            if any(referenced_checker(p) for p in paths):
                 # 计数而非静默跳过：设置页要如实告诉用户"保留了多少个仍在用的文件"，
                 # 否则"点了清理却好像没反应"会被当成按钮坏了（见 api_clean_image_cache）。
                 skipped_referenced += 1
                 referenced_bytes += _group_size(paths)
-                continue  # 被消息/快照/聊天背景引用：永久保留（允许超限）
+                continue
         except (OSError, ValueError):
+            result[CACHE_CLEAN_FAILED] += len(paths)
             continue
-        group_size = _group_size(paths)
         for p in paths:
             try:
                 size = p.stat().st_size
                 p.unlink()
                 removed += 1
                 freed += size
+                remaining -= size
             except OSError:
-                continue
-        remaining -= group_size
+                result[CACHE_CLEAN_FAILED] += 1
     result.update(
         removed=removed,
         freed=freed,

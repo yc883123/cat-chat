@@ -273,6 +273,7 @@ export function messageElement(message, temporary = false, {
   row.__messageMetadata = metadata;
   if (Array.isArray(metadata.attachments)) {
     metadata.attachments.forEach((attachment) => {
+      if (attachment.cache_missing) return;
       const source = attachment.source || attachment.path;
       if (source && mediaKind(source, attachment.name) === 'image') preloadDraggedFile(source, attachment.name);
     });
@@ -546,6 +547,7 @@ export function startEditMessage(row) {
     ? displayContent
     : (row.dataset.rawContent || textContent.trim());
   const attachments = row.__messageMetadata?.attachments || [];
+  if (attachments.some(file => file.cache_missing)) toast('已跳过不可用的附件。如需保留，请重新上传。');
   const placeholder = document.createElement('div');
   placeholder.className = 'composer-wrap edit-placeholder';
   placeholder.hidden = true;
@@ -563,7 +565,7 @@ export function startEditMessage(row) {
   // 文件夹索引同 attachments 一起回填：只回填附件会让"编辑后重发"悄悄丢掉那份目录清单
   // （模型上看不见这个目录了，而气泡上还印着它）。
   const files = [
-    ...attachments.map((file) => ({ ...file, existingAttachment: true })),
+    ...attachments.filter(file => !file.cache_missing).map((file) => ({ ...file, existingAttachment: true })),
     ...folderChipsFromIndexes(row.__messageMetadata?.folder_indexes),
   ];
   if (!mountEditComposer(row, { wrap, text: currentText, files })) return;
@@ -657,6 +659,10 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
   const content = String(text ?? '').trim();
   const knownAttachments = Array.isArray(attachments) ? attachments : [];
   const knownFolders = Array.isArray(folderIndexes) ? folderIndexes : [];
+  if (knownAttachments.some(file => file.cache_missing)) {
+    toast('附件已清理或不可用，原对话已保留。请编辑提问并重新上传附件。');
+    return false;
+  }
   if (!content && !knownAttachments.length && !knownFolders.length) {
     toast('内容不能为空');
     return false;
@@ -696,7 +702,8 @@ export async function resendFromUserMessage(userMessageId, text, { successText =
     updateContextComposerLock(state.chatBusy);
     const result = await api('/api/messages/edit', {
       method: 'POST',
-      body: { conversation_id: conversationId, message_id: userMessageId },
+      body: { conversation_id: conversationId, message_id: userMessageId,
+        paths: knownAttachments.map(file => file.path || file.source).filter(Boolean) },
     });
     const appendRevision = result.append_revision === true && state.memberConversationId === conversationId;
     if (state.memberConversationId && isConversationOpenCurrent(generation, conversationId)) {

@@ -1,7 +1,7 @@
 // 「重新生成」+「编辑」回归冒烟（由 verify/regenerate_smoke.py 起独立源码 server 后调用）。
 //
 // 覆盖（全部走真实前端 + 真实后端截断，只用假流挡住模型调用）：
-//   ① 按钮就位与顺序：用户消息 编辑 → 分支 → 删除；AI 回复 复制 → 重新生成 → 删除 → 新会话；
+//   ① 按钮就位与顺序：用户消息 编辑 → 分支 → 删除；AI 回复 复制 → 重新生成 → 删除 → 新会话 → 发送到造梦机；
 //   ② 中间轮点「重新生成」必须弹确认（含剩余条数 + 草稿提示），取消则一切不变；
 //   ③ 最后一轮点「重新生成」不弹确认，**截断点是那条提问**，重发的是同一条提问原文，
 //      且前缀里没有原答复、没有重复提问；
@@ -122,15 +122,22 @@ async function messagesOf(conversationId) {
   // （syncCurrentConversation 只在 updated_at|条数|末条 id|末条 role 变化时才重渲染）。
   //   { mode:'append' }         → 多一条消息（快照变了，被编辑的消息还在 → 应保现场）
   //   { mode:'drop', messageId } → 少一条消息（编辑中的那条没了 → 应退出编辑并还草稿）
+  //   { mode:'missing' }         → 资源管理器清理了附件，会话时间和消息数不变
   let injectSync = null;
   await page.route('**/api/conversations/*', async (route) => {
     if (route.request().method() !== 'GET' || !injectSync) return route.continue();
     const response = await route.fetch();
     const data = await response.json().catch(() => ({}));
     const messages = Array.isArray(data.messages) ? data.messages.slice() : [];
-    data.messages = injectSync.mode === 'append'
-      ? [...messages, { id: injectSync.id, role: 'assistant', content: injectSync.content, created_at: Date.now(), metadata: {} }]
-      : messages.filter((message) => String(message.id) !== String(injectSync.messageId));
+    if (injectSync.mode === 'missing') {
+      for (const message of messages) {
+        for (const file of message.metadata?.attachments || []) file.cache_missing = true;
+      }
+    } else {
+      data.messages = injectSync.mode === 'append'
+        ? [...messages, { id: injectSync.id, role: 'assistant', content: injectSync.content, created_at: Date.now(), metadata: {} }]
+        : messages.filter((message) => String(message.id) !== String(injectSync.messageId));
+    }
     await route.fulfill({ response, json: data });
   });
 
@@ -209,8 +216,8 @@ async function messagesOf(conversationId) {
     check('用户消息操作区 = 编辑 → 分支 → 删除',
       userRows.length === 3 && userRows.every((s) => s.buttons.join(',') === '编辑,分支,删除'),
       JSON.stringify(userRows.map((s) => s.buttons)));
-    check('AI 回复操作区 = 复制 → 重新生成 → 删除 → 新会话',
-      aiRows.length === 3 && aiRows.every((s) => s.buttons.join(',') === '复制,重新生成,删除,新会话'),
+    check('AI 回复操作区 = 复制 → 重新生成 → 删除 → 新会话 → 发送到造梦机',
+      aiRows.length === 3 && aiRows.every((s) => s.buttons.join(',') === '复制,重新生成,删除,新会话,发送到造梦机'),
       JSON.stringify(aiRows.map((s) => s.buttons)));
     check('「重新生成」按钮在空闲态可见', aiRows.every((s) => s.regenShown === true),
       JSON.stringify(aiRows.map((s) => s.regenShown)));
@@ -265,6 +272,16 @@ async function messagesOf(conversationId) {
     const before = chatPayloads.length;
     const q2Id = await messageIdOf(Q2_PLAIN);
     check('拿到富消息（第二问）的行 id', Boolean(q2Id), q2Id);
+    injectSync = { mode: 'missing' };
+    await triggerSync();
+    await page.locator(rowSel(q2Id)).getByText('文件已清理或不可用').waitFor({ timeout: 8000 });
+    await page.click(`#messages .message-row:has-text("${A2}") [data-regenerate-message]`);
+    await page.locator('#toast').filter({ hasText: '原对话已保留' }).waitFor({ timeout: 3000 });
+    check('缺失附件阻止重发且不截断原对话',
+      chatPayloads.length === before && (await messagesOf(convId)).length === 4);
+    injectSync = null;
+    await triggerSync();
+    await page.waitForSelector(`${rowSel(q2Id)} img.thumbnail`, { timeout: 8000 });
     await page.click(`${rowSel(q2Id)} [data-edit-message]`);
     await page.waitForSelector(`${rowSel(q2Id)} .composer-wrap`, { timeout: 10000 });
     await page.waitForTimeout(300);

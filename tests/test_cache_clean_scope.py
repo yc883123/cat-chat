@@ -23,6 +23,7 @@ import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -399,6 +400,194 @@ class UnreachableReportingTests(unittest.TestCase):
         self.assertGreaterEqual(result["skipped_protected"], 1)
 
 
+class ManualCacheModeTests(unittest.TestCase):
+    """显式手动清理可释放历史缓存，不改变会话、自动清理或旧接口的语义。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="naiba_manual_cache_")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.app = NaibaChatApp(paths=PathContext.local(root, root / "config.json"))
+        self.addCleanup(self.app.stop)
+        self.store = self.app.storage
+        self.cid = self.store.create_conversation("缓存测试")["id"]
+
+    def _file(self, name: str, scope: str = SCOPE_UPLOADS, *, recent: bool = False) -> Path:
+        path = self.app.paths.data_dir / scope / "2026-01-01" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(_png_bytes())
+        if not recent:
+            _age(path)
+        return path
+
+    def _clean(self, scope: str, mode: str) -> dict:
+        result, status = self.app.api_clean_image_cache(scope, mode=mode)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(set(result["scopes"]), {scope})
+        self.assertEqual(result["scopes"][scope]["mode"], mode)
+        return result
+
+    def test_explicit_clean_below_limit_is_scoped_and_preserves_messages(self) -> None:
+        sent = self._file("sent.png", recent=True)
+        thumb = self._file("sent_thumb.webp", recent=True)
+        pending = self._file("draft.png", recent=True)
+        unused = self._file("unused.png")
+        product = self._file("result.png", SCOPE_GENERATED)
+        self.store.add_message(self.cid, "user", "请看附件", {"attachments": [{"path": str(sent)}]})
+        self.store.add_message(self.cid, "assistant", "已完成", {"attachments": [{"source": str(product)}]})
+        before = self.store.get_conversation(self.cid)["messages"]
+
+        self.assertEqual(self._clean(SCOPE_UPLOADS, "unused")["removed"], 1)
+        self.assertFalse(unused.exists())
+        self.assertTrue(sent.is_file())
+        expected = sent.stat().st_size + thumb.stat().st_size
+        report = self._clean(SCOPE_UPLOADS, "include_history")
+        self.assertEqual((report["removed"], report["freed"], report["skipped_recent"]), (2, expected, 1))
+        self.assertFalse(sent.exists())
+        self.assertFalse(thumb.exists())
+        self.assertTrue(product.is_file())
+        self.assertEqual(self._clean(SCOPE_GENERATED, "include_history")["removed"], 1)
+        self.assertFalse(product.exists())
+        self.assertTrue(pending.is_file())
+        self.assertEqual(self.store.get_conversation(self.cid)["messages"], before)
+
+    def test_missing_attachment_blocks_truncation_until_replaced(self) -> None:
+        sent = self._file("sent.png")
+        message = self.store.add_message(self.cid, "user", "请看附件", {"attachments": [{"path": str(sent)}]})
+        self.store.add_message(self.cid, "assistant", "已经看过")
+        request = {"conversation_id": self.cid, "message_id": message["id"], "paths": [str(sent)]}
+        before = self.store.get_conversation(self.cid)["messages"]
+        self._clean(SCOPE_UPLOADS, "include_history")
+        result, status = self.app._edit_message(request)
+        self.assertEqual(status, 409)
+        self.assertIn("原对话已保留", result["error"])
+        self.assertEqual(self.store.get_conversation(self.cid)["messages"], before)
+        replacement = self._file("replacement.png")
+        result, status = self.app._edit_message({**request, "paths": [str(replacement)]})
+        self.assertEqual((status, result["removed"]), (200, 2))
+
+    def test_auto_legacy_and_unused_clean_keep_history_above_limit(self) -> None:
+        self.app.config.update_settings({"imaging": {"auto_clean_limit_mb": 1}})
+        sent = self._file("large.bin")
+        sent.write_bytes(_blob(2 * 1024 * 1024))
+        _age(sent)
+        self.store.add_message(self.cid, "user", "历史附件", {"attachments": [{"path": str(sent)}]})
+        auto = self.app._run_cache_clean_once(SCOPE_UPLOADS, [], "auto")
+        self.assertEqual(auto["skipped_referenced"], 1)
+        legacy, status = self.app.api_clean_image_cache(SCOPE_UPLOADS)
+        self.assertEqual(status, 200)
+        self.assertEqual(legacy["skipped_referenced"], 1)
+        self.assertEqual(self._clean(SCOPE_UPLOADS, "unused")["skipped_referenced"], 1)
+        self.assertTrue(sent.is_file())
+        self.assertEqual(self._clean(SCOPE_UPLOADS, "include_history")["removed"], 1)
+        self.assertFalse(sent.exists())
+
+    def test_shared_background_and_studio_images_stay_protected(self) -> None:
+        background = self._file("background.png")
+        thumb = self._file("background_thumb.webp")
+        studio = self._file("studio.png")
+        other = self._file("other.png")
+        self.app.config.update_settings({"chat_background": {"image": str(background)}})
+        self.app.studio._store.create_task({"content": "参考图", "images": [{"path": str(studio)}]})
+        self.store.add_message(self.cid, "user", "图片", {
+            "attachments": [{"path": str(path)} for path in (background, studio, other)],
+        })
+        self.assertEqual(self._clean(SCOPE_UPLOADS, "include_history")["removed"], 1)
+        self.assertFalse(other.exists())
+        for path in (background, thumb, studio):
+            self.assertTrue(path.is_file(), path.name)
+
+    def test_active_conversation_keeps_old_messages_snapshots_and_traces(self) -> None:
+        from naiba.core.trace_view import trace_fingerprint
+
+        old, trace, snapshot, segment, idle = [
+            self._file(f"{name}.png", SCOPE_GENERATED)
+            for name in ("old", "trace", "snapshot", "segment", "idle")
+        ]
+        self.store.add_message(self.cid, "assistant", "上轮结果", {
+            "attachments": [{"source": str(old)}], "trace": [{"role": "tool", "path": str(trace)}],
+        })
+        run = self.store.create_run(self.cid, "继续", {}, {"attachments": [{"path": str(snapshot)}]})
+        steps = [{"role": "tool", "path": str(segment)}]
+        self.store.save_context_checkpoint(run["id"], steps, {"trace_sha256": trace_fingerprint(steps)})
+        other = self.store.create_conversation("空闲会话")["id"]
+        self.store.add_message(other, "assistant", "可清理", {"attachments": [{"source": str(idle)}]})
+
+        self.assertEqual(self._clean(SCOPE_GENERATED, "include_history")["removed"], 1)
+        self.assertFalse(idle.exists())
+        for path in (old, trace, snapshot, segment):
+            self.assertTrue(path.is_file(), path.name)
+            self.assertTrue(self.store.upload_path_referenced(path, active_only=True), path.name)
+        self.store.update_background_task(run["id"], status="completed", finished=True)
+        self.assertEqual(self._clean(SCOPE_GENERATED, "include_history")["removed"], 4)
+
+    def test_rejects_unknown_mode_and_unscoped_explicit_clean(self) -> None:
+        target = self._file("keep.png")
+        for scope, mode in ((SCOPE_UPLOADS, "all"), ("", "unused"), ("", "include_history")):
+            with self.subTest(scope=scope, mode=mode):
+                result, status = self.app.api_clean_image_cache(scope, mode=mode)
+                self.assertEqual(status, 400, result)
+                self.assertTrue(target.is_file())
+
+
+class CacheFolderTests(unittest.TestCase):
+    """通过真实 POST 分发检查本机权限和目录边界，不启动资源管理器。"""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="naiba_cache_folder_")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.app = NaibaChatApp(paths=PathContext.local(root, root / "config.json"))
+        self.addCleanup(self.app.stop)
+        opener = mock.patch.object(app_module, "open_folder")
+        self.open_folder = opener.start()
+        self.addCleanup(opener.stop)
+
+    def _post(self, body: dict, host: str = "127.0.0.1") -> int:
+        import io
+        from types import SimpleNamespace
+        from naiba.http import RequestHandler
+
+        raw = json.dumps(body).encode()
+        handler = RequestHandler.__new__(RequestHandler)
+        handler.server = SimpleNamespace(app=self.app)
+        handler.path = "/api/imaging/open-folder"
+        handler.client_address = (host, 1234)
+        handler.headers = {"Content-Length": str(len(raw)),
+                           "Authorization": f"Bearer {self.app.config.data['access_token']}"}
+        handler.rfile = io.BytesIO(raw)
+        handler._json = mock.Mock()
+        handler.do_POST()
+        return handler._json.call_args.args[1]
+
+    def test_only_local_requests_open_the_selected_cache_folder(self) -> None:
+        self.assertEqual(self._post({"scope": "uploads"}, "192.0.2.1"), 403)
+        for body in ({}, {"scope": "../"}, {"scope": "uploads", "path": "other"}):
+            self.assertEqual(self._post(body), 400)
+        self.open_folder.assert_not_called()
+        for scope in CACHE_SCOPES:
+            target = self.app.paths.data_dir / scope
+            self.assertEqual(self._post({"scope": scope}), 200)
+            self.assertTrue(target.is_dir())
+            self.open_folder.assert_called_once_with(target)
+            self.open_folder.reset_mock()
+        self.open_folder.side_effect = OSError("打不开")
+        self.assertEqual(self._post({"scope": "generated"}), 500)
+
+    def test_cache_folder_cannot_redirect_to_another_directory(self) -> None:
+        outside = self.app.paths.app_dir / "outside"
+        outside.mkdir()
+        link = self.app.paths.data_dir / SCOPE_UPLOADS
+        if os.name == "nt":
+            import subprocess
+            subprocess.run(["cmd", "/d", "/c", "mklink", "/J", str(link), str(outside)],
+                           check=True, capture_output=True, timeout=10)
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self.assertEqual(self._post({"scope": SCOPE_UPLOADS}), 403)
+        self.open_folder.assert_not_called()
+
+
 class AsyncCleanTests(unittest.TestCase):
     """A：自动清理异步化——触发不阻塞调用方，占锁如实报 busy。"""
 
@@ -751,6 +940,18 @@ class FrontendSplitTests(unittest.TestCase):
         self.assertIn("cleanImageCache('generated')", binder,
                       "产物按钮必须传 generated，不能与上传按钮共用一个调用")
 
+    def test_local_folder_buttons_precede_their_own_clean_buttons(self) -> None:
+        html = self._read("public/index.html")
+        for scope in CACHE_SCOPES:
+            name = scope.capitalize()
+            self.assertRegex(html, rf'id="open{name}CacheFolder"[^>]*data-local-picker[^>]*'
+                                   rf'data-open-cache-folder="{scope}"[^>]*>打开文件夹</button>\s*'
+                                   rf'<button [^>]*id="clean{name}Cache"')
+        binder = self._read("public/js/15-bind-events.js")
+        self.assertIn("/api/imaging/open-folder", binder)
+        self.assertIn("scope: button.dataset.openCacheFolder", binder)
+        self.assertIn("window.addEventListener('focus', refreshCacheOnReturn, { once: true })", binder)
+
     def test_clean_posts_scope_and_does_not_fake_success_when_busy(self) -> None:
         js = self._read("public/js/09-settings.js")
         body = _function_body(js, "export async function cleanImageCache")
@@ -764,7 +965,20 @@ class FrontendSplitTests(unittest.TestCase):
         self.assertIn("referenced_bytes", body)
         self.assertIn("auto_clean_limit_mb", body, "提示条件要按该目录阈值判断，不是有引用就提示")
         self.assertIn("generated_clean_limit_mb", body)
-        self.assertIn("需删除对应会话才能腾出", body, "提示必须给出可操作的出路")
+        self.assertNotIn("需删除对应会话", body)
+        self.assertIn("同时清理历史会话引用的文件", body)
+
+    def test_history_clean_requires_fresh_explicit_confirmation(self) -> None:
+        js = self._read("public/js/09-settings.js")
+        choice = _function_body(js, "function askCacheCleanMode")
+        self.assertIn("include.checked = false", choice)
+        self.assertIn("dialog.returnValue = ''", choice)
+        self.assertIn("dialog.returnValue === 'clean'", choice)
+        self.assertIn("include.checked ? 'include_history' : 'unused'", choice)
+        clean = _function_body(js, "export async function cleanImageCache")
+        self.assertLess(clean.index("if (!mode) return"), clean.index("/api/imaging/clean"))
+        self.assertIn("body: { scope, mode }", clean)
+        self.assertIn("删除无法撤销", self._read("public/index.html"))
 
     def test_save_payload_carries_generated_limit(self) -> None:
         js = self._read("public/js/09-settings.js")

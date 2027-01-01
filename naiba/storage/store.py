@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 from naiba.core.contracts import (
-    HISTORY_HAS_MORE,
+    CHAT_CONTEXT_CHECKPOINT_KEY, HISTORY_HAS_MORE,
     JOB_RESUMED_FROM_KEY, JOB_RESUMED_INTO_KEY, JOB_WAIT_ACTIVE_STATUSES,
     JOB_WAIT_DEADLINE_SECONDS, JOB_WAIT_MAX_ACTIVE_GLOBAL, JOB_WAIT_MAX_TARGETS,
     JOB_WAIT_STATUSES, TERMINAL_RUN_EVENT_TYPES,
@@ -38,7 +38,7 @@ from naiba.storage.crews_runtime import (
     migrate_runtime as migrate_crew_runtime,
 )
 from naiba.storage.goals import (
-    insert_goal, migrate_goal_continuous, migrate_goal_extensions, migrate_goals, require_no_goal,
+    ACTIVE_GOAL_SQL, insert_goal, migrate_goal_continuous, migrate_goal_extensions, migrate_goals, require_no_goal,
 )
 
 logger = logging.getLogger("naiba.storage.store")
@@ -1468,6 +1468,30 @@ def _truncate_message_tail(db: sqlite3.Connection, conversation_id: str, created
     return cursor.rowcount
 
 
+def _cache_reference_sql(active_only: bool) -> str:
+    """批量保护和删除前复核使用同一组来源。活动任务会回读所属会话的旧消息和轨迹。"""
+    if not active_only:
+        return """SELECT metadata AS payload FROM messages
+                  UNION ALL SELECT snapshot FROM background_tasks
+                  UNION ALL SELECT data FROM message_traces"""
+    return f"""
+        WITH active AS (
+            SELECT conversation_id FROM background_tasks WHERE status IN {_status_in_clause(ACTIVE_TASK_STATUSES)}
+            UNION SELECT conversation_id FROM chat_goals WHERE {ACTIVE_GOAL_SQL}
+            UNION SELECT conversation_id FROM job_waits WHERE status IN {_status_in_clause(JOB_WAIT_ACTIVE_STATUSES)}
+        ), snapshots AS (
+            SELECT snapshot FROM background_tasks WHERE conversation_id IN active
+        )
+        SELECT metadata AS payload FROM messages WHERE conversation_id IN active
+        UNION ALL SELECT snapshot FROM snapshots
+        UNION ALL SELECT data FROM message_traces WHERE trace_hash IN (
+            SELECT trace_hash FROM messages WHERE conversation_id IN active
+            UNION ALL SELECT segment.value FROM snapshots,
+                json_each(snapshot, '$.{CHAT_CONTEXT_CHECKPOINT_KEY}.trace_segments') AS segment
+        )
+    """
+
+
 class ChatStorage:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -1481,7 +1505,7 @@ class ChatStorage:
         self._undo_trace_hashes: dict[str, float] = {}
         self._initialize()
 
-    def upload_path_referenced(self, target: Path) -> bool:
+    def upload_path_referenced(self, target: Path, *, active_only: bool = False) -> bool:
         """目标上传文件是否已被引用（messages.metadata / background_tasks.snapshot / traces）。
 
         删除保护：上传文件被任何消息附件或 run 快照引用后不可删除，
@@ -1497,21 +1521,12 @@ class ChatStorage:
         like = "%" + escaped.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         with self._connect() as db:
             row = db.execute(
-                "SELECT 1 FROM messages WHERE metadata LIKE ? ESCAPE '\\' LIMIT 1", (like,)
-            ).fetchone()
-            if row:
-                return True
-            row = db.execute(
-                "SELECT 1 FROM background_tasks WHERE snapshot LIKE ? ESCAPE '\\' LIMIT 1", (like,)
-            ).fetchone()
-            if row:
-                return True
-            row = db.execute(
-                "SELECT 1 FROM message_traces WHERE data LIKE ? ESCAPE '\\' LIMIT 1", (like,)
+                f"SELECT 1 FROM ({_cache_reference_sql(active_only)}) WHERE payload LIKE ? ESCAPE '\\' LIMIT 1",
+                (like,),
             ).fetchone()
             return bool(row)
 
-    def referenced_cache_paths(self, roots: Iterable[str | Path]) -> set[str]:
+    def referenced_cache_paths(self, roots: Iterable[str | Path], *, active_only: bool = False) -> set[str]:
         """一次扫描读出「被引用的」缓存文件路径集合（替代逐文件 LIKE 全表扫）。
 
         背景（2026-09-29 实测）：缓存分组 509 组、messages.metadata 合计 118MB 时，
@@ -1546,21 +1561,15 @@ class ChatStorage:
             return set()
         found: set[str] = set()
         with self._connect() as db:
-            for table, column in (
-                ("messages", "metadata"),
-                ("background_tasks", "snapshot"),
-                ("message_traces", "data"),
-            ):
-                cursor = db.execute(f"SELECT {column} FROM {table}")
-                for row in cursor:
-                    text = row[0]
-                    if not isinstance(text, str) or not text:
-                        continue
-                    for needle in needles:
-                        for raw in _iter_escaped_literals(text, needle):
-                            key = normalized_path_key(raw)
-                            if key:
-                                found.add(key)
+            for row in db.execute(_cache_reference_sql(active_only)):
+                text = row[0]
+                if not isinstance(text, str) or not text:
+                    continue
+                for needle in needles:
+                    for raw in _iter_escaped_literals(text, needle):
+                        key = normalized_path_key(raw)
+                        if key:
+                            found.add(key)
         return found
 
     def _write_with_retry(self, operation: Callable[[], Any]) -> Any:

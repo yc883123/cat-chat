@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from naiba.jobs import JOB_ACTIVE, JobRegistry, JobSpec
+from naiba.core.exceptions import TaskCancelled
 from naiba.core.history import build_model_history, local_brain
 from naiba.core.tool_results import model_visible_run
 from naiba.core.messages import dependency_message_content
@@ -101,7 +102,6 @@ def run_subagent_agent(
 ) -> None:
     """子 Agent 运行器：以隔离上下文执行一次 Agent Loop，结果写回 Job。"""
     from naiba.skills.agent import SkillAgent
-    from naiba.core.exceptions import TaskCancelled
     from naiba.plans import CraftToolExecutor
 
     conversation_id = str(spec.conversation_id or "")
@@ -625,10 +625,7 @@ def job_tool_handler_factory(app: AppContext) -> dict[str, Callable[..., tuple[b
                 return False, f"未能登记自动回复：{note}。可继续用 job_wait 同步等待。"
             wait_id = str(wait_record.get("id") or "")
             short_wait = min(JOB_WAIT_SHORT_WAIT_SECONDS, timeout)
-            try:
-                _wait_for_targets(jobs, targets, short_wait, cancel_event)
-            except TaskCancelled:
-                raise
+            _wait_for_targets(jobs, targets, short_wait, cancel_event)
             states = _target_states(jobs, targets)
             if all(state["terminal"] for state in states):
                 # 短等期间就完成了：撤掉刚登记的等待，直接当场回答。
@@ -650,8 +647,6 @@ def job_tool_handler_factory(app: AppContext) -> dict[str, Callable[..., tuple[b
             job = jobs.wait(job_id, timeout, cancel_event=cancel_event)
         except LookupError:
             return False, _missing_message(job_id)
-        except TaskCancelled:
-            raise
         if not job:
             return False, _missing_message(job_id)
         status = str(job.get("status") or "")
@@ -775,8 +770,6 @@ def _wait_for_targets(
     deadline = time.monotonic() + max(0.0, float(seconds))
     while True:
         if cancel_event is not None and cancel_event.is_set():
-            from naiba.core.exceptions import TaskCancelled
-
             raise TaskCancelled("等待已停止")
         if all(state["terminal"] for state in _target_states(jobs, targets)):
             return

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from naiba.core.contracts import JOB_WAIT_OUTCOME_KEY  # noqa: E402
+from naiba.core.exceptions import TaskCancelled  # noqa: E402
 from naiba.core.messages import MetadataKeys  # noqa: E402
 from naiba.jobs import JobRegistry  # noqa: E402
 from naiba.run.job_waits import JobWaitCoordinator, build_resume_message, summarize_job_result  # noqa: E402
@@ -86,8 +87,6 @@ class _Jobs:
     def wait(self, job_id, timeout, owner=None, *, cancel_event=None):
         self.waited.append((job_id, timeout))
         if cancel_event is not None and cancel_event.is_set():
-            from naiba.core.exceptions import TaskCancelled
-
             raise TaskCancelled("等待已停止")
         # 短等期间完成任务：后续 get() 必须看到终态，否则 _wait_for_targets 会空转到超时。
         if str(self.wait_job.get("status") or "") != "running":
@@ -150,6 +149,17 @@ class JobWaitValidationTests(unittest.TestCase):
         ok, text = self.handler({"job_id": "job_1", "timeout": 0}, [], self._ctx())
         self.assertFalse(ok)
         self.assertNotIn("仍在运行", text)
+
+    def test_cancellation_propagates_from_both_wait_modes(self) -> None:
+        cancel = threading.Event()
+        cancel.set()
+        for notify in (False, True):
+            with self.subTest(notify=notify):
+                handler = job_tool_handler_factory(_App(_Jobs(self.job), _Coordinator()))["job_wait"]
+                ctx = self._ctx(cancel_event=cancel)
+                with self.assertRaisesRegex(TaskCancelled, "等待已停止"):
+                    handler({"job_id": "job_1", "notify_on_completion": notify}, [], ctx)
+                self.assertNotIn(JOB_WAIT_OUTCOME_KEY, ctx["tool_call_slot"])
 
     def test_notify_must_be_json_boolean(self) -> None:
         for value in ("true", 1, None):

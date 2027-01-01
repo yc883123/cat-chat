@@ -81,6 +81,44 @@ class CoreToolsParityTests(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertIn("ZZZ", target.read_text(encoding="utf-8"))
+        self.assertIn("-AAA\n+ZZZ", out)
+        self.assertNotIn("已截断", out)
+
+    def test_edit_long_lines_limit_only_the_diff_and_show_both_sides(self) -> None:
+        target = (self.workspace / "single.txt").resolve()
+        old, new = "旧" * 20_000, "新" * 30_000
+        for tool in ("edit_file", "edit"):
+            with self.subTest(tool=tool):
+                target.write_text(old, encoding="utf-8")
+                ok, out = self.executor.execute(
+                    tool, {"path": str(target), "old_text": old, "new_text": new}, []
+                )
+                self.assertTrue(ok)
+                self.assertEqual(target.read_text(encoding="utf-8"), new)
+                summary, diff = out.split("\n", 1)
+                self.assertEqual(summary, f"已修改 {target}：替换 1 处")
+                self.assertLessEqual(len(diff), 4_000)
+                self.assertIn("\n-旧", diff)
+                self.assertIn("\n+新", diff)
+                full = f"--- {target}\n+++ {target}\n@@ -1 +1 @@\n-{old}\n+{new}"
+                self.assertIn(f"diff 已截断，共 5 行、{len(full)} 字符", diff)
+
+    def test_edit_diff_character_boundary_and_line_limit(self) -> None:
+        render = core_provider._render_unified_diff
+        path = Path("sample.txt")
+        baseline = render(path, "a", "b")
+        new = "b" * (4_000 - len(baseline) + 1)
+        exact = render(path, "a", new)
+        self.assertEqual(len(exact), 4_000)
+        self.assertTrue(exact.endswith("+" + new))
+        over = render(path, "a", new + "b")
+        self.assertLessEqual(len(over), 4_000)
+        self.assertIn("diff 已截断", over)
+        many = render(path, "a\n" * 50, "b\n" * 50)
+        self.assertIn("共 103 行", many)
+        self.assertIn("显示前 60 行", many)
+        self.assertEqual(many.count("\n+b"), 7)
+        self.assertEqual(render(path, "same", "same"), "")
 
     def test_read_file_empty_path_returns_guidance(self) -> None:
         """空/空白 path 必须返回纠错文案（kimi-k3 空参死循环事故的守门）。

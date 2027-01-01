@@ -653,11 +653,11 @@ def _call_context(run_context: RunContext | None, event: EventCallback, seq: int
 class SkillAgent:
     TOOL_GUIDE = """
 可用工具（需要操作时一次只调用一个）：
-- read_file: {"path":"绝对路径","max_lines":50,"start_line":1}（按行返回，默认最多 50 行；截断时告知行区间与续读起点）
+- read_file: {"path":"绝对路径","start_line":1,"start_char":0}（可用 max_lines 限制行数，截断时按提示续读，start_char 只跳过起始行中的字符）
 - write_file: {"path":"绝对路径","content":"内容","append":false}
 - list_directory: {"path":"绝对路径","recursive":false,"limit":200}
-- search_files: {"path":"目录","query":"文本","pattern":"*.py","limit":100,"max_file_size":5242880}
-- pwsh: {"command":"PowerShell 命令","cwd":"工作目录","timeout":120,"max_output":50000}
+- search_files: {"path":"目录","query":"文本","pattern":"*.py","limit":100,"start_match":1}（按返回的命中序号续查）
+- pwsh: {"command":"PowerShell 命令","cwd":"工作目录","timeout":120,"max_output":8000}（超限保留首尾和错误信息）
 - run_skill_script: {"skill":"技能名","script":"scripts/example.py","args":[],"timeout":120}
 - http_request: {"url":"https://...","method":"GET","headers":{},"body":null,"timeout":60,"max_bytes":100000}
 - register_mcp: {"id":"服务ID","command":"程序路径","args":[],"env":{},"enabled":true}

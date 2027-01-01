@@ -2,7 +2,7 @@
 """护栏：工具设计修正（read_file 双预算/失败语义/确定性枚举/搜索语义/游标闭环）。
 
 保护对象：
-- read_file 按行双预算（50 行 × 30000 字符）截断、截断标记（含行区间与续读起点）、
+- read_file 按字符分页、完整行与超长行的无损续读、
   with_line_numbers / end_line；max_chars 对模型隐藏、执行层硬上限；
 - pwsh / run_skill_script 非零退出码、http_request >=400 → success=False（原恒 True）；
 - list_directory 单入口（glob_files 已并入）：pattern/files_only/recursive/start_after 续枚举；
@@ -11,6 +11,7 @@
 """
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,8 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from naiba.mcp import MCPRegistry  # noqa: E402
+from naiba.core.contracts import READ_FILE_PAGE_CHARS, SEARCH_FILES_PAGE_CHARS  # noqa: E402
+from naiba.core.tool_results import model_visible_result  # noqa: E402
 from naiba.tools.providers import core as core_provider  # noqa: E402
 from naiba.tools.providers.core import _result_success  # noqa: E402
 
@@ -45,7 +48,7 @@ class ReadFileTests(unittest.TestCase):
         return target
 
     def test_many_lines_within_char_budget_reads_all(self) -> None:
-        """行数不设默认上限：内容 ≤ 30000 字符时全量返回（用户实测：>50 行的小文件
+        """行数不设默认上限：内容在预算内时全量返回（用户实测：>50 行的小文件
         曾被行数上限截断、模型被迫多次续读）。"""
         target = self._make([f"line-{i:03d}" for i in range(1, 61)])
         out = core_provider._tool_read_file(self.ctx, {"path": str(target)}, None)
@@ -73,13 +76,35 @@ class ReadFileTests(unittest.TestCase):
         self.assertNotIn("截图", out)  # 无截断标记（已到文件尾）
 
     def test_char_budget_truncates_midline_and_resume_at_cut_line(self) -> None:
-        # 单行远超 30000 字符：按字符截断该行，resume 指向该行本身。
         target = self.tmp / "big.txt"
-        target.write_text(("X" * 40000) + "\n", encoding="utf-8")
-        out = core_provider._tool_read_file(self.ctx, {"path": str(target)}, None)
-        self.assertEqual(out.count("X"), 30000)
-        self.assertIn("第 1 行按字符预算截断", out)
-        self.assertIn("start_line=1", out)
+        source = "第一行\n" + "中文😀abcd" * 6000 + "\n收尾\n"
+        target.write_text(source, encoding="utf-8")
+        args = {"path": str(target)}
+        pages = []
+        for _ in range(10):
+            out = core_provider._tool_read_file(self.ctx, args)
+            self.assertLessEqual(len(out), READ_FILE_PAGE_CHARS)
+            self.assertEqual(model_visible_result("read_file", out), out)
+            text, _, marker = out.partition("\n…（已达读取上限")
+            pages.append(text)
+            if not marker:
+                break
+            line, char = map(int, re.search(r"start_line=(\d+) start_char=(\d+)", marker).groups())
+            if char:
+                self.assertIn("第 2 行按字符预算截断", marker)
+            args.update(start_line=line, start_char=char)
+        self.assertEqual(pages[0], "第一行\n")
+        self.assertEqual("".join(pages), source)
+
+    def test_numbered_lines_and_continuation_share_the_same_budget(self) -> None:
+        target = self._make(["a"] * 5000)
+        out = core_provider._tool_read_file(self.ctx, {"path": str(target), "with_line_numbers": True})
+        self.assertLessEqual(len(out), READ_FILE_PAGE_CHARS)
+        line = int(re.search(r"start_line=(\d+)", out).group(1))
+        self.assertIn(f"{line-1}: a\n", out)
+        self.assertNotIn(f"{line}: a\n", out)
+        self.assertIn("start_char=0", out)
+        self.assertIn("超出", core_provider._tool_read_file(self.ctx, {"path": str(target), "start_char": 99}))
 
     def test_end_line_and_with_line_numbers(self) -> None:
         target = self._make([f"row-{i:02d}" for i in range(1, 20)])
@@ -97,17 +122,20 @@ class ReadFileTests(unittest.TestCase):
         self.assertIn("文件共 2 行", out)
 
     def test_max_chars_hidden_from_schema_and_capped(self) -> None:
-        """max_chars 不得对模型暴露；执行层兼容旧调用但硬上限 30000 字符（防浪费）。"""
+        """max_chars 仅兼容旧调用，传大值也不能绕过分页。"""
         from naiba.tools.registry import build_core_tool_specs
 
         spec = next(item for item in build_core_tool_specs() if item.name == "read_file")
         self.assertNotIn("max_chars", (spec.parameters or {}).get("properties", {}))
+        self.assertIn("start_char", spec.parameters["properties"])
         target = self.tmp / "huge.txt"
         target.write_text(("X" * 40000) + "\n", encoding="utf-8")
         out = core_provider._tool_read_file(
             self.ctx, {"path": str(target), "max_chars": 100000}, None
         )
-        self.assertEqual(out.count("X"), 30000, "执行层必须把 max_chars 封顶在 30000")
+        self.assertLessEqual(len(out), READ_FILE_PAGE_CHARS)
+        self.assertEqual(out, core_provider._tool_read_file(self.ctx, {"path": str(target)}))
+        self.assertIn(f"start_char={out.count('X')}", out)
 
     def test_empty_file(self) -> None:
         target = self.tmp / "empty.txt"
@@ -293,6 +321,49 @@ class SearchSemanticsTests(unittest.TestCase):
             self.assertIn(f"{path}:", out)
         self.assertIn("\n\n", out, "文件块之间必须空行分隔")
         self.assertIn("共 2 处命中，已显示前 2 组", out)
+
+    def test_pages_resume_inside_and_between_files_without_duplicate_matches(self) -> None:
+        for name in ["c", "a", "b"]:
+            (self.tmp / f"{name}.log").write_text(
+                "".join(f"HIT-{name}{i:03d} " + "x" * 96 + "\n" for i in range(105)), encoding="utf-8")
+        args = {"path": str(self.tmp), "query": "HIT-", "pattern": "*.{log,log}", "context_lines": 2, "limit": 1}
+        found = []
+        for _ in range(15):
+            out = core_provider._tool_search_files(self.ctx, args)
+            self.assertLessEqual(len(out), SEARCH_FILES_PAGE_CHARS)
+            self.assertEqual(model_visible_result("search_files", out), out)
+            found.extend(re.findall(r"HIT-([abc]\d{3})", out))
+            cursor = re.search(r"start_match=(\d+)", out)
+            if not cursor:
+                break
+            self.assertEqual(int(cursor.group(1)), len(found) + 1)
+            args["start_match"] = len(found) + 1
+        self.assertEqual(found, [f"{name}{i:03d}" for name in "abc" for i in range(105)])
+        self.assertIn("共 315 处命中", out)
+
+    def test_multiline_regex_continues_past_twenty_matches(self) -> None:
+        self.target.write_text("hi\nthere\n" * 21, encoding="utf-8")
+        args = {"path": str(self.target), "query": r"hi\nthere", "regex": True, "multiline": True}
+        first = core_provider._tool_search_files(self.ctx, args)
+        self.assertIn("start_match=21", first)
+        self.assertIn("match 39-40 行:", first)
+        last = core_provider._tool_search_files(self.ctx, {**args, "start_match": 21})
+        self.assertIn("match 41-42 行:", last)
+        self.assertNotIn("start_match=", last)
+
+    def test_long_matching_line_centres_hit_and_gives_readable_offset(self) -> None:
+        self.target.write_text("A" * 40000 + "\n" + "x" * 18000 + "TARGET" + "b" * 500, encoding="utf-8")
+        out = core_provider._tool_search_files(self.ctx, {
+            "path": str(self.target), "query": "target", "ignore_case": True, "context_lines": 1,
+        })
+        self.assertLessEqual(len(out), SEARCH_FILES_PAGE_CHARS)
+        self.assertIn("TARGET", out)
+        self.assertIn("节选", out)
+        line, char = map(int, re.search(r"start_line=(\d+) start_char=(\d+)", out).groups())
+        raw = core_provider._tool_read_file(self.ctx, {
+            "path": str(self.target), "start_line": line, "start_char": char,
+        })
+        self.assertIn("TARGET", raw)
 
 
 class JobOutputCursorTests(unittest.TestCase):

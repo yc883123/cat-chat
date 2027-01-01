@@ -1,7 +1,7 @@
 """模型对话历史构建与重放（原 server.py build_model_history 族）。
 
 职责：把持久化的消息/metadata（trace、reasoning、attachments、tool_runs）重放成
-模型请求需要的消息序列；保证 DeepSeek 前缀缓存友好的字节稳定（trace 原样复制、
+模型请求需要的消息序列；保证 DeepSeek 前缀缓存友好的字节稳定（工具结果原样回放、
 历史图片完整携带、不可信工具结果统一脱敏）。
 """
 
@@ -446,9 +446,7 @@ def _content_read_tool_outputs(tool_runs: list[dict[str, Any]]) -> str:
     """把某条 assistant 消息里"内容读取类"工具的结果，按**轮次中原生**的
     ``<untrusted_tool_result>`` 格式还原，供模型跨轮引用。
 
-    直接沿用 agent 循环里呈现工具结果的同一格式（同一前缀 + ``json.dumps``），
-    这样跨轮历史的这份内容与上一轮请求里出现的字节一致，DeepSeek 前缀缓存能
-    从上一轮迁移过来，命中率会正常增长；同时不再出现"同一内容两种形态/复制两份"。
+    无 trace 的旧消息沿用 agent 兼容通道的前缀、脱敏与序列化上限，不另设回放预算。
     仅包含 ``CONTENT_READ_TOOLS``，一次性/查询类工具不写入历史。
     模型可见性统一由 ``core.tool_results.model_visible_run`` 负责（arguments/reason
     不进上下文、result 脱敏+截断标记；对存量老消息的未脱敏 result 做二次裁剪）。
@@ -721,6 +719,9 @@ def build_model_history(
                 planned_reasoning = budget.plan([
                     _trace_reasoning_text(entry) for entry in trace
                 ])
+                # 工具输出在首次发给模型时已经限长。回放时改写任意一条都会使其后
+                # 的请求前缀失效。需要缩短上下文时由已有的整理标记或 trace_view 决定。
+                trace_start = len(history)
                 last_replayed: dict[str, Any] | None = None
                 for index, m in enumerate(trace):
                     tmsg = _copy_model_trace_message(m, planned_reasoning[index])
@@ -729,7 +730,7 @@ def build_model_history(
                     history.append(tmsg)
                     last_replayed = tmsg
                 if _cache_debug_enabled():
-                    _debug_replay_digest(trace, f"replay-{replay_seq}", event)
+                    _debug_replay_digest(history[trace_start:], f"replay-{replay_seq}", event)
                 replay_seq += 1
                 already_has_answer = bool(
                     last_replayed is not None

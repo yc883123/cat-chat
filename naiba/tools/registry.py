@@ -12,7 +12,10 @@
 """
 from __future__ import annotations
 
-from naiba.core.contracts import RunContext
+from naiba.core.contracts import (
+    PWSH_DEFAULT_OUTPUT, PWSH_MAX_OUTPUT, READ_FILE_PAGE_CHARS, READ_FILE_START_CHAR,
+    SEARCH_FILES_PAGE_CHARS, SEARCH_FILES_START_MATCH, RunContext,
+)
 from naiba.core.media_types import normalize_media_declaration
 
 from dataclasses import dataclass, field, replace
@@ -424,13 +427,14 @@ def build_core_tool_specs() -> list[ToolSpec]:
     return [
         ToolSpec(
             name="read_file",
-            description="读取文本文件（图片之外）：按行返回，行数不限，单次最多 30000 字符；截断时告知行区间与续读起点。",
+            description=f"按行读取文本文件，单次最多 {READ_FILE_PAGE_CHARS} 字符。超限时按提示续读，长行支持行内偏移。",
             parameters={
                 "type": "object",
                 "properties": {
                     "path": _string("文件绝对路径"),
-                    "max_lines": {"type": "integer", "description": "最多读取行数（缺省不限；字符预算 30000 封顶）"},
+                    "max_lines": {"type": "integer", "description": "最多读取行数（缺省只按字符预算分页）"},
                     "start_line": {"type": "integer", "description": "从第几行开始读取（1 起始；截断提示中的续读起点）", "default": 1},
+                    READ_FILE_START_CHAR: {"type": "integer", "description": "仅在起始行跳过的字符数，用于续读超长行", "default": 0},
                     "end_line": {"type": "integer", "description": "读取到第几行（含该行；缺省读满预算）"},
                     "with_line_numbers": {"type": "boolean", "description": "是否输出行号前缀（精确引用行时用）", "default": False},
                 },
@@ -480,14 +484,15 @@ def build_core_tool_specs() -> list[ToolSpec]:
         ),
         ToolSpec(
             name="search_files",
-            description="在目录中按文本或正则搜索（默认区分大小写；支持上下文与多行模式）。path 可传单个文件。",
+            description=f"搜索目录或单个文件，默认区分大小写，支持正则与上下文。每次最多 {SEARCH_FILES_PAGE_CHARS} 字符，按提示翻页。",
             parameters={
                 "type": "object",
                 "properties": {
                     "path": _string("文件或目录的绝对路径（留空=工作区根；传文件=只搜索该文件）", ""),
                     "query": _string("文本关键字或正则表达式（必填）"),
                     "pattern": {"type": "string", "description": "文件名 glob（path 为目录时生效；传文件时可忽略）", "default": "*"},
-                    "limit": {"type": "integer", "default": 100},
+                    "limit": {"type": "integer", "description": "本次最多显示的命中文件数", "default": 100},
+                    SEARCH_FILES_START_MATCH: {"type": "integer", "description": "从第几处命中开始（1 起始），翻页时其他查询条件保持不变", "default": 1},
                     "max_file_size": {"type": "integer", "description": "搜索时单个文件大小上限（字节），超限跳过并计入汇总，默认 5MB", "default": 5242880},
                     "regex": {"type": "boolean", "description": "query 是否按正则解析（默认 false，按普通子串）", "default": False},
                     "ignore_case": {"type": "boolean", "description": "忽略大小写（子串与正则模式统一生效；默认区分大小写）", "default": False},
@@ -528,7 +533,7 @@ def build_core_tool_specs() -> list[ToolSpec]:
                     "command": _string("PowerShell 命令"),
                     "cwd": _string("工作目录", ""),
                     "timeout": {"type": "integer", "default": 120},
-                    "max_output": {"type": "integer", "description": "最多返回的输出字符数", "default": 50000},
+                    "max_output": {"type": "integer", "description": f"输出字符数上限（最多 {PWSH_MAX_OUTPUT}），超限保留首尾和错误信息", "default": PWSH_DEFAULT_OUTPUT},
                 },
                 "required": ["command"],
             },
@@ -1058,10 +1063,10 @@ def build_job_tool_specs() -> list[ToolSpec]:
 
 def build_harness_alias_specs() -> list[ToolSpec]:
     return [
-        ToolSpec(name="read", description="Harness 兼容别名：读取文件。", parameters={"type":"object","properties":{"path":_string("文件路径"),"max_lines":{"type":"integer","default":50},"start_line":{"type":"integer","description":"从第几行开始读取（1 起始），默认 1","default":1}},"required":["path"]}, side_effect=False, retryable=True, timeout=60, permission="confirm"),
+        ToolSpec(name="read", description="Harness 兼容别名：读取文件。", parameters={"type":"object","properties":{"path":_string("文件路径"),"max_lines":{"type":"integer"},"start_line":{"type":"integer","description":"从第几行开始读取（1 起始），默认 1","default":1},READ_FILE_START_CHAR:{"type":"integer","description":"起始行内跳过的字符数","default":0}},"required":["path"]}, side_effect=False, retryable=True, timeout=60, permission="confirm"),
         ToolSpec(name="write", description="Harness 兼容别名：写入文件。", parameters={"type":"object","properties":{"path":_string("文件路径"),"content":{"type":"string"},"append":{"type":"boolean","default":False}},"required":["path","content"]}, side_effect=True, retryable=False, timeout=60, permission="confirm"),
         ToolSpec(name="edit", description="Harness 兼容别名：精确编辑文件。", parameters={"type":"object","properties":{"path":_string("文件路径"),"old_text":{"type":"string"},"new_text":{"type":"string"},"all":{"type":"boolean","default":False}},"required":["path","old_text","new_text"]}, side_effect=True, retryable=False, timeout=60, permission="confirm"),
-        ToolSpec(name="grep", description="Harness 兼容别名：搜索文本。", parameters={"type":"object","properties":{"path":_string("根目录",""),"query":_string("搜索文本"),"pattern":_string("文件模式","*"),"limit":{"type":"integer","default":100}},"required":["query"]}, side_effect=False, retryable=True, timeout=60, permission="confirm"),
+        ToolSpec(name="grep", description="Harness 兼容别名：搜索文本。", parameters={"type":"object","properties":{"path":_string("根目录",""),"query":_string("搜索文本"),"pattern":_string("文件模式","*"),"limit":{"type":"integer","default":100},SEARCH_FILES_START_MATCH:{"type":"integer","description":"从第几处命中开始","default":1}},"required":["query"]}, side_effect=False, retryable=True, timeout=60, permission="confirm"),
     ]
 
 

@@ -27,6 +27,10 @@ from typing import Any, Callable
 
 from naiba import net as net_io
 from naiba.core.attachments import resolve_show_media_target
+from naiba.core.contracts import (
+    PWSH_DEFAULT_OUTPUT, PWSH_MAX_OUTPUT, READ_FILE_PAGE_CHARS, READ_FILE_START_CHAR,
+    SEARCH_FILES_PAGE_CHARS, SEARCH_FILES_START_MATCH,
+)
 from naiba.core.diagnostics import _permission_debug_enabled
 from naiba.core.paths import path_within, path_within_any, within_detail
 from naiba.tools.registry import (
@@ -90,6 +94,39 @@ def _stop_process(process: subprocess.Popen) -> None:
         process.kill()
     except Exception:  # noqa: BLE001
         pass
+
+
+def _pwsh_output(stdout: str, stderr: str, max_output: int) -> str:
+    """给 stderr 单独留位，避免长 stdout 把命令失败原因挤掉。"""
+    if not max_output:
+        return ""
+    limit = min(max_output, PWSH_MAX_OUTPUT)
+    output = (stdout + ("\n" + stderr if stderr else "")).strip()
+    if len(output) <= limit:
+        return output
+    if limit <= 400:
+        # 调用者明确只要很短的预览时，元信息也不能挤占整段输出。
+        marker = "…（已截断）…" if limit >= 32 else "…"
+        head = (limit - len(marker)) // 2
+        return output[:head] + marker + output[len(output) - (limit - len(marker) - head):]
+
+    def excerpt(text: str, size: int) -> str:
+        if len(text) <= size:
+            return text
+        head = size // 2
+        tail = text[len(text) - (size - head):]
+        return f"{text[:head]}\n…（省略 {len(text) - size} 字符）…\n{tail}"
+
+    # 预留两段截断标记和续查提示。两条流各分一半，短的一侧把余量让给另一侧。
+    budget = limit - 200
+    err_size = min(len(stderr), max(budget // 2, budget - len(stdout)))
+    parts = []
+    if stdout:
+        parts.append("[stdout]\n" + excerpt(stdout, budget - err_size))
+    if stderr:
+        parts.append("[stderr]\n" + excerpt(stderr, err_size))
+    parts.append("（输出已截断。可查原日志，或对只读查询用 Select-Object -Skip N -First M 分段。不要重复执行有副作用的命令。）")
+    return "\n".join(parts)
 
 
 def _run_streaming_command(
@@ -200,7 +237,6 @@ def _run_streaming_command(
 
     stdout_text = "\n".join(out_lines)
     stderr_text = "\n".join(err_lines)
-    output = (stdout_text + ("\n" + stderr_text if stderr_text else "")).strip()
     note = ""
     if cancelled or (cancel_event is not None and cancel_event.is_set()):
         returncode = -1
@@ -211,6 +247,9 @@ def _run_streaming_command(
     prefix = f"exit_code={returncode}\n"
     if note:
         prefix += f"{note}\n"
+    if tool == "pwsh":
+        return prefix + _pwsh_output(stdout_text, stderr_text, max_output)
+    output = (stdout_text + ("\n" + stderr_text if stderr_text else "")).strip()
     return prefix + output[:max_output]
 
 
@@ -426,11 +465,7 @@ def _looks_binary(head: bytes) -> bool:
 
 
 def _tool_read_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[dict[str, Any]] | None = None) -> str:
-    """按行读取文本文件：行数不设默认上限，字符预算 30000 截断并返回可续读提示。
-
-    预算：max_chars（默认/硬上限 30000 字符）唯一强制上限——内容不超预算时无论多少行
-    都全量返回；模型显式传入 max_lines 时保留行数限制（兼容旧调用）。单行超过字符预算
-    时按字符截断该行。截断时尾部标记实际返回的行区间与续读起点（start_line），模型无需猜测。
+    """按字符预算分页，优先返回完整行；单行超限时用 start_line + start_char 续读。
 
     二进制防护：UTF-8 replace 直读会把 PDF/ZIP/图片的二进制灌成乱码进模型上下文——
     先嗅探（NUL + 控制字符比例），命中则明确报错并按文件类型给出工具引导。
@@ -474,14 +509,12 @@ def _tool_read_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[
             "如确需读取内容，可用 pwsh 提取（如 txt/无文本层文件的解码），"
             "或让用户转换为文本/图片后再处理。"
         )
+    # 旧调用的 max_chars 只允许缩小单次读取量。行号与续读说明也要放得下。
+    max_chars = READ_FILE_PAGE_CHARS - 160
     try:
-        # max_chars 对模型隐藏（schema 不含该参数）：执行层仍兼容旧调用，但硬上限
-        # 30000 字符，防止任何入口把单次读取撑到超出预算（浪费上下文与 token）。
-        max_chars = min(max(int(args.get("max_chars", 30000)), 100), 30000)
+        max_chars = min(max(int(args.get("max_chars", max_chars)), 100), max_chars)
     except (TypeError, ValueError):
-        max_chars = 30000
-    # max_lines 缺省不限：内容 ≤ 30000 字符时全量返回（用户实测：>50 行但 <30000 字符
-    # 的文件被行数上限截断，模型被迫多次续读）。显式传参时仍生效（1..5000）。
+        pass
     try:
         max_lines_raw = args.get("max_lines")
         max_lines = None if max_lines_raw in (None, "") else min(max(int(max_lines_raw), 1), 5000)
@@ -491,6 +524,7 @@ def _tool_read_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[
         start_line = max(1, int(args.get("start_line") or 1))
     except (TypeError, ValueError):
         start_line = 1
+    start_char = max(0, int(args.get(READ_FILE_START_CHAR) or 0))
     end_line = None
     if args.get("end_line") is not None:
         try:
@@ -505,6 +539,8 @@ def _tool_read_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[
         return "（文件为空）"
     if start_line > total_lines:
         return f"（文件共 {total_lines} 行，start_line={start_line} 已超出范围，请在 1-{total_lines} 之间选取）"
+    if start_char >= len(lines[start_line - 1]):
+        return f"（start_char={start_char} 已超出第 {start_line} 行的范围，请核对文件内容或从 start_char=0 开始）"
     limit_idx = total_lines
     if end_line is not None:
         if end_line < start_line:
@@ -512,42 +548,29 @@ def _tool_read_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[
         limit_idx = min(total_lines, end_line)
 
     chosen: list[str] = []
-    chars = 0
-    truncated = False
-    cut_line_no = 0
+    remaining = max_chars
+    next_char = 0
     for idx in range(start_line - 1, limit_idx):
         if max_lines is not None and len(chosen) >= max_lines:
-            truncated = True
             break
-        remaining = max_chars - chars
-        if remaining <= 0:
-            truncated = True
-            break
+        prefix = f"{idx + 1}: " if with_numbers else ""
+        offset = start_char if idx == start_line - 1 else 0
         line = lines[idx]
-        if len(line) > remaining:
-            # 字符预算触达：当前行按余量截断（去掉行尾换行，避免半行+标记粘连）
-            chosen.append(line[:remaining].rstrip("\n"))
-            truncated = True
-            cut_line_no = idx + 1
+        if len(prefix) + len(line) - offset > remaining:
+            if not chosen:
+                # 只有一行本身放不下时才拆开它。行内偏移按原文计，不能把行号算进去。
+                next_char = offset + remaining - len(prefix)
+                chosen.append(prefix + line[offset:next_char])
             break
-        chosen.append(line)
-        chars += len(line)
-
-    if with_numbers:
-        text = "".join(f"{start_line + i}: {line}" for i, line in enumerate(chosen))
+        chosen.append(prefix + line[offset:])
+        remaining -= len(chosen[-1])
     else:
-        text = "".join(chosen)
-    if not truncated:
-        return text
-    last_displayed = cut_line_no if cut_line_no else start_line + len(chosen) - 1
-    resume = cut_line_no if cut_line_no else last_displayed + 1
-    details = [
-        f"…（已达读取上限：文件共 {total_lines} 行，已返回第 {start_line}-{last_displayed} 行",
-    ]
-    if cut_line_no:
-        details.append(f"；第 {cut_line_no} 行按字符预算截断")
-    details.append(f"；如需继续请用 start_line={resume} 重读）")
-    return text + "\n" + "".join(details)
+        return "".join(chosen)
+    last = start_line + len(chosen) - 1
+    resume = last if next_char else last + 1
+    cut = f"；第 {last} 行按字符预算截断" if next_char else ""
+    return ("".join(chosen) + f"\n…（已达读取上限：文件共 {total_lines} 行，已返回第 {start_line}-{last} 行"
+            f"{cut}；如需继续请用 start_line={resume} start_char={next_char} 续读）")
 
 
 def _tool_write_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[dict[str, Any]] | None = None) -> str:
@@ -631,97 +654,85 @@ def _expand_glob_braces(pattern: str) -> list[str]:
 
 
 def _search_one_file(
-    path: Path,
-    content: str,
-    query: str,
-    regex: bool,
-    ignore_case: bool,
-    context_lines: int,
-    multiline: bool,
-    compiled=None,
-) -> tuple[str | None, int]:
-    """单文件搜索：子串与正则两条路；正则另支持多行与上下文。命中返回（文本，命中数），未命中 (None, 0)。
+    path: Path, content: str, query: str, *, compiled, ignore_case: bool,
+    context_lines: int, multiline: bool, skip: int, budget: int,
+) -> tuple[str, int, int]:
+    """返回本页文件块、该文件命中数、实际展示数。每页只缓存需要显示的命中位置。"""
+    hits = shown = 0
+    rows: list[str] = []
+    header = f"{path}:"
 
-    输出统一为「表头独占一行印路径 + 其后只带行号」（``{行号}: {内容}``，与
-    ``read_file`` 的 ``with_line_numbers`` 同口径），路径不在每行重复。
-    子串模式与正则模式统一受 ignore_case 控制（默认区分大小写——语义不再随模式突变）。
-    """
-    # ---- 多行正则：跨行匹配，输出命中块与所在行范围 ----
-    if regex and multiline:
-        spans = [(m.start(), m.end()) for m in compiled.finditer(content)]
-        if not spans:
-            return None, 0
-        line_breaks = [index for index, char in enumerate(content) if char == "\n"]
-        import bisect
+    def append_hit(block: str) -> bool:
+        nonlocal shown, budget
+        cost = len(block) + 1 + (0 if rows else len(header))
+        if cost > budget:
+            return False
+        rows.append(block)
+        shown += 1
+        budget -= cost
+        return True
 
-        def _line_of(offset: int) -> int:
-            return 1 + bisect.bisect_left(line_breaks, offset)
-
-        blocks: list[str] = []
+    if compiled and multiline:
+        spans = []
+        for hits, match in enumerate(compiled.finditer(content), 1):
+            if skip < hits <= skip + 20:
+                spans.append(match.span())
+        header += f"（{hits} 处命中）"
+        previous, line_no = 0, 1
         for start, end in spans:
-            start_line = _line_of(start)
-            end_line = _line_of(end - 1) if end > start else start_line
-            snippet = content[start:end].replace("\n", "\\n")
-            snippet = snippet[:600] + ("…" if len(snippet) > 600 else "")
-            blocks.append(f"  match {start_line}-{end_line} 行: {snippet}")
-            if len(blocks) >= 20:
-                blocks.append("  ... 命中过多，已截断")
+            line_no += content.count("\n", previous, start)
+            previous = start
+            end_line = line_no + content.count("\n", start, max(start, end - 1))
+            snippet = content[start:min(end, start + 601)].replace("\n", "\\n")
+            if len(snippet) > 600:
+                col = start - content.rfind("\n", 0, start) - 1
+                snippet = snippet[:600] + f"…（节选，read_file start_line={line_no} start_char={col}）"
+            if not append_hit(f"  match {line_no}-{end_line} 行: {snippet}"):
                 break
-        return f"{path}:（{len(spans)} 处命中）\n" + "\n".join(blocks), len(spans)
-    # ---- 逐行匹配（子串或正则），支持上下文 ----
-    lines = content.splitlines()
-    hits: list[int] = []
-    if regex:
-        for index, line in enumerate(lines):
-            if compiled.search(line):
-                hits.append(index)
     else:
-        needle = query if not ignore_case else query.lower()
+        # 逐行模式按命中行翻页。多看一个位置，防止下一页首个命中混进本页上下文。
+        lines = content.splitlines()
+        needle = query.lower() if ignore_case else query
+        positions = []
+        last = -1
         for index, line in enumerate(lines):
-            candidate = line if not ignore_case else line.lower()
-            if needle in candidate:
-                hits.append(index)
-    if not hits:
-        return None, 0
-    if context_lines <= 0:
-        # 表头独占一行印路径，其后每行只有 `{行号}: {内容}`——与 read_file 的
-        # with_line_numbers 同一口径。此前每行重复印一遍绝对路径：命中 N 行就重复 N 次，
-        # 而模型可见结果有 30000 字符硬预算（core.tool_results.MODEL_RESULT_MAX_CHARS），
-        # 长路径 + 多命中时预算先被路径吃光，真正的命中内容反而被截断。
-        rows = [f"{path}:"]
-        for index in hits[:100]:
-            rows.append(f"{index + 1}: {lines[index].strip()[:500]}")
-        if len(hits) > 100:
-            rows.append(f"... 共 {len(hits)} 处命中，仅显示前 100 处")
-        return "\n".join(rows), len(hits)
-    # 带上下文：命中行距不超过 2*context+1 的相邻命中合为一块，避免重复打印同一上下文。
-    # 同一文件只印一次表头，块内行同样只带行号（去重口径与无上下文分支一致）。
-    bodies: list[str] = []
-    shown = 0
-    runs: list[list[int]] = []
-    current: list[int] = []
-    for index in hits:
-        if current and index - current[-1] > context_lines * 2 + 1:
-            runs.append(current)
-            current = []
-        current.append(index)
-    if current:
-        runs.append(current)
-    for run in runs:
-        first = max(0, run[0] - context_lines)
-        last = min(len(lines) - 1, run[-1] + context_lines)
-        # 行号是 1 基（`line_no + 1`）：本分支历史上印的是 enumerate 的 0 基下标，比无上下文
-        # 分支与 read_file 少 1，模型照着它传 start_line 就会读错一行。
-        body = [f"{line_no + 1}: {lines[line_no]}" for line_no in range(first, last + 1)]
-        bodies.append("\n".join(body))
-        shown += len(run)
-        if shown >= 100:
-            bodies[-1] += f"\n... 已显示 {shown} 处命中，剩余省略"
-            break
-    # 表头独占一行且**紧跟**首个上下文块（与无上下文分支同口径）：表头若也塞进
-    # `"\n\n".join`，路径与首个块之间就会多出一个空行——同一函数两条分支两种排版，
-    # 「哪几行属于哪个文件」反而更难读。
-    return f"{path}:\n" + "\n\n".join(bodies), len(hits)
+            if compiled:
+                match = compiled.search(line)
+                if not match:
+                    continue
+                col = match.start()
+            else:
+                col = (line.lower() if ignore_case else line).find(needle)
+                if col < 0:
+                    continue
+            hits += 1
+            if hits <= skip:
+                last = index
+            elif len(positions) < 101:
+                positions.append((index, col))
+
+        for i, (index, col) in enumerate(positions[:100]):
+            first = max(last + 1, index - context_lines)
+            following = positions[i + 1][0] if i + 1 < len(positions) else len(lines)
+            end = min(following, index + context_lines + 1)
+            block = []
+            for n in range(first, end):
+                line = lines[n]
+                if n == index and len(line) > 500:
+                    # 只印行首可能完全看不到命中。窗口贴近命中位置，给出原文行内起点。
+                    offset = max(0, min(col - 100, len(line) - 500))
+                    snippet = line[offset:offset + 500]
+                    line = f"{snippet}（节选，read_file start_line={n + 1} start_char={offset}）"
+                elif n != index and len(line) > 200:
+                    line = line[:200] + "…"
+                elif not context_lines:
+                    line = line.strip()
+                block.append(f"{n + 1}: {line}")
+            gap = "\n" if context_lines and rows and first > last + 1 else ""
+            if not append_hit(gap + "\n".join(block)):
+                break
+            last = end - 1
+    return ("\n".join([header, *rows]) if rows else ""), hits, shown
 
 
 def _tool_search_files(ctx: ToolContext, args: dict[str, Any], active_skills: list[dict[str, Any]] | None = None) -> str:
@@ -748,80 +759,99 @@ def _tool_search_files(ctx: ToolContext, args: dict[str, Any], active_skills: li
         except re.error as exc:
             raise ValueError(f"正则无效：{exc}") from exc
 
-    def _search_single_file(path: Path) -> tuple[str | None, int]:
-        try:
-            content = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return None, 0
-        if not content:
-            return None, 0
-        return _search_one_file(
-            path, content, query, regex=regex,
-            ignore_case=ignore_case, context_lines=context_lines,
-            multiline=multiline, compiled=compiled if regex else None,
-        )
-
-    # path 指向单个文件时：直接在该文件内搜索（pattern 仅目录模式下生效）。
-    # 此前把文件路径静默当"空目录"处理，导致"未找到匹配内容"的误导性空结果、
-    # 模型误以为文件被跳过/编码问题而反复试错。
-    if root.is_file():
-        found, hits = _search_single_file(root)
-        if found:
-            return found + (f"\n共 {hits} 处命中。" if hits else "")
-        return "未找到匹配内容"
-
+    start_match = max(1, int(args.get(SEARCH_FILES_START_MATCH) or 1))
+    # 固定顺序并合并重叠 glob，保证目录未变时同一命中序号不会在翻页间漂移。
+    single = root.is_file()
+    paths = [root] if single else sorted(
+        {p for pat in _expand_glob_braces(pattern) for p in root.rglob(pat) if p.is_file()}, key=str,
+    )
     matches: list[str] = []
-    total_hits = 0
-    skipped_large = 0
-    for pat in _expand_glob_braces(pattern):
-        if len(matches) >= limit:
-            break
-        for path in root.rglob(pat):
-            if not path.is_file():
-                continue
-            if path.stat().st_size > max_file_size:
+    seen = shown = skipped_large = unreadable = 0
+    remaining = SEARCH_FILES_PAGE_CHARS - 300  # 汇总、跳过计数与下一页参数
+    more = False
+    for path in paths:
+        try:
+            if not single and path.stat().st_size > max_file_size:
                 skipped_large += 1
                 continue
-            found, hits = _search_single_file(path)
-            if found:
-                matches.append(found)
-                total_hits += hits
-                if len(matches) >= limit:
-                    break
+            content = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            unreadable += 1
+            continue
+        if not content:
+            continue
+        skip = max(0, start_match - 1 - seen)
+        block, hits, count = _search_one_file(
+            path, content, query, compiled=compiled, ignore_case=ignore_case,
+            context_lines=context_lines, multiline=multiline, skip=skip,
+            budget=remaining if len(matches) < limit else 0,
+        )
+        seen += hits
+        if block:
+            matches.append(block)
+            remaining -= len(block) + 2
+            shown += count
+        if skip + count < hits:
+            if not matches:
+                raise ValueError("首处命中及其路径超过显示上限，请减少 context_lines 或缩短搜索路径")
+            more = True
+            break
+
     summary = []
-    if total_hits:
-        summary.append(f"共 {total_hits} 处命中，已显示前 {len(matches)} 组")
+    if more:
+        summary.append(f"本页显示第 {start_match}-{start_match + shown - 1} 处命中，结果已截断"
+                       f"；保持查询条件不变，用 start_match={start_match + shown} 继续搜索")
+    elif shown and start_match > 1:
+        summary.append(f"共 {seen} 处命中，本页显示第 {start_match}-{seen} 处")
+    elif shown:
+        summary.append(f"共 {seen} 处命中" + ("" if single else f"，已显示前 {len(matches)} 组"))
     if skipped_large:
         summary.append(f"已跳过 {skipped_large} 个超过 {max_file_size} 字节的文件")
-    # 文件块之间空行分隔：每个块的表头已独占一行，再挤在相邻行上会让「哪几行属于哪个文件」
-    # 读不出来（跨文件命中越多越明显）。
-    body = "\n\n".join(matches) or ("未找到匹配内容" if not summary else "未找到匹配内容（详情见汇总）")
+    if unreadable:
+        summary.append(f"有 {unreadable} 个文件无法读取")
+    body = "\n\n".join(matches)
+    if not body:
+        body = f"共 {seen} 处命中，start_match={start_match} 已超出范围" if start_match > 1 else "未找到匹配内容"
     return body + (("\n" + "；".join(summary) + "。") if summary else "")
 
 
-def _render_unified_diff(path: Path, before: str, after: str, max_lines: int = 60) -> str:
-    """用 difflib 生成紧凑 unified diff（改动前后各一行上下文），供模型自审。
+EDIT_DIFF_MAX_CHARS = 4_000
 
-    只输出前 max_lines 行，超出部分截断，避免撑爆上下文。
-    """
+
+def _render_unified_diff(path: Path, before: str, after: str, max_lines: int = 60) -> str:
+    """只限制 diff 预览（含标题与提示），不截断写入内容或替换摘要。"""
     import difflib
 
     if before == after:
         return ""
-    lines = list(
-        difflib.unified_diff(
-            before.splitlines(keepends=True),
-            after.splitlines(keepends=True),
-            fromfile=str(path),
-            tofile=str(path),
-            n=1,
-        )
+    diff = difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile=str(path), tofile=str(path), n=1,
     )
-    head = ["\n改动 diff（- 删除行 / + 新增行）："]
-    head.append("".join(lines[:max_lines]).rstrip("\n"))
-    if len(lines) > max_lines:
-        head.append(f"... diff 共 {len(lines)} 行，仅显示前 {max_lines} 行")
-    return "\n".join(head)
+    heading = "\n改动 diff（- 删除行 / + 新增行）：\n"
+    lines = []
+    total_lines = total_chars = 0
+    for total_lines, line in enumerate(diff, 1):
+        # 统一以换行分隔，避免无末尾换行的文件把 -/+ 两行粘在一起。
+        total_chars += len(line) - int(line.endswith("\n")) + int(total_lines > 1)
+        if total_lines <= max_lines:
+            lines.append(line[:EDIT_DIFF_MAX_CHARS].removesuffix("\n"))
+    if total_lines <= max_lines and len(heading) + total_chars <= EDIT_DIFF_MAX_CHARS:
+        return heading + "\n".join(lines)
+
+    note = (f"\n…（diff 已截断，共 {total_lines} 行、{total_chars} 字符，"
+            f"显示前 {len(lines)} 行中的 {{}} 字符）")
+    remaining = EDIT_DIFF_MAX_CHARS - len(heading) - len(note.format(EDIT_DIFF_MAX_CHARS)) - (len(lines) - 1)
+    # 短行先原样保留，剩余预算由长行平分，避免单行 JSON 的删除行挤掉整条新增行。
+    clipped = 0
+    for used, index in enumerate(sorted(range(len(lines)), key=lambda i: len(lines[i]))):
+        width = remaining // (len(lines) - used)
+        if len(lines[index]) > width:
+            lines[index] = lines[index][:width - 1] + "…"
+            clipped += 1
+        remaining -= len(lines[index])
+    body = "\n".join(lines)
+    return heading + body + note.format(len(body) - clipped)
 
 
 def _tool_edit_file(ctx: ToolContext, args: dict[str, Any], active_skills: list[dict[str, Any]] | None = None) -> str:
@@ -856,7 +886,7 @@ def _tool_pwsh(
         raise ValueError("command 不能为空")
     cwd = _resolve_tool_path(ctx, args.get("cwd"), default_workspace=True)
     timeout = min(max(int(args.get("timeout", ctx.command_timeout)), 1), 900)
-    max_output = min(max(int(args.get("max_output", 50000)), 0), 200000)
+    max_output = min(max(int(args.get("max_output", PWSH_DEFAULT_OUTPUT)), 0), PWSH_MAX_OUTPUT)
     return _run_streaming_command(
         [
             "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",

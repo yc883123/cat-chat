@@ -37,6 +37,14 @@ HISTORY_HAS_MORE = "has_more"
 HISTORY_BEFORE = "before"
 HISTORY_MAX_PAGE_SIZE = 200
 
+# 工具分页由执行端完成，给续读坐标、搜索汇总和命令诊断留出空间，避免下游再次截断。
+READ_FILE_PAGE_CHARS = 12_000
+READ_FILE_START_CHAR = "start_char"  # start_line 行内跳过的字符数，0 起始
+SEARCH_FILES_PAGE_CHARS = 8_000
+SEARCH_FILES_START_MATCH = "start_match"  # 同一查询中的命中序号，1 起始
+PWSH_DEFAULT_OUTPUT = 8_000
+PWSH_MAX_OUTPUT = 12_000
+
 # POST /api/imaging/clean：显式模式仅限单个目录。缺省沿用按阈值保留历史的旧行为。
 CACHE_CLEAN_MODE = "mode"
 CACHE_CLEAN_UNUSED = "unused"

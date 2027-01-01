@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from naiba.tools.providers import core  # noqa: E402
+from naiba.core.contracts import PWSH_DEFAULT_OUTPUT, PWSH_MAX_OUTPUT  # noqa: E402
+from naiba.core.tool_results import model_visible_result  # noqa: E402
 
 CHILD_PRINTS_THREE_LINES = (
     "import sys\n"
@@ -64,6 +66,33 @@ class StreamingCommandTests(unittest.TestCase):
         result = _run([sys.executable, "-c", "import sys; sys.exit(3)"])
         self.assertTrue(result.startswith("exit_code=3\n"), result[:80])
         self.assertFalse(core._result_success("pwsh", result))
+
+    def test_large_stdout_and_stderr_retain_diagnostics_and_status(self):
+        script = (
+            "import sys\n"
+            "print('output-begin' + 'x' * 80000 + 'output-end')\n"
+            "print('error-begin' + 'y' * 45000 + 'error-end', file=sys.stderr)\n"
+            "sys.exit(17)\n"
+        )
+        result = _run([sys.executable, "-u", "-c", script])
+        self.assertTrue(result.startswith("exit_code=17\n"))
+        self.assertFalse(core._result_success("pwsh", result))
+        self.assertLessEqual(len(result), PWSH_MAX_OUTPUT)
+        self.assertEqual(model_visible_result("pwsh", result), result)
+        for marker in ("output-begin", "output-end", "error-begin", "error-end", "已截断", "只读查询"):
+            self.assertIn(marker, result)
+
+    def test_pwsh_respects_short_budgets_and_preserves_short_errors(self):
+        stdout = "begin" + "z" * 30000
+        for size in (0, 1, 12, 64, 201, 512, PWSH_DEFAULT_OUTPUT):
+            with self.subTest(size=size):
+                out = core._pwsh_output(stdout, "ERROR-42", size)
+                self.assertLessEqual(len(out), size)
+                if size >= 64:
+                    self.assertIn("ERROR-42", out)
+                    self.assertIn("begin", out)
+                    self.assertIn("截断", out)
+        self.assertEqual(core._pwsh_output("ok", "warning", 100), "ok\nwarning")
 
     def test_without_sink_behaviour_is_unchanged(self):
         result = _run([sys.executable, "-c", "print('hello')"])

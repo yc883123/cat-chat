@@ -676,7 +676,7 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
     if (warning) {
       showContextWarning(warning.percent, warning.threshold, {
         mode: 'send',
-        onContinue: () => { void sendChatMessage(textOverride, { skipContextWarning: true, cardSource }); },
+        onContinue: () => { void sendChatMessage(textOverride, { skipContextWarning: true, cardSource, choiceSource }); },
       });
       return;
     }
@@ -817,6 +817,11 @@ export async function sendChatMessage(textOverride = '', { skipContextWarning = 
   // 乐观插入的这轮同步进数组，刻度轨才会立刻多出这一条。
   state.messages = [...(state.messages || []), optimisticUser];
   const row = createRunRow({ id: '', kind: 'chat' });
+  // 关闭提醒后再点发送，和直接点「继续发送」算同一次提醒。
+  if (skipContextWarning || (conversationId && state.contextWarningBeforeSend === conversationId)) {
+    row.dataset.contextWarningShown = '1';
+    state.contextWarningBeforeSend = '';
+  }
   const controller = new AbortController();
   const runGeneration = ++state.runGeneration; // 本段对话流的新一代
   state.abortController = controller;

@@ -4,7 +4,7 @@
 
 import { $, $$, api, escapeHtml, state, toast } from "./01-core.js";
 import { markdown } from "./02-markdown.js";
-import { setContextUsage, toolMediaMarkup, updateContextComposerLock, updateContextUsage, usageMarkup } from "./03-media.js";
+import { dismissContextWarning, noteContextCompaction, setContextUsage, toolMediaMarkup, updateContextComposerLock, updateContextUsage, usageMarkup } from "./03-media.js";
 import { fillContextResetSeed, getStreamingProseSegment, messageElement, moveBottomProseInline, refreshFirstTurnCard, replaceWithMessage, scheduleStreamingMarkdown, scrollToBottom } from "./04-messages.js";
 import { loadTasks, renderPermissionModeSwitch } from "./06-tasks-plans.js";
 import { effectiveModelReasoningEffort, selectedProvider, updateUnloadModelButton } from "./07-models-agents.js";
@@ -1287,16 +1287,12 @@ export function clearCompactionIndicator(row = state.runRow) {
   $('#contextUsageRing')?.classList.remove('compaction-running');
 }
 
-function handleCompactionEvent(event, { setActivity, row }) {
+function handleCompactionEvent(event, { setActivity, row, runId }) {
   const action = String(event.action || '');
   const runtimeStatus = $('#runtimeStatus');
   const ring = $('#contextUsageRing');
-  if (action === 'hint') {
-    setActivity('');
-    clearCompactionIndicator(row);
-    toast('上下文接近上限：可在「设置 → 运行设置」把自动整理设为「自动整理」，或点消息上的「新会话」重开上下文');
-    return false;
-  }
+  noteContextCompaction(event, row, runId);
+  if (action === 'hint' || action === 'skipped') return false;
   if (action === 'started') {
     if (row) row.classList.add('compaction-running');
     runtimeStatus?.classList.add('compaction-running');
@@ -1310,7 +1306,7 @@ function handleCompactionEvent(event, { setActivity, row }) {
     if (action === 'failed') {
       const message = event.message || '上下文整理没有完成，本轮将沿用原上下文继续。';
       setActivity(message);
-      toast(message);
+      toast(`${message} 可在本轮结束后从用量圆环选择「本地精简上下文」。`);
       return false;
     }
     const contextTokens = Number(event.context_tokens);
@@ -1344,6 +1340,7 @@ function handleCompactionEvent(event, { setActivity, row }) {
 
 function handleContextFullEvent() {
   // 上下文已达上限：后端已阻止本次请求，立即锁定输入并提示新建对话。
+  dismissContextWarning();
   state.contextAtCeiling = true;
   updateContextComposerLock(Boolean(state.chatBusy));
 }

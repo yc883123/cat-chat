@@ -128,10 +128,7 @@ export function sessionDividerElement(message) {
   return row;
 }
 
-// 「自动整理上下文」卡片：标在**被整理区间最后一条消息**的 metadata 上（compaction），
-// 渲染在该消息正下方。语义 = 此线以上的消息已被替换成一份本地摘要，仍在模型上下文里；
-// 聊天记录一条不删，点「撤销整理」可让它们重新进入上下文。
-// 摘要由本地抽取生成（不调用任何模型），卡内可展开查看原文。
+// 整理卡放在被整理区间最后一条消息下方，可展开核对模型摘要或本地摘录、撤销整理。
 export function compactionCardElement(message) {
   const info = (message.metadata || {}).compaction || (message.metadata || {}).trace_view || {};
   const at = Number(info.at || message.created_at || 0);
@@ -139,6 +136,10 @@ export function compactionCardElement(message) {
   const summary = String(info.summary || '');
   const region = Number(info.region_messages || 0);
   const freed = Number(info.freed_est || 0);
+  // 本地估算可能包含超出窗口的完整工具记录，直接展示摘录大小，避免「节省」超过窗口。
+  const tokenDetail = info.generator === 'local-extract' && info.context_tokens_after > 0
+    ? ` · 摘录约 ${Number(info.context_tokens_after).toLocaleString()} tokens`
+    : freed ? ` · 约省 ${freed} tokens` : '';
   // 生成方式如实说明：模型总结 vs 本地抽取（旧版本写入的标记是本地抽取）。
   const modelName = String(info.model_name || '');
   const modelLine = String(info.generator || '') === 'model-summary'
@@ -151,8 +152,8 @@ export function compactionCardElement(message) {
   row.innerHTML = `
     <details class="compaction-details">
       <summary class="compaction-summary">
-        <span class="compaction-label">上下文已整理${time ? ` · ${escapeHtml(time)}` : ''}</span>
-        <span class="compaction-meta">${region ? `较早的 ${region} 条消息` : '较早消息'}${freed ? ` · 约省 ${freed} tokens` : ''}</span>
+        <span class="compaction-label">${info.generator === 'local-extract' ? '上下文已本地精简' : '上下文已整理'}${time ? ` · ${escapeHtml(time)}` : ''}</span>
+        <span class="compaction-meta">${region ? `较早的 ${region} 条消息` : '较早消息'}${tokenDetail}</span>
       </summary>
       <div class="compaction-body">${escapeHtml(summary) || '（摘要为空）'}</div>
       <p class="compaction-hint">${modelLine}上方聊天记录一条没删。</p>
@@ -1136,7 +1137,64 @@ export async function cancelSessionStart(messageId) {
   }
 }
 
-// 撤销自动整理：删掉消息上的 compaction 标记，被整理的旧消息全部回到模型上下文。
+// 预览绑定打开时的会话和请求。关掉弹窗再打开时，迟到的预览不能接管确认按钮。
+let localCompactRequest = 0;
+export async function openLocalCompaction() {
+  const id = state.conversationId;
+  if (!id || state.chatBusy || state.editingMessageId || guardGoalChat()) return;
+  const dialog = $('#localCompactDialog');
+  if (dialog.open) return;
+  const generation = conversationOpenGeneration();
+  const request = ++localCompactRequest;
+  const current = () => request === localCompactRequest && dialog.open && isConversationOpenCurrent(generation, id);
+  const detail = $('#localCompactDetail');
+  const preview = $('#localCompactPreview');
+  const apply = $('#localCompactApply');
+  const url = `/api/conversations/${encodeURIComponent(id)}/compact`;
+  const post = body => api(url, { method: 'POST', body: { strategy: 'local', ...body } });
+  apply.disabled = true;
+  apply.onclick = null;
+  preview.hidden = true;
+  preview.textContent = '';
+  detail.textContent = '正在生成本地摘录…';
+  dialog.showModal();
+  let result;
+  try {
+    result = await post({ preview: true });
+  } catch (error) {
+    if (current()) detail.textContent = error.message;
+    return;
+  }
+  if (!current()) return;
+  detail.textContent = `精简 ${result.region_messages} 条消息，摘录约 ${result.context_tokens_after.toLocaleString()} tokens`;
+  preview.textContent = result.summary;
+  preview.hidden = false;
+  preview.scrollTop = 0;
+  apply.disabled = false;
+  apply.onclick = async () => {
+    if (!current() || apply.disabled || state.chatBusy || guardGoalChat()) return;
+    apply.disabled = true;
+    detail.textContent = '正在保存摘录…';
+    const closeButtons = dialog.querySelectorAll('[data-close]');
+    closeButtons.forEach(button => { button.disabled = true; });
+    dialog.oncancel = event => event.preventDefault();
+    try {
+      await post({ preview: false, preview_id: result.preview_id });
+    } catch (error) {
+      if (current()) detail.textContent = error.message;
+      return;
+    } finally {
+      dialog.oncancel = null;
+      closeButtons.forEach(button => { button.disabled = false; });
+    }
+    if (!current()) return;
+    dialog.close();
+    await syncCurrentConversation();
+    if (isConversationOpenCurrent(generation, id)) toast('已在本地精简上下文，可展开整理卡查看或撤销。');
+  };
+}
+
+// 撤销整理：删掉消息上的 compaction 标记，被整理的旧消息全部回到模型上下文。
 // 代价讲清楚：下一轮前缀缓存会从整理前的位置重建一次。
 export async function cancelCompaction(messageId) {
   if (guardGoalChat()) return;

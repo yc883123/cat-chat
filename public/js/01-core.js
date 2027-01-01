@@ -180,6 +180,7 @@ export const state = {
   // 上下文提醒：上次提醒时的占用百分比（0 = 本会话尚未提醒）。再涨 5% 会再次提醒。
   contextWarningAtPercent: 0,
   contextWarningConversationId: '',
+  contextWarningBeforeSend: '',
   providerModelCapabilities: {},
   // 已按 API profile 缓存的可用模型目录；会话模型下拉只允许使用这里的结果。
   providerModelCatalogs: {},

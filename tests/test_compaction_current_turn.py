@@ -3,19 +3,23 @@ from __future__ import annotations
 
 import copy
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 from naiba.core import compaction
+from naiba.core.contracts import LOCAL_COMPACTION_GENERATOR
 from naiba.core.history import build_model_history
 from naiba.core.trace_view import (TraceMessages, complete_tool_boundaries, replay_trace, trace_fingerprint,
                                    source_user_fingerprint, is_summary_message, is_tool_result_message)
 from naiba.core.exceptions import TaskCancelled
 from naiba.run.chat import ConversationRunMixin
 from naiba.skills.agent import SkillAgent
+from naiba.storage.goals import goal_now, insert_goal
 from naiba.storage.store import ChatStorage
 from tests.test_agent_compaction_trace import _Catalog, _Registry, _action
 from tests.test_compaction import GOOD_SUMMARY
@@ -260,6 +264,162 @@ class SummaryRecoveryTests(unittest.TestCase):
         with self.assertRaises(TaskCancelled):
             compaction.request_summary(SimpleNamespace(models=model), [{"role": "user", "content": "资料" * 3000}],
                 profile={"context_window": 64000}, settings=compaction.resolve_settings({}), cancel_event=cancel)
+
+
+class LocalCompactionStoreTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.storage = ChatStorage(Path(tmp.name) / "chat.db")
+        self.cid = self.storage.create_conversation()["id"]
+        self.user = self.storage.add_message(self.cid, "user", "原目标")
+        trace = [{"role": "assistant", "content": "完整执行记录"}]
+        view = {"version": 1, "trace_sha256": trace_fingerprint(trace),
+                "messages": [{"role": "user", "content": "之前的轨迹摘要"}]}
+        self.mid = self.storage.add_message(self.cid, "assistant", "原回答", {
+            "trace": trace, "trace_view": view, "usage": {"context_tokens": 12000},
+            "attachments": [{"name": "保留.txt"}],
+        })["id"]
+        self.marker = {"generator": LOCAL_COMPACTION_GENERATOR, "summary": "本地摘录", "context_tokens_after": 350}
+
+    def snapshot(self):
+        return self.storage.get_conversation(self.cid)
+
+    def apply(self, version, message_id=None, *, expected_tail_id=""):
+        return self.storage.apply_local_compaction(
+            self.cid, message_id or self.mid, self.marker, expected_updated_at=version,
+            expected_tail_id=expected_tail_id)
+
+    def test_apply_and_undo_preserve_original_view_and_advance_version_even_with_clock_skew(self):
+        with self.storage._connect() as db:
+            db.execute("UPDATE conversations SET updated_at = 4000000000000 WHERE id = ?", (self.cid,))
+        before = self.snapshot()
+        self.assertTrue(self.apply(before["updated_at"]))
+        applied = self.snapshot()
+        expected = copy.deepcopy(before["messages"])
+        expected[-1]["metadata"]["compaction"] = self.marker
+        self.assertEqual(applied["messages"], expected)
+        self.assertGreater(applied["updated_at"], before["updated_at"])
+        with self.assertRaisesRegex(ValueError, "已经整理"):
+            self.apply(applied["updated_at"])
+        self.assertTrue(self.storage.clear_compaction_marker(self.mid))
+        restored = self.snapshot()
+        self.assertEqual(restored["messages"], before["messages"])
+        self.assertGreater(restored["updated_at"], applied["updated_at"])
+
+    def test_undo_local_invalidates_later_dependent_views_only(self):
+        before = self.snapshot()
+        self.apply(before["updated_at"])
+        self.storage.add_message(self.cid, "assistant", "后续", {
+            "compaction": {"summary": "依赖本地摘录"}, "trace_view": {"summary": "后续摘要"}, "keep": True})
+        self.assertTrue(self.storage.clear_compaction_marker(self.mid))
+        messages = self.snapshot()["messages"]
+        self.assertEqual(messages[:-1], before["messages"])
+        self.assertEqual(messages[-1]["metadata"], {"keep": True})
+
+    def test_reject_stale_version_wrong_tail_and_session_boundaries(self):
+        with self.storage._connect() as db:
+            db.execute("UPDATE messages SET created_at = 100 WHERE conversation_id = ?", (self.cid,))
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "会话已变化"):
+            self.apply(before["updated_at"] - 1)
+        with self.assertRaisesRegex(ValueError, "会话已变化"):
+            self.apply(before["updated_at"], self.user["id"])
+        self.assertEqual(self.snapshot(), before)
+        self.storage.set_session_start(self.cid, self.mid)
+        for legacy in (False, True):
+            if legacy:
+                self.storage.add_message(self.cid, "session", "旧分界")
+            before = self.snapshot()
+            with self.assertRaisesRegex(ValueError, "会话分界"):
+                self.apply(before["updated_at"], before["messages"][-1]["id"])
+            self.assertEqual(self.snapshot(), before)
+
+    def test_reject_during_task_or_paused_goal(self):
+        run = self.storage.create_run(self.cid, "任务", {"id": "master"}, {})
+        self.storage.update_background_task(run["id"], status="cancelling", cancel_requested=True)
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "仍在运行"):
+            self.apply(before["updated_at"])
+        self.assertEqual(self.snapshot(), before)
+        self.storage.update_background_task(run["id"], status="cancelled", finished=True)
+        with self.storage._connect() as db:
+            insert_goal(db, self.cid, self.user["id"], run["id"], {
+                "id": "goal", "request_id": "req", "request_hash": "hash", "message": "任务",
+                "duration_ms": 10800000, "criteria": []}, goal_now())
+            db.execute("UPDATE chat_goals SET status = 'paused' WHERE id = 'goal'")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "GOAL"):
+            self.apply(before["updated_at"])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_trailing_queued_interjections_leave_marker_on_last_visible_message(self):
+        pending = self.storage.add_message(self.cid, "user", "尚待引导", {"interjection": True, "run_id": "r"})
+        stopped = self.storage.add_message(self.cid, "user", "已停止", {
+            "interjection": True, "interjection_stopped": True, "run_id": "r"})
+        before = self.snapshot()
+        for stale_tail in ("", pending["id"]):
+            with self.assertRaisesRegex(ValueError, "会话已变化"):
+                self.apply(before["updated_at"], expected_tail_id=stale_tail)
+        self.assertTrue(self.apply(before["updated_at"], expected_tail_id=stopped["id"]))
+        expected = copy.deepcopy(before["messages"])
+        expected[-3]["metadata"]["compaction"] = self.marker
+        self.assertEqual(self.snapshot()["messages"], expected)
+        self.assertTrue(self.storage.clear_compaction_marker(self.mid))
+        self.assertEqual(self.snapshot()["messages"], before["messages"])
+
+        # 插话状态变化不一定更新对话版本或末行 id，确认时仍须检测到重放范围变化。
+        version = self.snapshot()["updated_at"]
+        self.storage.mark_run_interjections_consumed("r", [pending["id"]])
+        changed = self.snapshot()
+        self.assertEqual(changed["updated_at"], version)
+        with self.assertRaisesRegex(ValueError, "会话已变化"):
+            self.apply(version, expected_tail_id=stopped["id"])
+        self.assertEqual(self.snapshot(), changed)
+
+    def test_explicit_tail_cannot_bypass_target_ownership_or_visible_replay_boundary(self):
+        other = self.storage.create_conversation()["id"]
+        foreign = self.storage.add_message(other, "assistant", "另一个会话")
+        before = self.snapshot()
+        for invalid in (foreign["id"], self.user["id"]):
+            with self.assertRaisesRegex(ValueError, "会话已变化"):
+                self.apply(before["updated_at"], invalid, expected_tail_id=self.mid)
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn("compaction", self.storage.get_conversation(other)["messages"][-1]["metadata"])
+        for role, content, meta in (("user", "目标输入", {"goal_input": True}),
+                                    ("assistant", "隐藏", {"hidden": True}),
+                                    ("assistant", '{"crew_action": "history"}', {})):
+            tail = self.storage.add_message(self.cid, role, content, meta)
+            before = self.snapshot()
+            for target in (tail["id"], self.mid):
+                with self.assertRaisesRegex(ValueError, "会话已变化"):
+                    self.apply(before["updated_at"], target, expected_tail_id=tail["id"])
+            self.assertEqual(self.snapshot(), before)
+
+    def test_concurrent_confirmations_of_one_preview_apply_once(self):
+        version = self.snapshot()["updated_at"]
+        barrier = threading.Barrier(2)
+
+        def confirm():
+            barrier.wait(timeout=5)
+            try:
+                return self.apply(version)
+            except ValueError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(confirm) for _ in range(2)]
+            self.assertCountEqual([future.result() for future in futures], [True, False])
+        self.assertEqual(self.snapshot()["messages"][-1]["metadata"]["compaction"], self.marker)
+
+    def test_version_update_failure_rolls_back_marker(self):
+        before = self.snapshot()
+        with self.storage._connect() as db:
+            db.execute("CREATE TRIGGER reject_version BEFORE UPDATE OF updated_at ON conversations "
+                       "BEGIN SELECT RAISE(ABORT, 'version write failed'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "version write failed"):
+            self.apply(before["updated_at"])
+        self.assertEqual(self.snapshot(), before)
 
 
 class TraceCheckpointTests(unittest.TestCase):

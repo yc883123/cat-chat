@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # 协作群内部消息，不进入普通会话的 metadata。
@@ -145,6 +146,25 @@ class MetadataKeys:
     GOAL_INPUT_KIND = "goal_input_kind"
     GOAL_INPUT_CONSUMED = "goal_input_consumed"
     PERFORMANCE = "performance"
+
+
+def is_local_compaction_ignored(row: dict[str, Any]) -> bool:
+    """排除会话分界和整理标记后，模型重放会直接跳过的消息，可留在本地摘录之后。"""
+    meta = row.get("metadata") or {}
+    return row.get("role") not in {"user", "assistant"} or (
+        bool(meta.get(MetadataKeys.INTERJECTION)) and not meta.get(MetadataKeys.INTERJECTION_CONSUMED)
+    )
+
+
+def is_local_compaction_candidate(row: dict[str, Any]) -> bool:
+    """本地精简只挂在参与重放且能显示撤销入口的消息上。预览和写入复核共用。"""
+    meta = row.get("metadata") or {}
+    return not (
+        is_local_compaction_ignored(row) or row.get("hidden") or meta.get("hidden")
+        or (meta.get(MetadataKeys.GOAL_INPUT) and not meta.get(MetadataKeys.GOAL_INPUT_CONSUMED))
+        # renderMessages 过滤内部历史查询。保守排除带这类动作的回答，避免撤销卡片不可见。
+        or (row.get("role") == "assistant" and re.search(r'"crew_action"\s*:\s*"history"', str(row.get("content") or "")))
+    )
 
 
 def supervised_message_content(content: str, source: Any) -> str:

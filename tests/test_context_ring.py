@@ -225,7 +225,7 @@ class ContextWarningTests(unittest.TestCase):
         html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
         css = (ROOT / "public" / "styles.css").read_text(encoding="utf-8")
         self.assertIn('class="context-warning-dialog"', html, "提醒弹窗要用专用紧凑样式")
-        self.assertIn("建议让模型撰写交接文档，并开始新会话。", html, "正文文案")
+        self.assertIn("可在用量圆环中选择「本地精简上下文」", html, "提醒应提供不需要工具的恢复入口")
         block = css.split(".context-warning-dialog {", 1)[1].split("}", 1)[0]
         # dialog 的 UA 居中依赖确定高度：height:auto 会把弹窗顶到上方、auto 外边距失效。
         self.assertIn("height: fit-content", block, "必须给确定高度才能居中")

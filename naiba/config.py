@@ -630,10 +630,10 @@ def default_config() -> dict[str, Any]:
             "http_request",
         ],
         "command_timeout": 120,
-        # 上下文用量提醒阈值（%）：圆环达到该百分比时前端弹窗提醒一次；0=关闭提醒。
+        # 上下文用量提醒阈值（%）：0 关闭用量弹窗。到自动整理线后以整理结果为准。
         "context_warning_percent": 80,
         # 自动压缩上下文（docs/plans/2026-10-26-自动压缩上下文计划.md）：
-        # mode=auto 自动整理 / remind 整理前提醒 / off 关闭；threshold_percent 触发阈值
+        # mode=auto 自动整理 / remind 仅提醒（每轮至多一次）/ off 关闭；threshold_percent 触发阈值
         # （窗口百分比，默认 70——整理要额外发一次总结请求、之后还要正常回复，必须提前）；
         # retain_turns 逐字保留的最近**完整轮次**数；summary_max_tokens 总结请求输出上限
         # （8192：交接材料是长文档，思考档的推理 token 与正文共用这份额度，2048 会腰斩正文）。

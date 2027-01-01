@@ -217,7 +217,7 @@ async function snapshot(page) {
       return out;
     }, LIMIT);
 
-    const locked = { atCeiling: true, disabled: true, ring: '100.0', placeholder: '上下文已满，请新建对话后继续' };
+    const locked = { atCeiling: true, disabled: true, ring: '100.0', placeholder: '上下文已满，可本地精简或开始新会话' };
     const unlocked = { atCeiling: false, disabled: false, ring: '0', placeholder: '输入消息' };
     const matches = (snap, want) => Object.keys(want).every((key) => snap[key] === want[key]);
 

@@ -588,6 +588,21 @@ html[data-theme="dark"] .reasoning-menu {
 .context-usage-popover[hidden] { display: none; }
 .context-usage-popover strong { display: block; margin-bottom: 4px; }
 .context-usage-popover small { display: block; margin-top: 4px; color: var(--muted); }
+.context-usage-popover .control-button { width: 100%; margin-top: 10px; }
+.context-recovery:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 7px 10px 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+.context-recovery .control-button { flex: none; color: var(--accent); }
 /* Agent 说明按钮 + 弹层：与 context-usage-popover 同一模式（fixed + 挂 body），
    内容是静态说明文案，比用量弹层更宽一些。 */
 .agent-help-button { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-strong); background: none; color: var(--muted); font-size: 11px; line-height: 1; display: grid; place-items: center; cursor: pointer; padding: 0; }
@@ -2107,6 +2122,22 @@ label input:focus, label select:focus, label textarea:focus { outline: 2px solid
 .context-warning-dialog .context-warning-body { margin: 0; padding: 0 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .context-warning-dialog .form-actions { justify-content: center; margin: 0; padding: 16px 18px 18px; }
 .context-warning-dialog .primary-button { min-width: 96px; }
+.local-compact-dialog { width: min(560px, calc(100vw - 24px)); overflow-y: auto; }
+.local-compact-dialog .form-actions { justify-content: flex-end; }
+.local-compact-preview {
+  max-height: min(42dvh, 400px);
+  overflow: auto;
+  margin: 14px 18px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 13px;
+  line-height: 1.65;
+}
 /* 会话条目「⋯」菜单：fixed 挂 body，定位在 openConversationMenu 里按按钮矩形计算 */
 .conversation-menu { position: fixed; z-index: 1400; min-width: 132px; padding: 5px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-3); }
 .conversation-menu[hidden] { display: none; }

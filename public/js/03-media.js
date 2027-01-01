@@ -1335,13 +1335,18 @@ export function updateContextUsage(messages = null, message = null) {
       // 线以下没有 usage（分割线之后还没聊过）→ usage=null → 圆环归零、输入框解锁。
       // 撤销分割线后同一段扫描会重新看到线以上的 usage、按需回锁——语义自洽，无特殊分支。
       if (isContextStartDivider(item)) { contextReset = true; break; }
-      if (item?.role === 'assistant' && item?.metadata?.usage) {
+      if (item?.metadata?.compaction?.generator === 'local-extract'
+          || (item?.role === 'assistant' && item?.metadata?.usage)) {
         target = item;
         break;
       }
     }
   }
-  const usage = target?.metadata?.usage || null;
+  const marker = target?.metadata?.compaction;
+  const usage = marker?.generator === 'local-extract'
+    ? { ...target.metadata.usage, context_tokens: marker.context_tokens_after,
+        context_estimated: true, context_pending: false }
+    : target?.metadata?.usage || null;
   const conversationId = String(state.conversationId || '');
   // 运行中（同会话）：已落库的值一律不得覆盖实时值。本轮尚未落库，历史扫描最多只能
   // 看到上一轮的 usage——它比 usage 事件刚写入的实时值旧，扫到空更是会把实时值擦成
@@ -1430,11 +1435,16 @@ export function renderContextUsage() {
     title: `上下文用量${estimateLabel}：${contextText}`,
     percent: limit ? percent : 0,
   });
-  const atCeiling = limit > 0 && percent >= 100;
-  if (atCeiling !== state.contextAtCeiling) {
-    state.contextAtCeiling = atCeiling;
-    if (atCeiling) toast('上下文已达到上限，请新建对话后继续。');
+  // 整理后的估算只更新圆环。不能凭临时估算锁输入，也不能把待估算当成占用已归零。
+  if (pending || usage.context_estimated) {
+    dismissContextWarning();
+    state.contextAtCeiling = false;
+    updateContextComposerLock(Boolean(state.chatBusy));
+    return;
   }
+  const atCeiling = limit > 0 && percent >= 100;
+  state.contextAtCeiling = atCeiling;
+  if (atCeiling) dismissContextWarning();
   maybeWarnContextUsage(limit > 0 ? percent : 0);
   updateContextComposerLock(Boolean(state.chatBusy));
 }
@@ -1446,12 +1456,72 @@ export function contextWarningPercent() {
   return Number.isFinite(raw) ? raw : 80;
 }
 
+function contextPolicy() {
+  const settings = state.bootstrap?.settings?.auto_compaction || {};
+  // 目标执行和成员会话不走普通对话的轮首检查，不能假定它们会收到整理结果。
+  const mode = state.memberConversationId || goalIsActive() || goalDraftEnabled()
+    ? 'off' : settings.mode || 'auto';
+  return { mode, line: Number(settings.threshold_percent) || 70 };
+}
+
+// 断线重连会替换 DOM 行。只记近期的 Run 身份与提示状态，不持有消息或 DOM。
+const contextNotices = new Map();
+function contextNotice(runId = state.chatRunId, row = state.runRow) {
+  const key = JSON.stringify([state.conversationId, runId || row?.dataset?.runId || '']);
+  if (!contextNotices.has(key)) {
+    if (contextNotices.size >= 64) contextNotices.delete(contextNotices.keys().next().value);
+    contextNotices.set(key, { warned: false, action: '' });
+  }
+  const notice = contextNotices.get(key);
+  if (row?.dataset?.contextWarningShown) notice.warned = true;
+  return notice;
+}
+
+export function dismissContextWarning() {
+  const dialog = $('#contextWarningDialog');
+  if (!dialog?.open) return;
+  resetContextWarningResume();
+  dialog.close();
+}
+
+function warnIfNoRegion(notice, percent) {
+  const threshold = contextWarningPercent();
+  if (notice.warned || !threshold || percent < threshold || state.contextAtCeiling) return;
+  notice.warned = true;
+  toast('上下文用量较高，暂时无法自动整理。可在用量圆环中选择「本地精简上下文」。');
+}
+
+export function noteContextCompaction(event, row, runId) {
+  const notice = contextNotice(event.run_id || runId || state.chatRunId, row);
+  const action = event.action;
+  if (action === 'hint' || action === 'skipped') {
+    if (notice.action || notice.warned || state.contextAtCeiling) return;
+    notice.action = action;
+    if (action === 'skipped') {
+      const used = event.limit > 0 ? 100 * event.used / event.limit : 0;
+      warnIfNoRegion(notice, Math.max(state.contextPercent || 0, used || 0));
+    } else {
+      notice.warned = true;
+      toast('上下文接近上限。可开启自动整理，或在用量圆环中选择「本地精简上下文」。');
+    }
+    return;
+  }
+  // 成功、失败和估算都属于本次整理。先撤下上一份用量建议，避免和实际结果同时展示。
+  if (['started', 'compacted', 'failed', 'estimated'].includes(action)) {
+    notice.action = action;
+    dismissContextWarning();
+  }
+}
+
 // 距上次提醒再涨这么多个百分点就再提醒一次（不是每会话只提醒一次，也不是每次发送都提醒）。
 const CONTEXT_WARNING_STEP = 5;
 
 // 是否需要提醒：已达阈值，且距上次提醒已经又涨了 CONTEXT_WARNING_STEP 个百分点。
 function contextWarningDue(percent, threshold) {
-  if (!(threshold > 0) || !(percent > 0) || percent < threshold) return false;
+  if (!(threshold > 0) || !(percent > 0) || percent < threshold || percent >= 100) return false;
+  if (state.contextUsage?.context_estimated || state.contextUsage?.context_pending) return false;
+  const { mode, line } = contextPolicy();
+  if (mode === 'auto' && percent >= line) return false;
   const warnedAt = Number(state.contextWarningAtPercent) || 0;
   return warnedAt <= 0 || percent >= warnedAt + CONTEXT_WARNING_STEP;
 }
@@ -1464,16 +1534,24 @@ export function maybeWarnContextUsage(percent) {
   const threshold = contextWarningPercent();
   const conversationId = String(state.conversationId || '');
   if (state.contextWarningConversationId !== conversationId) {
+    dismissContextWarning();
     state.contextWarningConversationId = conversationId;
     state.contextWarningAtPercent = 0;
+    state.contextWarningBeforeSend = '';
   }
   const value = Number(percent) || 0;
   if (!(threshold > 0) || !(value > 0) || value < threshold) {
     state.contextWarningAtPercent = 0;
+    state.contextWarningBeforeSend = '';
+    dismissContextWarning();
     return;
   }
   if (!state.chatBusy) return;
+  const notice = contextNotice();
+  if (notice.action === 'skipped') warnIfNoRegion(notice, value);
+  if (notice.action || (notice.warned && contextPolicy().mode !== 'off')) return;
   if (!contextWarningDue(value, threshold)) return;
+  notice.warned = true;
   state.contextWarningAtPercent = value;
   showContextWarning(value, threshold, { mode: 'running' });
 }
@@ -1488,6 +1566,7 @@ export function pendingContextWarning() {
   if (state.chatBusy) return null;
   if (!contextWarningDue(percent, threshold)) return null;
   state.contextWarningAtPercent = percent;
+  state.contextWarningBeforeSend = conversationId;
   return { percent, threshold };
 }
 
@@ -1500,6 +1579,13 @@ export function showContextWarning(percent, threshold, options = {}) {
     // 建议文案只在弹窗正文里出现一次，这里只报数（避免两处重复建议）。
     detail.textContent = `上下文用量已达 ${Number(percent).toFixed(1)}%（提醒阈值 ${threshold}%）`;
   }
+  const body = $('#contextWarningDialog .context-warning-body');
+  const { mode, line } = contextPolicy();
+  if (body) body.textContent = mode === 'auto'
+    ? `已开启自动整理，预计在用量达到 ${line}% 时整理较早的对话。`
+    : mode === 'remind'
+      ? '当前仅提醒，不会自动生成摘要。可开启自动整理，或在用量圆环中选择「本地精简上下文」。'
+      : '可在用量圆环中选择「本地精简上下文」，或让模型撰写交接文档后开始新会话。';
   const continueButton = $('#contextWarningContinue');
   contextWarningResume = typeof options.onContinue === 'function' ? options.onContinue : null;
   if (continueButton) continueButton.hidden = !contextWarningResume;
@@ -1529,13 +1615,19 @@ export function updateContextComposerLock(busy = false) {
   const goalActive = goalIsActive();
   const goalTarget = goalInputGoal();
   const goalAccepts = Boolean(goalTarget) && !goalInputLocked();
+  const canCompact = Boolean(state.conversationId) && !busy && !state.chatBusy
+    && !editing && !editPending && !goalLocked && Boolean(state.messages?.length);
+  const localOpen = $('#localCompactOpen');
+  if (localOpen) localOpen.disabled = !canCompact;
+  const recovery = $('#contextRecovery');
+  if (recovery) recovery.hidden = !atCeiling || !canCompact;
   $('#messages')?.classList.toggle('conversation-goal-locked', goalLocked);
   const input = $('#messageInput');
   // 输入区始终可编辑：目标等待/暂停/阻塞时也要能先把草稿写好；提交归属由发送入口校验。
   if (input) {
     input.disabled = atCeiling;
     input.placeholder = atCeiling
-      ? '上下文已满，请新建对话后继续'
+      ? '上下文已满，可本地精简或开始新会话'
       : goalActive
         ? (goalAccepts
           ? (goalTarget.status === 'needs_user'
@@ -1609,7 +1701,7 @@ export function updateSendButtonState() {
     title = '正在应用编辑';
   } else if (state.contextAtCeiling && !state.editingMessageId) {
     disabled = true;
-    title = '上下文已满，请新建对话后继续';
+    title = '上下文已满，可本地精简或开始新会话';
   } else {
     const editing = Boolean(state.editingMessageId);
     const uploading = state.pendingFiles.find((file) => file.uploading);

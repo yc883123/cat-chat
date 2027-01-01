@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""隔离真实服务 + 桩模型 + Playwright：自动整理成功后继续本轮。
+"""隔离真实服务 + 桩模型 + Playwright：自动整理结果与用量提醒互斥。
 
 覆盖真实 HTTP 链路：
 1. 上一轮 assistant 的落库 input_tokens 触发轮首自动整理；
-2. 当前 provider/模型收到一次隐藏、非流式总结请求；
-3. 整理标记与 compaction 事件落库；
-4. 正式流式请求在重建后的历史上继续完成，前端显示整理卡和最终答复。
+2. 摘要成功、校验失败各请求一次，无可整理历史时不请求；
+3. 成功时圆环先显示估算，随后替换为真实用量；
+4. 各场景只提示一次，均继续正式回复，不再弹出交接窗口。
 
 用法：项目根\\.venv\\Scripts\\python.exe verify\\auto_compaction_e2e.py
 """
@@ -20,7 +20,6 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -34,6 +33,13 @@ MODEL_NAME = "compaction-e2e-model"
 TITLE = "自动整理继续本轮冒烟"
 PROMPT = "整理后继续本轮：请给出最终确认。"
 FINAL_ANSWER = "正式回复：整理后继续成功。"
+# 先保留原来的 75.6% 圆环回归，再覆盖同时跨过整理线和提醒线的三条分支。
+SCENARIOS = {
+    "below-warning": 24200,
+    "success": 27200,
+    "no-region": 27200,
+    "invalid-summary": 27200,
+}
 SUMMARY = """## 当前目标
 - 验证自动整理后本轮继续完成。
 
@@ -67,11 +73,18 @@ class _ModelState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.requests: list[dict] = []
+        self.case = ""
         self.answer_release = threading.Event()
 
-    def add(self, payload: dict, stream: bool) -> None:
+    def begin(self, case: str) -> None:
         with self.lock:
-            self.requests.append({"payload": payload, "stream": bool(stream)})
+            self.case = case
+            self.answer_release.clear()
+
+    def add(self, payload: dict, stream: bool) -> str:
+        with self.lock:
+            self.requests.append({"case": self.case, "payload": payload, "stream": stream})
+            return self.case
 
     def snapshot(self) -> list[dict]:
         with self.lock:
@@ -107,7 +120,7 @@ class _StubModelHandler(BaseHTTPRequestHandler):
         except (TypeError, json.JSONDecodeError):
             payload = {}
         stream = bool(payload.get("stream"))
-        MODEL_STATE.add(payload, stream)
+        case = MODEL_STATE.add(payload, stream)
         if not stream:
             if "只回复 OK" in json.dumps(payload.get("messages") or [], ensure_ascii=False):
                 self._json(200, {
@@ -117,10 +130,11 @@ class _StubModelHandler(BaseHTTPRequestHandler):
                     "usage": {"prompt_tokens": 32, "completion_tokens": 1, "total_tokens": 33},
                 })
                 return
+            summary = "过短" if case.startswith("invalid-summary-") else SUMMARY
             self._json(200, {
                 "id": "compaction-summary",
                 "object": "chat.completion",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": SUMMARY},
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": summary},
                               "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 7000, "completion_tokens": 180, "total_tokens": 7180},
             })
@@ -165,7 +179,7 @@ def isolated_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="compaction_e2e_", dir=ROOT / "verify"))
 
 
-def seed(root: Path, title: str = TITLE) -> str:
+def seed(root: Path, title: str = TITLE, *, turns: int = 5, context_tokens: int = 24200) -> str:
     from naiba.config import ConfigStore
     from naiba.paths import PathContext
     from naiba.storage.store import ChatStorage
@@ -202,13 +216,13 @@ def seed(root: Path, title: str = TITLE) -> str:
     )
     conversation_id = str(conversation["id"])
     filler = "历史事实与讨论内容，用于确保整理区间足够长。" * 12
-    for index in range(5):
+    for index in range(turns):
         storage.add_message(conversation_id, "user", f"历史问题 {index + 1}：{filler}")
         metadata = {}
-        if index == 4:
+        if index == turns - 1:
             metadata = {"usage": {
-                "input_tokens": 24000, "output_tokens": 200, "total_tokens": 24200,
-                "context_tokens": 24200, "context_limit": 32000,
+                "input_tokens": context_tokens - 200, "output_tokens": 200, "total_tokens": context_tokens,
+                "context_tokens": context_tokens, "context_limit": 32000,
                 "context_limit_source": "local_config", "requests": 1,
             }}
         storage.add_message(conversation_id, "assistant", f"历史回答 {index + 1}：{filler}", metadata)
@@ -239,16 +253,30 @@ def run() -> int:
     app = None
     server = None
     try:
-        conversation_ids = {str(width): seed(root, f"{TITLE} {width}") for width in (1280, 375)}
+        conversation_ids = {
+            f"{scenario}-{width}": seed(root, f"{TITLE} {scenario} {width}",
+                                         turns=1 if scenario == "no-region" else 8,
+                                         context_tokens=context_tokens)
+            for width in (1280, 375) for scenario, context_tokens in SCENARIOS.items()
+        }
         paths = PathContext.local(root, root / "config.json")
         paths.public_dir = ROOT / "public"
+        # seed 也供 compaction_faults_e2e 复用，这里的阈值只属于本次隔离测试。
+        config = ConfigStore(paths.config_path, paths=paths)
+        config.data["context_warning_percent"] = 80
+        config.data["auto_compaction"]["retain_turns"] = 3
+        config.save()
         app = NaibaChatApp(paths=paths)
         class Handler(RequestHandler):
             def do_POST(self):
                 if self.path in {"/_fixture/hold-answer", "/_fixture/release-answer"}:
-                    self._read_json()
+                    body = self._read_json()
                     if self.path.endswith("hold-answer"):
-                        MODEL_STATE.answer_release.clear()
+                        case = body.get("case")
+                        if case not in conversation_ids:
+                            self._json({"error": "未知场景"}, 400)
+                            return
+                        MODEL_STATE.begin(case)
                     else:
                         MODEL_STATE.answer_release.set()
                     self._json({"ok": True})
@@ -284,13 +312,17 @@ def run() -> int:
             and "只回复 OK" not in json.dumps(item["payload"].get("messages") or "", ensure_ascii=False)
         ]
         answer_requests = [item for item in requests if item["stream"]]
-        if len(summary_requests) != 2 or len(answer_requests) != 2:
-            print(f"FAIL  模型请求数不符：summary={len(summary_requests)} answer={len(answer_requests)}")
-            return 1
-        if PROMPT not in json.dumps(answer_requests[0]["payload"], ensure_ascii=False):
-            print("FAIL  正式请求未包含本轮用户输入")
-            return 1
-        print("PASS  两个独立会话各收到 1 次隐藏总结 + 1 次正式回复")
+        for case in conversation_ids:
+            summaries = [item for item in summary_requests if item["case"] == case]
+            answers = [item for item in answer_requests if item["case"] == case]
+            expected = 0 if case.startswith("no-region-") else 1
+            if len(summaries) != expected or len(answers) != 1:
+                print(f"FAIL  {case} 请求数不符：summary={len(summaries)} answer={len(answers)}")
+                return 1
+            if PROMPT not in json.dumps(answers[0]["payload"], ensure_ascii=False):
+                print(f"FAIL  {case} 正式请求未包含本轮用户输入")
+                return 1
+            print(f"PASS  {case} 收到 {expected} 次隐藏总结 + 1 次正式回复")
         print("ALL PASS")
         return 0
     finally:

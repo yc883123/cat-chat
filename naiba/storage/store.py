@@ -20,11 +20,11 @@ from naiba.core.contracts import (
     CHAT_CONTEXT_CHECKPOINT_KEY, HISTORY_HAS_MORE,
     JOB_RESUMED_FROM_KEY, JOB_RESUMED_INTO_KEY, JOB_WAIT_ACTIVE_STATUSES,
     JOB_WAIT_DEADLINE_SECONDS, JOB_WAIT_MAX_ACTIVE_GLOBAL, JOB_WAIT_MAX_TARGETS,
-    JOB_WAIT_STATUSES, TERMINAL_RUN_EVENT_TYPES,
+    JOB_WAIT_STATUSES, LOCAL_COMPACTION_GENERATOR, TERMINAL_RUN_EVENT_TYPES,
 )
 from naiba.core.diagnostics import startup_step
 from naiba.core.exceptions import ActiveRunError
-from naiba.core.messages import MetadataKeys
+from naiba.core.messages import MetadataKeys, is_local_compaction_candidate, is_local_compaction_ignored
 from naiba.core.paths import normalized_path_key
 from naiba.storage.crew_activity import migrate_activity as migrate_crew_activity
 from naiba.crew.artifacts import migrate as migrate_crew_artifacts
@@ -3207,11 +3207,69 @@ class ChatStorage:
             )
         return True
 
+    @staticmethod
+    def _require_compaction_idle(db: sqlite3.Connection, conversation_id: str, action: str) -> None:
+        require_no_goal(db, conversation_id)
+        if db.execute(
+            f"SELECT 1 FROM background_tasks WHERE conversation_id = ? AND status IN {_status_in_clause(ACTIVE_TASK_STATUSES)} LIMIT 1",
+            (conversation_id,),
+        ).fetchone():
+            raise ValueError(f"当前会话仍在运行，请先停止再{action}")
+
+    @_retry_transient_write
+    def apply_local_compaction(
+        self, conversation_id: str, message_id: str, marker: dict[str, Any], *, expected_updated_at: int,
+        expected_tail_id: str = "",
+    ) -> bool:
+        """复核预览时的版本、实际末行及最后可见的重放消息，再把摘录挂到该消息。"""
+        if (not isinstance(marker, dict) or marker.get("generator") != LOCAL_COMPACTION_GENERATOR
+                or not isinstance(marker.get("summary"), str) or not marker["summary"].strip()):
+            raise ValueError("本地精简内容无效，请重新预览")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_compaction_idle(db, conversation_id, "精简上下文")
+            rows = db.execute(
+                "SELECT c.updated_at, m.id, m.role, m.content, m.metadata FROM conversations c "
+                "JOIN messages m ON m.conversation_id = c.id WHERE c.id = ? "
+                "ORDER BY m.created_at DESC, m.rowid DESC",
+                (conversation_id,),
+            )
+            # 插话被消费时可能不推进会话版本。逐行复核末尾，只有重放也会跳过的行能越过。
+            for index, row in enumerate(rows):
+                if index == 0 and (row["id"] != (expected_tail_id or message_id)
+                                   or row["updated_at"] != expected_updated_at):
+                    raise ValueError("会话已变化，请重新预览")
+                metadata = json.loads(row["metadata"] or "{}")
+                if not isinstance(metadata, dict) or row["role"] == "session" or MetadataKeys.SESSION_START in metadata:
+                    raise ValueError("当前会话分界后还没有可精简的消息")
+                if MetadataKeys.COMPACTION in metadata:
+                    raise ValueError("最新消息已经整理过，请勿重复精简")
+                message = {"role": row["role"], "content": row["content"], "metadata": metadata}
+                if is_local_compaction_ignored(message):
+                    continue
+                if row["id"] != message_id or not is_local_compaction_candidate(message):
+                    raise ValueError("会话已变化，请重新预览")
+                break
+            else:
+                raise ValueError("会话已变化，请重新预览")
+            # 复核与按键合并必须共用当前写事务，不能另开连接调用 merge_message_metadata。
+            db.execute(
+                "UPDATE messages SET metadata = "
+                f"json_set(COALESCE(NULLIF(metadata, ''), '{{}}'), '$.{MetadataKeys.COMPACTION}', json(?)) "
+                "WHERE id = ? AND conversation_id = ?",
+                (json.dumps(marker, ensure_ascii=False), message_id, conversation_id),
+            )
+            db.execute(
+                "UPDATE conversations SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+                (int(time.time() * 1000), conversation_id),
+            )
+        return True
+
     @_retry_transient_write
     def clear_compaction_marker(self, message_id: str) -> bool:
         """撤销目标及后续整理描述，避免仍通过依赖摘要覆盖刚恢复的原文。
 
-        撤销后旧消息全部回到模型上下文；代价是下一轮的前缀缓存从整理前位置重预热。
+        撤销本地精简时保留同一消息原来的轨迹视图。下一轮从整理前位置重新预热前缀缓存。
         """
         now = int(time.time() * 1000)
         with self._connect() as db:
@@ -3224,21 +3282,25 @@ class ChatStorage:
             metadata = json.loads(row["metadata"] or "{}")
             if not isinstance(metadata, dict) or not any(key in metadata for key in (MetadataKeys.COMPACTION, MetadataKeys.TRACE_VIEW)):
                 return False
-            require_no_goal(db, row["conversation_id"])
-            if db.execute(
-                f"SELECT 1 FROM background_tasks WHERE conversation_id = ? AND status IN {_status_in_clause(ACTIVE_TASK_STATUSES)} LIMIT 1",
-                (row["conversation_id"],),
-            ).fetchone():
-                raise ValueError("当前会话仍在运行，请先停止再撤销整理")
+            self._require_compaction_idle(db, row["conversation_id"], "撤销整理")
+            # 本地精简覆盖的是模型视图，撤销时要恢复同一条消息原有的工具轨迹视图。
+            marker = metadata.get(MetadataKeys.COMPACTION)
+            target_paths = f"'$.{MetadataKeys.COMPACTION}'"
+            if not isinstance(marker, dict) or marker.get("generator") != LOCAL_COMPACTION_GENERATOR:
+                target_paths += f", '$.{MetadataKeys.TRACE_VIEW}'"
+            db.execute(
+                f"UPDATE messages SET metadata = json_remove(metadata, {target_paths}) WHERE id = ?",
+                (message_id,),
+            )
             # 后续摘要可能包含目标摘要的内容；保守作废全部后续描述，原轨迹及其余metadata不动。
             db.execute(
                 "UPDATE messages SET metadata = "
                 f"json_remove(COALESCE(NULLIF(metadata, ''), '{{}}'), '$.{MetadataKeys.COMPACTION}', '$.{MetadataKeys.TRACE_VIEW}') "
-                "WHERE conversation_id = ? AND (created_at > ? OR (created_at = ? AND rowid >= ?))",
+                "WHERE conversation_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))",
                 (row["conversation_id"], row["created_at"], row["created_at"], row["sort_rowid"]),
             )
             db.execute(
-                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                "UPDATE conversations SET updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
                 (now, row["conversation_id"]),
             )
         return True

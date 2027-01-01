@@ -1052,12 +1052,6 @@ class ConversationRunMixin:
                     **self.app.config.reasoning_replay_options(),
                     **self.app.config.image_encode_cache_options(),
                 )
-            elif compaction_info.get("hint"):
-                event({
-                    "type": "compaction", "action": "hint",
-                    "used": int(compaction_info.get("used") or 0),
-                    "limit": int(compaction_info.get("limit") or 0),
-                })
             # 视觉统一由模型驱动（自动路由已移除）：文本大脑不支持看图时，只把图片改写为
             # 安全文本占位（路径引用 + 工具提示），由模型按需主动调用 vision_analyze；
             # 纯文本大脑绝不会收到原始 image_url，也不会再有后台自动识图。
@@ -1823,6 +1817,14 @@ class ConversationRunMixin:
             self.app.record_run_usage(run_id)
             self._finish(run_id)
 
+    @staticmethod
+    def _context_notice_once(run: dict[str, Any], event: Any, action: str, used: int, limit: int) -> None:
+        """轮首和工具循环共享提示，不能占用实际整理的尝试次数。"""
+        if run.get("_context_notice_sent"):
+            return
+        run["_context_notice_sent"] = True
+        event({"type": "compaction", "action": action, "used": used, "limit": limit})
+
     def _compact_agent_context(
         self, *, run: dict[str, Any], snapshot: dict[str, Any], conversation_id: str,
         conv_kind: str, frozen_conversation: dict[str, Any], messages: list[dict[str, Any]],
@@ -1845,7 +1847,7 @@ class ConversationRunMixin:
             return {}
         mode = compaction_mod.effective_mode(settings, frozen_conversation)
         if mode == compaction_mod.MODE_REMIND:
-            event({"type": "compaction", "action": "hint", "used": effective_used, "limit": limit})
+            self._context_notice_once(run, event, "hint", effective_used, limit)
             return {}
         if mode != compaction_mod.MODE_AUTO:
             return {}
@@ -1875,11 +1877,15 @@ class ConversationRunMixin:
             })
             return {}
         if not result.get("rebuilt"):
-            return self._compact_current_trace(
+            trace_result = self._compact_current_trace(
                 run=run, messages=messages, trace_start=trace_start, profile=profile,
                 settings=settings, limit=limit, budget=budget, used=effective_used,
                 event=event, cancel_event=cancel_event, model_key=model_key,
             )
+            # 历史没有可整理区间时，本轮工具轨迹仍可能可用。两处都没发起摘要才提示。
+            if not trace_result and not run.get("_compaction_attempted") and not run.get("_summary_calls"):
+                self._context_notice_once(run, event, "skipped", effective_used, limit)
+            return trace_result
         fresh = self.app.storage.get_conversation(conversation_id) or {}
         run["conversation_messages"] = _frozen_history_for_run(run, snapshot, fresh)
         rebuilt_history = build_model_history(
@@ -2075,6 +2081,7 @@ class ConversationRunMixin:
         ):
             return {}
         if mode == compaction_mod.MODE_REMIND:
+            self._context_notice_once(run, event, "hint", used, limit)
             return {"hint": True, "used": used, "limit": limit}
         # 轮首与工具循环共用本轮标记：失败也算一次尝试，不能在本轮再次花费。
         if run.get("_compaction_attempted"):
@@ -2113,6 +2120,8 @@ class ConversationRunMixin:
             return {"rebuilt": True}
         detail = str(result.get("error") or "").strip()
         if not started:
+            if usage_override is None:
+                self._context_notice_once(run, event, "skipped", used, limit)
             return {}
         event({
             "type": "compaction", "action": "failed",

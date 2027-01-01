@@ -32,7 +32,7 @@ from naiba.config import tool_catalog_entries, tool_group_entries, tool_preset_e
 from naiba.core.choices import backfill_turn_choice_groups
 from naiba.core.contracts import (
     BOOTSTRAP_NETWORK_PATH, BOOTSTRAP_SKILLS_PATH, STARTUP_HEADER,
-    CACHE_CLEAN_MODE,
+    CACHE_CLEAN_MODE, LOCAL_COMPACTION_STRATEGY,
     HISTORY_BEFORE, HISTORY_HAS_MORE, HISTORY_MAX_PAGE_SIZE, HISTORY_PAGE_SIZE,
     COMFYUI_HISTORY_CURSOR_KEY,
     COMFYUI_HISTORY_IDS_KEY,
@@ -1393,9 +1393,15 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return
             self._json(result, HTTPStatus.CREATED)
         elif path.startswith("/api/conversations/") and path.endswith("/compact"):
-            # 手动整理上下文：与自动整理同一套逻辑（用该会话当前的模型发一次隐藏总结），
-            # 标记落在「被整理区间最后一条消息」上，重放端据此以摘要开场。
             conversation_id = path.split("/")[-2]
+            # 本地精简不依赖模型配置或工具授权。未知策略不得回落到付费模型请求。
+            if body.get("strategy") == LOCAL_COMPACTION_STRATEGY:
+                self._json(*self.app.api_local_compaction(conversation_id, body))
+                return
+            if "strategy" in body or "preview" in body or "preview_id" in body:
+                self._json({"error": "未知的整理方式"}, HTTPStatus.BAD_REQUEST)
+                return
+            # 旧调用继续用该会话当前的模型发一次隐藏总结。
             conversation = self.app.storage.get_conversation(conversation_id)
             if not conversation:
                 self._json({"error": "对话不存在"}, HTTPStatus.NOT_FOUND)

@@ -25,6 +25,11 @@ REASONING_CAPABILITY_FIELDS = frozenset({"options", "source", "preset", "model"}
 # SkillAgent → ModelRuntime 单次调用选项，值为 (会话 ID, 子代理作业 ID 或空串)。
 MODEL_SESSION_SCOPE_OPTION = "model_session_scope"
 
+# POST /api/conversations/{id}/compact，缺省仍为模型摘要。local 先预览，再凭 preview_id 确认。
+# 仅将服务端重算的摘录和 context_tokens_after 放入最后一条可见重放消息的 compaction，原 usage 不变。
+LOCAL_COMPACTION_STRATEGY = "local"
+LOCAL_COMPACTION_GENERATOR = "local-extract"
+
 # 首页只取聊天必需的数据。null 表示未检查/未统计，不能当成异常或零字节。
 # 局域网探测与 Skill 目录各自补读，设置页沿用 migration/health、imaging/stats。
 BOOTSTRAP_DEFERRED = "deferred"
@@ -522,6 +527,9 @@ class UpdateInstallResult(TypedDict):
 
 
 class CompactionResult(TypedDict, total=False):
+    preview_id: str  # 本地预览的版本指纹，确认时由服务端重新计算核对。
+    marker_row_id: str  # 预览锚点，末尾可能还有未消费的插话。
+    region_tokens: int
     compacted: bool
     reason: str
     error: str  # Bounded, credential-redacted provider/storage diagnosis.
@@ -1192,7 +1200,7 @@ class EventType(str, Enum):
     RUN_STARTED = "run_started"
     CONTEXT_FULL = "context_full"
     # 自动压缩上下文（docs/plans/2026-10-26-自动压缩上下文计划.md）：
-    # action=hint / started / compacted / failed；完成时整理卡走消息 metadata。
+    # hint 为仅提醒，skipped 为自动整理没有可用区间。两者共用本轮一次的提示额度。
     COMPACTION = "compaction"
     DONE = "done"
     ERROR = "error"
@@ -1243,7 +1251,7 @@ class EventPayload(TypedDict, total=False):
     # done 事件里的「新会话」重置信息（模型调 reset_context 成功时才有）：终态事件不再带
     # 完整消息，前端要靠它在收尾瞬间把种子消息预填进输入框（重载路径只画分割线、不填）。
     session_start: dict[str, Any]
-    # 自动压缩上下文（compaction 事件）：action=hint / compacted；region_messages 与
+    # 自动压缩上下文（compaction 事件）：region_messages 与
     # freed_est 是整理条数与预计释放量（前端 toast 与整理卡摘要用）；attempts 是失败时
     # 每次总结尝试的输入/输出规模与原因类别（旁路诊断，只进事件流，不进模型请求）。
     action: str
@@ -1376,7 +1384,7 @@ EVENT_PAYLOAD_KEYS: dict[str, frozenset[str] | None] = {
     "run_failed": frozenset({"error"}),
     "context_full": frozenset({"limit", "used", "budget", "source", "estimate", "last_input", "growth",
                                "margin", "projected", "calibrated", "candidates", "compacted"}),
-    # 自动整理：action=hint / started / compacted / estimated / failed；estimated 为完整请求估算。
+    # 自动整理：action=hint / skipped / started / compacted / estimated / failed。estimated 只更新占用。
     "compaction": frozenset({"action", "region_messages", "freed_est", "used", "limit", "message", "reason", "attempts", "error", "context_tokens", "model_key", "context_limit_source"}),
     # done **不带** `message`：终态消息由前端收尾时重载会话（GET /api/conversations/<id>）
     # 拿到，事件里带着它等于把整份消息（含 metadata.trace，实测最长 318KB）写进 run_events

@@ -169,6 +169,8 @@ def patch_config() -> None:
     data["default_model_key"] = f"online:{PROVIDER_ID}"
     data["provider_id"] = PROVIDER_ID
     data["context_warning_percent"] = WARNING_PERCENT
+    # 本脚本验证独立用量预警和 5% 递增规则。自动整理优先级由 auto_compaction_e2e 覆盖。
+    data["auto_compaction"] = {"mode": "off"}
     CONFIG.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -238,6 +240,7 @@ def wait_for_step(expected: str, node: subprocess.Popen, deadline: float = 60.0)
 def main() -> int:
     server: subprocess.Popen | None = None
     stub_model: ThreadingHTTPServer | None = None
+    run_id = ""
     STEP.unlink(missing_ok=True)
     cleanup_conversations()
     # 桩模型后端要先起来：config 里的 base_url 指着它，server 启动后立刻会去拉模型目录。
@@ -296,6 +299,9 @@ def main() -> int:
             stub_model.shutdown()
             stub_model.server_close()
         restore_config()
+        # 播种的模拟运行没有执行器收尾。只结束本次创建的记录，再按正常规则删除会话。
+        if run_id:
+            STORAGE.update_background_task(run_id, status="cancelled", finished=True)
         cleanup_conversations()
         STEP.unlink(missing_ok=True)
 

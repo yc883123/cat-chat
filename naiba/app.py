@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import logging
 import re
 import shutil
@@ -56,6 +58,7 @@ from naiba.core.contracts import (
     CACHE_CLEAN_FAILED, CACHE_CLEAN_INCLUDE_HISTORY, CACHE_CLEAN_MODE, CACHE_CLEAN_UNUSED,
     CONVERSATION_BATCH_ACTIONS,
     CONVERSATION_BATCH_MAX_IDS,
+    LOCAL_COMPACTION_GENERATOR,
     MESSAGE_EDIT_PATHS,
     NEW_CONVERSATION_DEFAULT_FIELDS,
 )
@@ -1609,6 +1612,59 @@ class NaibaChatApp:
                 return {"error": "对话不存在"}, HTTPStatus.NOT_FOUND
             updated = archived_result if updated is None else {**updated, **archived_result}
         return updated or {"error": "对话不存在"}, HTTPStatus.OK if updated else HTTPStatus.NOT_FOUND
+
+    def api_local_compaction(self, conversation_id: str, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """仅从本地历史生成预览。确认时重算，绝不把客户端提供的正文写进模型历史。"""
+        from naiba.core.compaction import build_local_compaction
+
+        preview = body.get("preview")
+        if preview is not True and (preview is not False or not body.get("preview_id")):
+            return {"error": "请先预览本地精简内容"}, HTTPStatus.BAD_REQUEST
+        conversation = self.storage.get_conversation(conversation_id)
+        if not conversation:
+            return {"error": "对话不存在"}, HTTPStatus.NOT_FOUND
+        if self.storage.active_run(conversation_id):
+            return {"error": "请等当前回复完成或停止后再精简"}, HTTPStatus.CONFLICT
+        rows = conversation.get("messages") or []
+        limit = 0
+        for row in reversed(rows):
+            meta = row.get("metadata") or {}
+            if row.get("role") == "session" or meta.get("session_start"):
+                break
+            usage = meta.get("usage")
+            if isinstance(usage, dict) and isinstance(usage.get("context_limit"), int):
+                limit = max(0, usage["context_limit"])
+                break
+        result = build_local_compaction(rows, limit=limit)
+        if not result.get("summary"):
+            reason = result.get("reason")
+            error = ("本地摘录无法进一步缩短当前内容。可以从最近的消息开始新会话。"
+                     if reason == "freed_too_small" else "没有可精简的新内容。原聊天记录已保留。")
+            return {"error": error, "reason": reason}, HTTPStatus.CONFLICT
+        tail = rows[-1]["id"]
+        marker_id = result["marker_row_id"]
+        updated_at = conversation["updated_at"]
+        # 预览指纹同时校验消息位置、对话版本与完整摘录。写入事务还会复核版本和活动任务。
+        identity = json.dumps([conversation_id, tail, updated_at, result], sort_keys=True, ensure_ascii=False)
+        preview_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        if preview:
+            return {"preview_id": preview_id, **result}, HTTPStatus.OK
+        if body.get("preview_id") != preview_id:
+            return {"error": "对话内容已变化，请重新预览后再精简"}, HTTPStatus.CONFLICT
+        marker = {
+            "at": int(time.time() * 1000), "source": "manual", "generator": LOCAL_COMPACTION_GENERATOR,
+            "summary": result["summary"], "region_messages": result["region_messages"],
+            "freed_est": result["freed_est"], "context_tokens_after": result["context_tokens_after"],
+        }
+        try:
+            saved = self.storage.apply_local_compaction(
+                conversation_id, marker_id, marker, expected_updated_at=updated_at, expected_tail_id=tail,
+            )
+        except ValueError as exc:
+            return {"error": str(exc)}, HTTPStatus.CONFLICT
+        if not saved:
+            return {"error": "对话内容已变化，请重新预览后再精简"}, HTTPStatus.CONFLICT
+        return {"ok": True, "compacted": True, "marker_message_id": marker_id, **marker}, HTTPStatus.CREATED
 
     def api_delete_conversation(self, conversation_id: str) -> tuple[dict[str, Any], int]:
         """删除一个会话，并在服务端事务内保护主会话的活动任务。"""

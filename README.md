@@ -1,32 +1,34 @@
-# Cat Chat 5.7.5 Beta
+# Cat Chat 5.7.6 Beta
 
 <p align="center">
   <img src="docs/cat-chat-logo.png" alt="Cat Chat" width="520">
 </p>
 
-Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。5.7.5 Beta 优先显示最近对话，减少历史记录和媒体文件较多时的首页等待。
+Cat Chat 是运行在 Windows 本机的通用 AI 自动化工作台。它把模型、内置工具、后台任务、Skill、MCP、视觉工具和文件产物统一到一个对话界面中。5.7.6 Beta 减少长对话中的重复提醒，支持在本机精简上下文，也可单独清理历史对话引用的缓存文件。
 
 > Cat Chat 原名 Naiba Chat。显示名自 2.7.6 Beta 起为 Cat Chat；GitHub 仓库自 2.8.0 Beta 起更名为 `cat-chat`（旧地址自动跳转）。更新资产仍使用 `naiba-chat.exe` 与原有清单协议，既有数据位置不变，无需重新配置或搬迁数据。
 
 > 历史版本说明见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 5.7.5 Beta 主要能力
+## 5.7.6 Beta 主要能力
 
-- 首页不再等待数据库完整性检查和缓存统计。打开「数据与迁移」或「运行设置」时再读取对应结果，Skill 目录和手机访问地址在后台加载。
-- 会话列表分批读取，长对话先显示最近的消息，再补全历史。即使一直使用默认工作区，也不需要清理或搬迁聊天记录。
-- 合并同时进行的重复启动请求。首页超时提示会带上启动编号，方便对照本地耗时日志排查；日志不记录聊天正文或访问口令。
-- 修复取消 GOAL 时，关联的后台任务偶尔被误记为「已完成」的问题。已经完成的任务仍保留原结果。
+- 达到自动整理阈值后，优先显示整理结果，减少重复的用量弹窗。选择「仅提醒」时，同一轮对话最多提醒一次。
+- 上下文已满或自动整理未完成时，可从用量圆环打开「本地精简上下文」。先预览再确认，无需调用模型或启用工具。摘录会省略图片、工具详情和部分文字，原聊天记录保留，精简可撤销。
+- 运行设置可分别打开上传缓存和产物缓存目录。手动清理时，可确认删除历史对话引用的缓存文件，保留聊天记录。已删除的文件会标为不可用，自动清理仍保护历史引用。
+- 缩短文件编辑的差异预览和 PowerShell 的长输出，支持接着读取大文件、分批查看搜索结果。后续对话复用已返回的工具结果，减少请求前缀变化。
+- 通过本机 Cockpit 使用 Codex Responses 时，同一会话沿用稳定标识，子代理作业各自使用独立标识。
+- 修复子代理等待后台任务时可能出现的 TaskCancelled 未定义错误。
 
 ## 开始使用
 
 ### 使用 Windows 版本
 
-1. 下载 `cat-chat-5.7.5-beta-windows-x64.zip`。
+1. 下载 `cat-chat-5.7.6-beta-windows-x64.zip`。
 2. 解压到一个可写目录。
 3. 运行 `cat-chat.exe`。
 4. 在设置中添加在线 API 或本地模型服务。
 
-> 归档里也提供旧名 `naiba-chat-5.7.5-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
+> 归档里也提供旧名 `naiba-chat-5.7.6-beta-windows-x64.zip`（内含 `naiba-chat.exe`）——**两者内容等价，只是包内 exe 的文件名不同**，任选其一即可。安装后的文件名由你首次解压的那个决定，之后自动更新会一直沿用，不会中途改名。
 
 首次运行会创建本地数据目录。升级时请直接替换程序文件，不要删除原有 `data` 目录和配置文件。
 
@@ -134,14 +136,14 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 - `naiba-chat.exe` —— **自动更新链路唯一使用的资产，永久保留此文件名**
 - `naiba-chat-update.json` —— 更新清单，其中 `repository` 字段永久写 `yc883123/naiba-chat`
 - `cat-chat.exe` —— 与 `naiba-chat.exe` 是同一文件，SHA-256 完全相同
-- `cat-chat-5.7.5-beta-windows-x64.zip`
-- `naiba-chat-5.7.5-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
+- `cat-chat-5.7.6-beta-windows-x64.zip`
+- `naiba-chat-5.7.6-beta-windows-x64.zip` —— 与上一个内容等价，仅包内 exe 名不同
 
 更新器会验证清单中的仓库、提交、文件名和 SHA-256。下载文件还必须是有效的 Windows 可执行文件；任何一项不一致都会终止安装。**自动更新始终读取 `naiba-chat.exe` 与清单里的旧仓库名**（GitHub 对旧仓库地址做长期重定向），这是已发布客户端逐字校验的协议，仓库改名后也不改值。
 
 ## Beta 说明
 
-这是 5.7.5 Beta，适合实际使用和反馈，但仍有以下边界：
+这是 5.7.6 Beta，适合实际使用和反馈，但仍有以下边界：
 
 - 不内置 ComfyUI、模型权重或第三方生成服务，需用户自行安装和配置。
 - 不同模型的工具调用质量差异较大，小型模型可能无法稳定完成长链任务。
@@ -155,7 +157,7 @@ ComfyUI HTTP API:  http://127.0.0.1:8188
 ```powershell
 Get-ChildItem public\js\*.js | ForEach-Object { node --check $_.FullName }
 python -m unittest discover -s tests -q
-$env:NAIBA_BUILD_VERSION = "5.7.5-beta"
+$env:NAIBA_BUILD_VERSION = "5.7.6-beta"
 python -m PyInstaller --noconfirm --clean naiba-chat.spec
 ```
 

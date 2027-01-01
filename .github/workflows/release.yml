@@ -9,13 +9,13 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: 5.7.5-beta
-  RELEASE_TAG: v5.7.5-beta
+  RELEASE_VERSION: 5.7.6-beta
+  RELEASE_TAG: v5.7.6-beta
   # 新名包（给人直接下载）：包内是 `cat-chat.exe`。
-  PACKAGE_NAME: cat-chat-5.7.5-beta-windows-x64
+  PACKAGE_NAME: cat-chat-5.7.6-beta-windows-x64
   # 旧名包：只为兼容留存文档 / 教程 / 口口相传的旧下载链接，内容与 `PACKAGE_NAME` 等价；
   # **仅包内 exe 名不同**。更新器从不消费 zip，所以它不参与自动更新链路。
-  LEGACY_PACKAGE_NAME: naiba-chat-5.7.5-beta-windows-x64
+  LEGACY_PACKAGE_NAME: naiba-chat-5.7.6-beta-windows-x64
 
 concurrency:
   group: naiba-chat-release
@@ -237,11 +237,11 @@ jobs:
             Compress-Archive -Path "$packageDir\*" -DestinationPath "dist\$($pair.Name).zip" -Force
           }
 
-      - name: Publish 5.7.5 Beta release
+      - name: Publish 5.7.6 Beta release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Cat Chat 5.7.5 Beta
+          name: Cat Chat 5.7.6 Beta
           prerelease: false
           make_latest: true
           files: |
@@ -251,9 +251,11 @@ jobs:
             dist/${{ env.LEGACY_PACKAGE_NAME }}.zip
             naiba-chat-update.json
           body: |
-            Cat Chat 5.7.5 Beta：减少首页加载超时，优先显示最近对话
-            - 首页不再等待数据库完整性检查和缓存统计。打开「数据与迁移」或「运行设置」时再读取对应结果，Skill 目录和手机访问地址在后台加载。
-            - 会话列表分批读取，长对话先显示最近的消息，再补全历史。即使一直使用默认工作区，也不需要清理或搬迁聊天记录。
-            - 合并同时进行的重复启动请求。首页超时提示会带上启动编号，方便对照本地耗时日志排查；日志不记录聊天正文或访问口令。
-            - 修复取消 GOAL 时，关联的后台任务偶尔被误记为「已完成」的问题。已经完成的任务仍保留原结果。
-            Cat Chat 5.7.5 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
+            Cat Chat 5.7.6 Beta：长对话提醒与本地精简、缓存清理和工具输出优化
+            - 达到自动整理阈值后，优先显示整理结果，减少重复的用量弹窗。选择「仅提醒」时，同一轮对话最多提醒一次。
+            - 上下文已满或自动整理未完成时，可从用量圆环打开「本地精简上下文」。先预览再确认，无需调用模型或启用工具。摘录会省略图片、工具详情和部分文字，原聊天记录保留，精简可撤销。
+            - 运行设置可分别打开上传缓存和产物缓存目录。手动清理时，可确认删除历史对话引用的缓存文件，保留聊天记录。已删除的文件会标为不可用，自动清理仍保护历史引用。
+            - 缩短文件编辑的差异预览和 PowerShell 的长输出，支持接着读取大文件、分批查看搜索结果。后续对话复用已返回的工具结果，减少请求前缀变化。
+            - 通过本机 Cockpit 使用 Codex Responses 时，同一会话沿用稳定标识，子代理作业各自使用独立标识。
+            - 修复子代理等待后台任务时可能出现的 TaskCancelled 未定义错误。
+            Cat Chat 5.7.6 Beta Windows build。更新协议、既有数据位置和双名称发布资产保持兼容。
